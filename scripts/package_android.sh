@@ -5,6 +5,13 @@ script_dir="$(cd "$(dirname "$0")" && pwd)"
 project_dir="$(cd "$script_dir/.." && pwd)"
 cd "$project_dir"
 
+# Ensure rustup's cargo/rustc (which has Android targets installed) takes
+# precedence over any Homebrew/system rustc in PATH.
+if [[ -d "$HOME/.cargo/bin" ]]; then
+    export PATH="$HOME/.cargo/bin:$PATH"
+fi
+unset RUSTC CARGO
+
 app_version="$(awk '
     /^\[package\]$/ { in_package = 1; next }
     /^\[/ { in_package = 0 }
@@ -26,6 +33,18 @@ android_abi="${READWISE_ANDROID_ABI:-aarch64}"
 version_code="${READWISE_ANDROID_VERSION_CODE:-2}"
 dist_dir="$project_dir/target/dist"
 
+# Validate the workspace lockfile first. `cargo makepad android` builds via a
+# generated single-crate wrapper workspace that excludes `readwise-web`, so its
+# copied wrapper Cargo.lock prunes web-only entries and cannot take `--locked`
+# directly; `--offline` still pins every dependency to the local lockfile/cache.
+cargo metadata --locked --offline --no-deps --format-version 1 >/dev/null
+
+# `cargo makepad android` generates a standalone wrapper Cargo.toml without the
+# root `[profile.release]` table; forward release size settings explicitly.
+export CARGO_PROFILE_RELEASE_OPT_LEVEL="${CARGO_PROFILE_RELEASE_OPT_LEVEL:-z}"
+export CARGO_PROFILE_RELEASE_CODEGEN_UNITS="${CARGO_PROFILE_RELEASE_CODEGEN_UNITS:-1}"
+export CARGO_PROFILE_RELEASE_STRIP="${CARGO_PROFILE_RELEASE_STRIP:-symbols}"
+
 common_args=(
     "--abi=$android_abi"
     "--version-code=$version_code"
@@ -36,7 +55,7 @@ if [[ -n "${READWISE_ANDROID_SDK_PATH:-}" ]]; then
 fi
 
 cargo makepad android "${common_args[@]}" build \
-    -p readwise-app --release --locked --offline
+    -p readwise-app --release --offline
 
 # cargo-makepad currently generates a fixed MakepadApp subclass and does not
 # include app-owned Java sources. Compile our picker and LAN service into its
@@ -91,7 +110,7 @@ if [[ ! -f "$activity_class" ]] \
 fi
 
 cargo makepad android "${common_args[@]}" build \
-    -p readwise-app --release --locked --offline
+    -p readwise-app --release --offline
 
 built_apk="$project_dir/target/android/makepad-android-apk/readwise_app/apk/read_wise.apk"
 dist_apk="$dist_dir/ReadWise-android-$android_abi-$app_version.apk"
@@ -239,8 +258,9 @@ if [[ -n "${READWISE_ANDROID_KEY_ALIAS:-}" ]]; then
     signing_args+=("--keystore-key-alias=$READWISE_ANDROID_KEY_ALIAS")
 fi
 
+CARGO_PROFILE_RELEASE_LTO="${CARGO_PROFILE_RELEASE_LTO:-true}" \
 cargo makepad android "${common_args[@]}" "${signing_args[@]}" build-aab \
-    -p readwise-app --release --locked --offline
+    -p readwise-app --release --offline
 
 built_aab="$project_dir/target/android/makepad-android-aab/readwise_app/read_wise.aab"
 dist_aab="$dist_dir/ReadWise-android-$android_abi-$app_version.aab"
