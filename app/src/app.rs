@@ -1536,6 +1536,11 @@ fn spawn_set_vocab_status(lemma: String, status: &'static str) {
         }
         let mastered_lemma = if status == "mastered" {
             let _ = db.add_known_word(&lemma, "mastered");
+            if let Ok(known) = db.get_known_words() {
+                if let Some((_, cached_known)) = DB_READY_COUNTS.write().unwrap().as_mut() {
+                    *cached_known = (*cached_known).max(known.len());
+                }
+            }
             Some(lemma.clone())
         } else {
             None
@@ -1572,6 +1577,11 @@ fn spawn_review_vocab(lemma: String, status: &'static str) {
         }
         let mastered_lemma = if status == "mastered" {
             let _ = db.add_known_word(&lemma, "mastered");
+            if let Ok(known) = db.get_known_words() {
+                if let Some((_, cached_known)) = DB_READY_COUNTS.write().unwrap().as_mut() {
+                    *cached_known = (*cached_known).max(known.len());
+                }
+            }
             Some(lemma.clone())
         } else {
             None
@@ -7661,9 +7671,10 @@ script_mod! {
                         }
                         sidebar_fill := View{ width: Fill height: Fill }
                         db_status := Label{
+                            visible: false
                             width: Fill
                             padding: Inset{left: 10 right: 6}
-                            text: "数据库初始化中…"
+                            text: ""
                             draw_text.text_style.font_size: 9.5
                         }
                     }
@@ -14901,16 +14912,29 @@ impl App {
         false
     }
 
-    fn project_db_counts(&self, cx: &mut Cx, vocab_count: usize, known_count: usize) {
-        let status = if app_language() == AppLanguage::English {
+    fn hide_db_status(&self, cx: &mut Cx) {
+        let status = self.ui.widget(cx, ids!(db_status));
+        status.set_visible(cx, false);
+        self.ui.label(cx, ids!(db_status)).set_text(cx, "");
+    }
+
+    fn format_vocab_summary(
+        total: usize,
+        learning: usize,
+        mastered: usize,
+        known_count: usize,
+        visible_count: usize,
+        english: bool,
+    ) -> String {
+        if english {
             format!(
-                "Database ready\nVocabulary {}\nKnown {}",
-                vocab_count, known_count
+                "{total} words · Learning {learning} · Mastered {mastered} · Known {known_count} · Showing {visible_count}"
             )
         } else {
-            format!("数据库就绪\n生词本 {}\n已认识 {}", vocab_count, known_count)
-        };
-        self.ui.label(cx, ids!(db_status)).set_text(cx, &status);
+            format!(
+                "共 {total} 词 · 学习中 {learning} · 已掌握 {mastered} · 已认识 {known_count} · 当前显示 {visible_count}"
+            )
+        }
     }
 
     fn project_known_word_count(&self, cx: &mut Cx, known_count: usize) {
@@ -14924,16 +14948,39 @@ impl App {
             })
         };
         if let Some((vocab_count, known_count)) = counts {
-            self.project_db_counts(cx, vocab_count, known_count);
+            self.hide_db_status(cx);
+            if !self.vocab_entries.is_empty() || vocab_count == 0 {
+                let total = self.vocab_entries.len();
+                let learning = self
+                    .vocab_entries
+                    .iter()
+                    .filter(|entry| entry.status == "learning")
+                    .count();
+                let mastered = total.saturating_sub(learning);
+                let visible_count = VOCAB_VISIBLE.read().unwrap().entries.len();
+                let summary = Self::format_vocab_summary(
+                    total,
+                    learning,
+                    mastered,
+                    known_count,
+                    visible_count,
+                    app_language() == AppLanguage::English,
+                );
+                self.ui
+                    .label(cx, ids!(vocab_summary))
+                    .set_text(cx, &summary);
+            } else {
+                self.project_db_ready_status(cx, vocab_count, known_count);
+            }
         }
     }
 
     fn project_db_ready_status(&self, cx: &mut Cx, vocab_count: usize, known_count: usize) {
-        self.project_db_counts(cx, vocab_count, known_count);
+        self.hide_db_status(cx);
         let summary = if app_language() == AppLanguage::English {
-            format!("{vocab_count} words; loading list…")
+            format!("{vocab_count} words · Known {known_count}; loading list…")
         } else {
-            format!("共 {vocab_count} 词，正在加载列表…")
+            format!("共 {vocab_count} 词 · 已认识 {known_count}，正在加载列表…")
         };
         self.ui
             .label(cx, ids!(vocab_summary))
@@ -14959,7 +15006,12 @@ impl App {
             cx.redraw_all();
         }
         if let Some((vocab_count, known_count)) = *DB_READY_COUNTS.read().unwrap() {
-            self.project_db_ready_status(cx, vocab_count, known_count);
+            if !self.vocab_entries.is_empty() || vocab_count == 0 {
+                self.hide_db_status(cx);
+                self.refresh_vocab_projection(cx);
+            } else {
+                self.project_db_ready_status(cx, vocab_count, known_count);
+            }
         }
         self.refresh_shelf_projection(cx);
         let shelf_count = SHELF.read().unwrap().len();
@@ -18714,16 +18766,20 @@ impl App {
             .count();
         let mastered = total.saturating_sub(learning);
         let visible_count = visible.len();
+        let known_count = DB_READY_COUNTS
+            .read()
+            .unwrap()
+            .map(|(_, known)| known)
+            .unwrap_or(0);
         VOCAB_VISIBLE.write().unwrap().replace(visible);
-        let summary = if english {
-            format!(
-                "{total} words · Learning {learning} · Mastered {mastered} · Showing {visible_count}"
-            )
-        } else {
-            format!(
-                "共 {total} 词 · 学习中 {learning} · 已掌握 {mastered} · 当前显示 {visible_count}"
-            )
-        };
+        let summary = Self::format_vocab_summary(
+            total,
+            learning,
+            mastered,
+            known_count,
+            visible_count,
+            english,
+        );
         self.ui
             .label(cx, ids!(vocab_summary))
             .set_text(cx, &summary);
@@ -21444,6 +21500,7 @@ impl MatchEvent for App {
                         } else {
                             format!("数据库失败:\n{e}")
                         };
+                        self.ui.widget(cx, ids!(db_status)).set_visible(cx, true);
                         self.ui.label(cx, ids!(db_status)).set_text(cx, &status);
                     }
                 }
