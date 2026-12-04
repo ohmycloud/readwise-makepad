@@ -2,8 +2,11 @@
 use std::{collections::HashMap, sync::LazyLock};
 
 static ENTRIES: LazyLock<HashMap<String, (String, String)>> = LazyLock::new(|| {
-    serde_json::from_str(include_str!("data/word-dictionary.json"))
-        .expect("checked-in word dictionary must be valid")
+    super::parse_compressed_json(include_bytes!(concat!(
+        env!("OUT_DIR"),
+        "/word-dictionary.json.deflate"
+    )))
+    .expect("checked-in word dictionary must be valid")
 });
 
 pub fn warm_up() {

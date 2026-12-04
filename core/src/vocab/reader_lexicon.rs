@@ -5,12 +5,16 @@ use std::collections::HashMap;
 use std::sync::LazyLock;
 
 static VOCABULARY: LazyLock<HashMap<String, (u8, String)>> = LazyLock::new(|| {
-    serde_json::from_str(include_str!("data/reader-vocabulary.json"))
-        .expect("checked-in reading vocabulary must be valid")
+    super::parse_compressed_json(include_bytes!(concat!(
+        env!("OUT_DIR"),
+        "/reader-vocabulary.json.deflate"
+    )))
+    .expect("checked-in reading vocabulary must be valid")
 });
 
 #[derive(Default)]
 pub struct ReaderLexicon {
+    pub use_builtin: bool,
     pub standard: HashMap<String, String>,
     pub custom: HashMap<String, String>,
 }
@@ -18,23 +22,59 @@ pub struct ReaderLexicon {
 impl ReaderLexicon {
     pub fn builtin() -> Self {
         Self {
-            standard: VOCABULARY
-                .iter()
-                .map(|(word, (_, gloss))| (word.clone(), gloss.clone()))
-                .collect(),
+            use_builtin: true,
+            standard: HashMap::new(),
             custom: HashMap::new(),
         }
+    }
+
+    pub fn standard_gloss(&self, word: &str) -> Option<&str> {
+        if let Some(gloss) = self.standard.get(word) {
+            return Some(gloss.as_str());
+        }
+        if self.use_builtin {
+            return VOCABULARY.get(word).map(|(_, gloss)| gloss.as_str());
+        }
+        None
+    }
+
+    pub fn builtin_gloss_matches(word: &str, gloss: &str) -> bool {
+        VOCABULARY
+            .get(word)
+            .is_some_and(|(_, builtin_gloss)| builtin_gloss == gloss)
     }
 
     pub fn select(&self, level: EnglishLevel) -> HashMap<String, String> {
         let Some(threshold) = level.annotation_threshold() else {
             return self.custom.clone();
         };
-        self.standard
-            .iter()
-            .filter(|(word, gloss)| !gloss.trim().is_empty() && reading_band(word) > threshold)
-            .map(|(word, gloss)| (word.clone(), gloss.clone()))
-            .collect()
+        let mut selected = HashMap::new();
+        if self.use_builtin {
+            for (word, (band, gloss)) in VOCABULARY.iter() {
+                if *band <= threshold {
+                    continue;
+                }
+                let effective = self
+                    .standard
+                    .get(word)
+                    .map(String::as_str)
+                    .unwrap_or(gloss.as_str());
+                if !effective.trim().is_empty() {
+                    selected.insert(word.clone(), effective.to_string());
+                }
+            }
+        }
+        for (word, gloss) in &self.standard {
+            if gloss.trim().is_empty() {
+                continue;
+            }
+            if (!self.use_builtin || !VOCABULARY.contains_key(word))
+                && reading_band(word) > threshold
+            {
+                selected.insert(word.clone(), gloss.clone());
+            }
+        }
+        selected
     }
 
     pub fn is_builtin(word: &str) -> bool {
@@ -57,8 +97,8 @@ mod tests {
         lexicon
             .custom
             .insert("customonly".into(), "自定义词".into());
-        let mut previous_words = lexicon.standard.clone();
-        let mut previous = previous_words.len();
+        let mut previous_words: Option<HashMap<String, String>> = None;
+        let mut previous = VOCABULARY.len();
         for level in EnglishLevel::ALL.into_iter().take(6) {
             let selected = lexicon.select(level);
             assert!(!selected.is_empty());
@@ -68,11 +108,11 @@ mod tests {
                 selected.len()
             );
             assert!(!selected.contains_key("customonly"));
-            assert!(selected
-                .keys()
-                .all(|word| previous_words.contains_key(word)));
+            if let Some(prev) = &previous_words {
+                assert!(selected.keys().all(|word| prev.contains_key(word)));
+            }
             previous = selected.len();
-            previous_words = selected;
+            previous_words = Some(selected);
         }
         assert_eq!(lexicon.select(EnglishLevel::C3), lexicon.custom);
         assert!(!lexicon.select(EnglishLevel::C3).contains_key("solitude"));

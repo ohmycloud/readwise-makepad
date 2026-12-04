@@ -111,8 +111,108 @@ if [[ ! -f "$built_dex" ]] \
     exit 1
 fi
 
+prune_android_archive() {
+    local src_archive="$1"
+    local dst_archive="$2"
+    local asset_prefix="$3"
+    python3 - "$src_archive" "$dst_archive" "$asset_prefix" "$project_dir" <<'PY'
+import os, subprocess, sys, tempfile, zipfile
+
+src_path, dst_path, asset_prefix, project_dir = sys.argv[1], sys.argv[2], sys.argv[3], sys.argv[4]
+
+cjk_font_entry = f"{asset_prefix}makepad/makepad_widgets/resources/LXGWWenKaiRegular.ttf"
+drop_exact = {
+    f"{asset_prefix}makepad/makepad_widgets/resources/LXGWWenKaiBold.ttf",
+    f"{asset_prefix}makepad/makepad_widgets/resources/NotoColorEmoji.ttf",
+    f"{asset_prefix}makepad/makepad_widgets/resources/NewCMMath-Regular.otf",
+    f"{asset_prefix}makepad/makepad_widgets/resources/fa-solid-900.ttf",
+    f"{asset_prefix}makepad/makepad_widgets/resources/jetbrains_mono_variable.ttf",
+    f"{asset_prefix}makepad/makepad_widgets/resources/NotoSans-Regular.ttf",
+    f"{asset_prefix}makepad/readwise_app/resources/icon.icns",
+    f"{asset_prefix}makepad/readwise_app/resources/icon.ico",
+    f"{asset_prefix}makepad/readwise_app/resources/icon.svg",
+    f"{asset_prefix}makepad/readwise_app/resources/icon-small.svg",
+    f"{asset_prefix}makepad/readwise_app/resources/lan_transfer.html",
+}
+drop_prefixes = (
+    f"{asset_prefix}makepad/readwise_app/resources/android/",
+    "META-INF/",
+)
+icon_png_prefix = f"{asset_prefix}makepad/readwise_app/resources/icon_"
+
+def should_drop(name: str) -> bool:
+    if name in drop_exact:
+        return True
+    if any(name.startswith(p) for p in drop_prefixes):
+        return True
+    if name.startswith(icon_png_prefix) and name.endswith(".png"):
+        return True
+    return False
+
+with zipfile.ZipFile(src_path, "r") as zin, zipfile.ZipFile(
+    dst_path, "w", compression=zipfile.ZIP_DEFLATED, compresslevel=9
+) as zout:
+    for info in zin.infolist():
+        if should_drop(info.filename):
+            continue
+        data = zin.read(info.filename)
+        if info.filename == cjk_font_entry:
+            with tempfile.TemporaryDirectory() as tmpdir:
+                raw_font = os.path.join(tmpdir, "LXGWWenKaiRegular.ttf")
+                sub_font = os.path.join(tmpdir, "LXGWWenKaiRegular-sc.ttf")
+                with open(raw_font, "wb") as f:
+                    f.write(data)
+                subprocess.check_call([
+                    sys.executable,
+                    os.path.join(project_dir, "scripts", "subset_cjk_font.py"),
+                    raw_font,
+                    sub_font,
+                    project_dir,
+                ])
+                with open(sub_font, "rb") as f:
+                    data = f.read()
+        out_info = zipfile.ZipInfo(filename=info.filename, date_time=info.date_time)
+        out_info.compress_type = info.compress_type
+        out_info.external_attr = info.external_attr
+        out_info.flag_bits = info.flag_bits & ~0x8
+        if info.compress_type == zipfile.ZIP_STORED:
+            zout.writestr(out_info, data, compress_type=zipfile.ZIP_STORED)
+        else:
+            zout.writestr(out_info, data, compress_type=zipfile.ZIP_DEFLATED, compresslevel=9)
+PY
+}
+
+if [[ -d "$android_sdk_dir/openjdk" ]]; then
+    export JAVA_HOME="$android_sdk_dir/openjdk"
+fi
+java_bin="$android_sdk_dir/openjdk/bin/java"
+if [[ ! -x "$java_bin" ]]; then
+    java_bin="$(command -v java)"
+fi
+zipalign_bin="$(find "$android_sdk_dir/build-tools" -type f -name zipalign -print -quit)"
+apksigner_jar="$(find "$android_sdk_dir/build-tools" -type f -name apksigner.jar -print -quit)"
+debug_keystore="$(find "$HOME/.cargo/git/checkouts" -type f \
+    -path '*/tools/cargo_makepad/debug.keystore' -print -quit 2>/dev/null || true)"
+
+if [[ -z "$zipalign_bin" || -z "$apksigner_jar" || -z "$debug_keystore" ]]; then
+    echo "Could not locate zipalign, apksigner.jar, or cargo-makepad debug.keystore" >&2
+    exit 1
+fi
+
+pruned_unaligned_apk="$android_build_root/apk/read_wise.pruned.unaligned.apk"
+pruned_apk="$android_build_root/apk/read_wise.pruned.apk"
+rm -f "$pruned_unaligned_apk" "$pruned_apk"
+prune_android_archive "$built_apk" "$pruned_unaligned_apk" "assets/"
+"$zipalign_bin" -f 4 "$pruned_unaligned_apk" "$pruned_apk"
+"$java_bin" -jar "$apksigner_jar" sign \
+    -ks "$debug_keystore" \
+    --ks-key-alias androiddebugkey \
+    --ks-pass pass:android \
+    "$pruned_apk"
+"$java_bin" -jar "$apksigner_jar" verify "$pruned_apk"
+
 mkdir -p "$dist_dir"
-install -m 0644 "$built_apk" "$dist_apk"
+install -m 0644 "$pruned_apk" "$dist_apk"
 test -s "$dist_apk"
 
 echo "Android APK: $dist_apk"
@@ -150,7 +250,37 @@ if [[ ! -f "$built_aab" ]]; then
     exit 1
 fi
 
-install -m 0644 "$built_aab" "$dist_aab"
+jarsigner_bin="$android_sdk_dir/openjdk/bin/jarsigner"
+if [[ ! -x "$jarsigner_bin" ]]; then
+    jarsigner_bin="$(command -v jarsigner)"
+fi
+aab_alias="${READWISE_ANDROID_KEY_ALIAS:-}"
+if [[ -z "$aab_alias" && -f "${release_keystore}.info" ]]; then
+    aab_alias="$(awk -F= '/^alias=/{print $2; exit}' "${release_keystore}.info")"
+fi
+if [[ -z "$aab_alias" ]]; then
+    keytool_bin="$android_sdk_dir/openjdk/bin/keytool"
+    [[ -x "$keytool_bin" ]] || keytool_bin="$(command -v keytool)"
+    aab_alias="$("$keytool_bin" -list \
+        -keystore "$release_keystore" -storepass "$MAKEPAD_KEYSTORE_PASS" \
+        | awk -F, '/PrivateKeyEntry/{print $1; exit}')"
+fi
+if [[ -z "$aab_alias" ]]; then
+    echo "Could not determine signing key alias for AAB; set READWISE_ANDROID_KEY_ALIAS" >&2
+    exit 1
+fi
+
+pruned_aab="$project_dir/target/android/makepad-android-aab/readwise_app/read_wise.pruned.aab"
+rm -f "$pruned_aab"
+prune_android_archive "$built_aab" "$pruned_aab" "base/assets/"
+"$jarsigner_bin" \
+    -keystore "$release_keystore" \
+    -storepass "$MAKEPAD_KEYSTORE_PASS" \
+    -keypass "$MAKEPAD_KEYSTORE_PASS" \
+    "$pruned_aab" "$aab_alias"
+"$jarsigner_bin" -verify "$pruned_aab" >/dev/null
+
+install -m 0644 "$pruned_aab" "$dist_aab"
 test -s "$dist_aab"
 
 echo "Play Store AAB: $dist_aab"

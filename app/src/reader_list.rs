@@ -1261,6 +1261,15 @@ impl ReaderList {
         clip_top: bool,
         transition_to_pulldown: bool,
     ) {
+        // Clamp outward movement at the bottom without terminating an active
+        // drag, so reversing upward responds immediately on touch devices.
+        if self.at_end && delta < 0.0 {
+            if matches!(self.scroll_state, ScrollState::Flick { .. }) {
+                self.was_scrolling = false;
+                self.scroll_state = ScrollState::Stopped;
+            }
+            return;
+        }
         if self.range_start == self.range_end {
             self.first_scroll = 0.0;
         } else {
@@ -1277,10 +1286,6 @@ impl ReaderList {
         }
         if clip_top && self.first_id == self.range_start && self.first_scroll > 0.0 {
             self.first_scroll = 0.0;
-        }
-        if self.at_end && delta < 0.0 {
-            self.was_scrolling = false;
-            self.scroll_state = ScrollState::Stopped;
         }
         self.update_scroll_bar(cx);
     }

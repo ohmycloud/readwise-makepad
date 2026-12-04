@@ -23,6 +23,10 @@ thread_local! {
     static MEASURING: std::cell::Cell<bool> = const { std::cell::Cell::new(false) };
 }
 
+pub(crate) fn is_measuring() -> bool {
+    MEASURING.get()
+}
+
 pub(crate) fn with_measurement<T>(measure: bool, draw: impl FnOnce() -> T) -> T {
     struct Restore(bool);
     impl Drop for Restore {

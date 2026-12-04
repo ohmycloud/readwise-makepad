@@ -2,16 +2,58 @@
 use makepad_widgets::*;
 
 pub fn question_prompt(selected: &str, question: &str, english: bool) -> Option<String> {
+    question_prompt_with_context(selected, question, None, None, english)
+}
+
+pub fn question_prompt_with_context(
+    selected: &str,
+    question: &str,
+    book_title: Option<&str>,
+    context_sentence: Option<&str>,
+    english: bool,
+) -> Option<String> {
     let selected = selected.trim();
     let question = question.trim();
     if selected.is_empty() || question.is_empty() {
         return None;
     }
-    Some(if english {
-        format!("About this selected text:\n\n<selection>\n{selected}\n</selection>\n\n{question}")
+    let title = book_title.map(str::trim).filter(|s| !s.is_empty());
+    let sentence = context_sentence
+        .map(str::trim)
+        .filter(|s| !s.is_empty() && *s != selected);
+    let mut out = String::new();
+    if english {
+        if let Some(title) = title {
+            out.push_str("Book: ");
+            out.push_str(title);
+            out.push('\n');
+        }
+        if let Some(sentence) = sentence {
+            out.push_str("Context: ");
+            out.push_str(sentence);
+            out.push_str("\n\n");
+        }
+        out.push_str("About this selected text:\n\n<selection>\n");
+        out.push_str(selected);
+        out.push_str("\n</selection>\n\n");
+        out.push_str(question);
     } else {
-        format!("关于以下选中文字：\n\n<selection>\n{selected}\n</selection>\n\n{question}")
-    })
+        if let Some(title) = title {
+            out.push_str("书名：《");
+            out.push_str(title);
+            out.push_str("》\n");
+        }
+        if let Some(sentence) = sentence {
+            out.push_str("所在原句：");
+            out.push_str(sentence);
+            out.push_str("\n\n");
+        }
+        out.push_str("关于以下选中文字：\n\n<selection>\n");
+        out.push_str(selected);
+        out.push_str("\n</selection>\n\n");
+        out.push_str(question);
+    }
+    Some(out)
 }
 
 /// Keep the second popover disjoint from the toolbar, even on a short screen.

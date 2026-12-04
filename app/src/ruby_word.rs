@@ -40,7 +40,7 @@ pub const BG_PRESETS: &[(&str, Option<(f32, f32, f32, f32)>)] = &[
     ("无", None),
     (
         "奶黄",
-        Some((255.0 / 255.0, 233.0 / 255.0, 168.0 / 255.0, 1.0)),
+        Some((1.0, 233.0 / 255.0, 168.0 / 255.0, 1.0)),
     ),
     (
         "薄荷",
@@ -61,12 +61,40 @@ pub const WORD_COLOR_PRESETS: &[(&str, Option<(f32, f32, f32)>)] = &[
 ];
 
 #[derive(Clone, Copy)]
-struct RubyAppearance {
-    font_size: f32,
-    color: (f32, f32, f32),
-    background: Option<(f32, f32, f32, f32)>,
-    word_color: Option<(f32, f32, f32)>,
-    word_background: Option<(f32, f32, f32, f32)>,
+pub(crate) struct RubyAppearance {
+    pub(crate) font_size: f32,
+    pub(crate) color: (f32, f32, f32),
+    pub(crate) background: Option<(f32, f32, f32, f32)>,
+    pub(crate) word_color: Option<(f32, f32, f32)>,
+    pub(crate) word_background: Option<(f32, f32, f32, f32)>,
+}
+
+thread_local! {
+    static FRAME_STATE: std::cell::Cell<Option<(RubyAppearance, Option<WidgetUid>)>> =
+        const { std::cell::Cell::new(None) };
+    static SLOT_HEIGHT_CACHE: std::cell::Cell<Option<(u32, u32, f64)>> =
+        const { std::cell::Cell::new(None) };
+}
+
+pub(crate) fn with_frame_state<T>(draw: impl FnOnce() -> T) -> T {
+    struct Restore(Option<(RubyAppearance, Option<WidgetUid>)>);
+    impl Drop for Restore {
+        fn drop(&mut self) {
+            FRAME_STATE.set(self.0);
+        }
+    }
+    let state = (
+        RubyAppearance {
+            font_size: *GLOSS_FONT_SIZE.read().unwrap(),
+            color: *GLOSS_COLOR.read().unwrap(),
+            background: *GLOSS_BG.read().unwrap(),
+            word_color: *WORD_COLOR.read().unwrap(),
+            word_background: *WORD_BG.read().unwrap(),
+        },
+        *ACTIVE_WORD.read().unwrap(),
+    );
+    let _restore = Restore(FRAME_STATE.replace(Some(state)));
+    draw()
 }
 
 static PREVIEW_APPEARANCE: LazyLock<RwLock<RubyAppearance>> = LazyLock::new(|| {
@@ -256,16 +284,21 @@ impl Widget for RubyWord {
             return DrawStep::done();
         };
 
-        let appearance = if self.preview {
-            *PREVIEW_APPEARANCE.read().unwrap()
+        let (appearance, active_word) = if self.preview {
+            (*PREVIEW_APPEARANCE.read().unwrap(), None)
+        } else if let Some(cached) = FRAME_STATE.get() {
+            cached
         } else {
-            RubyAppearance {
-                font_size: *GLOSS_FONT_SIZE.read().unwrap(),
-                color: *GLOSS_COLOR.read().unwrap(),
-                background: *GLOSS_BG.read().unwrap(),
-                word_color: *WORD_COLOR.read().unwrap(),
-                word_background: *WORD_BG.read().unwrap(),
-            }
+            (
+                RubyAppearance {
+                    font_size: *GLOSS_FONT_SIZE.read().unwrap(),
+                    color: *GLOSS_COLOR.read().unwrap(),
+                    background: *GLOSS_BG.read().unwrap(),
+                    word_color: *WORD_COLOR.read().unwrap(),
+                    word_background: *WORD_BG.read().unwrap(),
+                },
+                *ACTIVE_WORD.read().unwrap(),
+            )
         };
 
         let word_color = if self.gloss.is_empty() {
@@ -285,18 +318,29 @@ impl Widget for RubyWord {
         // Reserve only the rows occupied by this word. Measure a stable sample
         // even after the gloss is hidden, so marking it known preserves layout.
         self.draw_gloss.text_style.font_size = appearance.font_size;
-        let slot = self
-            .draw_gloss
-            .layout(cx, 0.0, 0.0, None, false, Align::default(), "注音");
-        let slot_height = slot
-            .rows
-            .first()
-            .map(|row| {
-                ((row.ascender_in_lpxs - row.descender_in_lpxs) * self.draw_gloss.font_scale) as f64
-            })
-            .unwrap_or(appearance.font_size as f64 * 1.4)
-            + self.gloss_gap as f64
-            + 2.0;
+        let cache_key = (
+            appearance.font_size.to_bits(),
+            self.draw_gloss.font_scale.to_bits(),
+        );
+        let slot_text_h = match SLOT_HEIGHT_CACHE.get() {
+            Some((fs, sc, h)) if fs == cache_key.0 && sc == cache_key.1 => h,
+            _ => {
+                let slot =
+                    self.draw_gloss
+                        .layout(cx, 0.0, 0.0, None, false, Align::default(), "注音");
+                let h = slot
+                    .rows
+                    .first()
+                    .map(|row| {
+                        ((row.ascender_in_lpxs - row.descender_in_lpxs)
+                            * self.draw_gloss.font_scale) as f64
+                    })
+                    .unwrap_or(appearance.font_size as f64 * 1.4);
+                SLOT_HEIGHT_CACHE.set(Some((cache_key.0, cache_key.1, h)));
+                h
+            }
+        };
+        let slot_height = slot_text_h + self.gloss_gap as f64 + 2.0;
         let old_inset = tf.draw_text.row_top_inset;
         tf.draw_text.row_top_inset = slot_height;
         tf.areas_tracker.push_tracker();
@@ -356,7 +400,7 @@ impl Widget for RubyWord {
                 },
                 word_source,
             );
-            if !self.gloss.is_empty() {
+            if !self.gloss.is_empty() && !crate::chapter_image::is_measuring() {
                 // 设置页可配置的注音字号/颜色
                 self.draw_gloss.text_style.font_size = appearance.font_size;
                 let (r, g, b) = appearance.color;
@@ -387,7 +431,16 @@ impl Widget for RubyWord {
                             as f64
                     })
                     .unwrap_or(self.draw_gloss.text_style.font_size as f64 * 1.4);
-                let x = rect.pos.x + (rect.size.x - gloss_w) * 0.5;
+                let raw_x = rect.pos.x + (rect.size.x - gloss_w) * 0.5;
+                let bounds = cx.turtle().inner_rect();
+                let x = if bounds.size.x > gloss_w + 4.0 {
+                    raw_x.clamp(
+                        bounds.pos.x + 2.0,
+                        bounds.pos.x + bounds.size.x - gloss_w - 2.0,
+                    )
+                } else {
+                    raw_x
+                };
                 let y = rect.pos.y - gloss_box_h - self.gloss_gap as f64;
                 if let Some((r, g, b, a)) = appearance.background {
                     self.draw_fill.color = Vec4f {
@@ -430,7 +483,7 @@ impl Widget for RubyWord {
             }
         }
 
-        if !self.preview && *ACTIVE_WORD.read().unwrap() == Some(self.uid) {
+        if !self.preview && !crate::chapter_image::is_measuring() && active_word == Some(self.uid) {
             for area in &self.drawn_areas {
                 self.draw_active.draw_abs(cx, area.rect(cx));
             }
@@ -442,7 +495,8 @@ impl Widget for RubyWord {
         if self.preview || self.gloss.is_empty() {
             return;
         }
-        for area in self.drawn_areas.clone() {
+        for i in 0..self.drawn_areas.len() {
+            let area = self.drawn_areas[i];
             match event.hits(cx, area) {
                 Hit::FingerHoverIn(_) => {
                     cx.set_cursor(MouseCursor::Hand);

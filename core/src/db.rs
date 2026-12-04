@@ -949,7 +949,7 @@ impl Db {
                 let gloss: Option<String> = row.get("gloss");
                 let gloss = gloss
                     .filter(|g| !g.trim().is_empty())
-                    .or_else(|| lexicon.standard.get(&lemma).cloned());
+                    .or_else(|| lexicon.standard_gloss(&lemma).map(str::to_string));
                 custom_members.insert(lemma.clone());
                 if let Some(gloss) = gloss {
                     lexicon.custom.insert(lemma, gloss);
@@ -967,7 +967,9 @@ impl Db {
                 }
                 // Imported-only words belong to C3, but overlap with the
                 // built-in dictionary remains available at normal levels.
-                if !custom_members.contains(&lemma) || ReaderLexicon::is_builtin(&lemma) {
+                if (!custom_members.contains(&lemma) || ReaderLexicon::is_builtin(&lemma))
+                    && !ReaderLexicon::builtin_gloss_matches(&lemma, &gloss)
+                {
                     lexicon.standard.insert(lemma.clone(), gloss.clone());
                 }
                 if custom_members.contains(&lemma) {
@@ -1029,7 +1031,24 @@ pub async fn initialize(data_dir: &Path) -> Result<SqlitePool, String> {
 }
 
 async fn initialize_schema(pool: &SqlitePool) -> Result<(), String> {
-    reject_newer_schema(pool).await?;
+    let version = schema_version(pool).await?;
+    if version > CURRENT_SCHEMA_VERSION {
+        return Err(format!(
+            "数据库版本 {} 高于当前应用支持的版本 {}，请升级应用后再打开",
+            version, CURRENT_SCHEMA_VERSION
+        ));
+    }
+    if version == CURRENT_SCHEMA_VERSION {
+        let core_tables: i64 = sqlx::query_scalar(
+            "SELECT COUNT(*) FROM sqlite_master WHERE type = 'table' AND name IN ('books', 'book_notes', 'vocab_book', 'app_settings')",
+        )
+        .fetch_one(pool)
+        .await
+        .map_err(|e| format!("检查数据库核心表失败: {e}"))?;
+        if core_tables == 4 {
+            return Ok(());
+        }
+    }
     sqlx::query(include_str!("./schema.sql"))
         .execute(pool)
         .await
@@ -1056,8 +1075,11 @@ async fn initialize_starter_glosses(pool: &SqlitePool) -> Result<(), String> {
     }
 
     let glosses: std::collections::HashMap<String, String> =
-        serde_json::from_str(include_str!("./vocab/data/starter-glosses.json"))
-            .map_err(|e| format!("解析内置基础释义失败: {}", e))?;
+        crate::vocab::parse_compressed_json(include_bytes!(concat!(
+            env!("OUT_DIR"),
+            "/starter-glosses.json.deflate"
+        )))
+        .map_err(|e| format!("解析内置基础释义失败: {}", e))?;
     let now = chrono::Utc::now().timestamp_millis();
     let mut tx = pool
         .begin()
@@ -1087,17 +1109,6 @@ async fn schema_version(pool: &SqlitePool) -> Result<i64, String> {
         .fetch_one(pool)
         .await
         .map_err(|e| format!("读取数据库 schema 版本失败: {}", e))
-}
-
-async fn reject_newer_schema(pool: &SqlitePool) -> Result<(), String> {
-    let version = schema_version(pool).await?;
-    if version > CURRENT_SCHEMA_VERSION {
-        return Err(format!(
-            "数据库版本 {} 高于当前应用支持的版本 {}，请升级应用后再打开",
-            version, CURRENT_SCHEMA_VERSION
-        ));
-    }
-    Ok(())
 }
 
 async fn table_columns(pool: &SqlitePool, table: &str) -> Result<HashSet<String>, String> {
@@ -1163,12 +1174,25 @@ async fn validate_schema(pool: &SqlitePool) -> Result<(), String> {
 }
 
 async fn initialize_default_skills(pool: &SqlitePool) -> Result<(), String> {
+    let existing_system: i64 =
+        sqlx::query_scalar("SELECT COUNT(*) FROM skills WHERE is_system = 1")
+            .fetch_one(pool)
+            .await
+            .map_err(|e| format!("统计默认 skills 失败: {}", e))?;
+    if existing_system > 0 {
+        return Ok(());
+    }
+
     let default_skills_json = include_str!("./default-skills.json");
     let default_skills: Vec<DefaultSkill> = serde_json::from_str(default_skills_json)
         .map_err(|e| format!("解析默认 skills 失败: {}", e))?;
 
     log::info!("Initializing {} default skills...", default_skills.len());
 
+    let mut tx = pool
+        .begin()
+        .await
+        .map_err(|e| format!("开启默认 skills 事务失败: {}", e))?;
     for skill in default_skills {
         let skill_id = uuid::Uuid::new_v4().to_string();
         let now = chrono::Utc::now().timestamp_millis();
@@ -1187,10 +1211,13 @@ async fn initialize_default_skills(pool: &SqlitePool) -> Result<(), String> {
         .bind(if skill.is_system { 1 } else { 0 })
         .bind(now)
         .bind(now)
-        .execute(pool)
+        .execute(&mut *tx)
         .await
         .map_err(|e| format!("初始化默认 skill 失败: {}", e))?;
     }
+    tx.commit()
+        .await
+        .map_err(|e| format!("提交默认 skills 事务失败: {}", e))?;
 
     Ok(())
 }

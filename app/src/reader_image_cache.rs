@@ -116,11 +116,105 @@ fn png_dimensions(reader: &mut (impl Read + Seek), length: u64) -> Option<(usize
 fn static_png_size(bytes: &[u8]) -> Option<(usize, usize)> {
     png_dimensions(&mut std::io::Cursor::new(bytes), bytes.len() as u64)
 }
+
+/// Bounded JPEG marker scan for measurement dimensions. EXIF APP1 segments can
+/// carry rotation flags, so conservatively return None to let the full loader
+/// handle EXIF orientation.
+fn jpeg_dimensions(reader: &mut (impl Read + Seek), length: u64) -> Option<(usize, usize)> {
+    if length > MAX_FILE || length < 4 {
+        return None;
+    }
+    let mut soi = [0u8; 2];
+    reader.read_exact(&mut soi).ok()?;
+    if soi != [0xff, 0xd8] {
+        return None;
+    }
+    let mut at = 2u64;
+    for _ in 0..1024 {
+        let mut b = [0u8; 1];
+        loop {
+            if at >= length {
+                return None;
+            }
+            reader.read_exact(&mut b).ok()?;
+            at += 1;
+            if b[0] == 0xff {
+                break;
+            }
+        }
+        let mut marker = 0xff;
+        while marker == 0xff {
+            if at >= length {
+                return None;
+            }
+            reader.read_exact(&mut b).ok()?;
+            at += 1;
+            marker = b[0];
+        }
+        if marker == 0x00 || marker == 0x01 || (0xd0..=0xd8).contains(&marker) {
+            continue;
+        }
+        if marker == 0xd9 || marker == 0xda {
+            return None;
+        }
+        let mut len_bytes = [0u8; 2];
+        reader.read_exact(&mut len_bytes).ok()?;
+        at += 2;
+        let seg_len = u16::from_be_bytes(len_bytes) as u64;
+        if seg_len < 2 {
+            return None;
+        }
+        let payload_len = seg_len - 2;
+        let next = at.checked_add(payload_len)?;
+        if next > length {
+            return None;
+        }
+        // APP1 EXIF may specify orientation rotation.
+        if marker == 0xe1 && payload_len >= 6 {
+            let mut prefix = [0u8; 6];
+            reader.read_exact(&mut prefix).ok()?;
+            if &prefix == b"Exif\0\0" {
+                return None;
+            }
+        }
+        // SOF0..SOF3, SOF5..SOF7, SOF9..SOF11, SOF13..SOF15
+        let is_sof = matches!(
+            marker,
+            0xc0..=0xc3 | 0xc5..=0xc7 | 0xc9..=0xcb | 0xcd..=0xcf
+        );
+        if is_sof {
+            if payload_len < 5 {
+                return None;
+            }
+            let mut sof = [0u8; 5];
+            reader.read_exact(&mut sof).ok()?;
+            let h = u16::from_be_bytes([sof[1], sof[2]]) as usize;
+            let w = u16::from_be_bytes([sof[3], sof[4]]) as usize;
+            if w == 0 || h == 0 || w > 16384 || h > 16384 || w.checked_mul(h)? > MAX_PIXELS {
+                return None;
+            }
+            return Some((w, h));
+        }
+        reader.seek(SeekFrom::Start(next)).ok()?;
+        at = next;
+    }
+    None
+}
+
 pub(crate) fn measurement_size(path: &Path) -> Option<(usize, usize)> {
     // No bitmap decode, theme loop, ImageCache insert or texture allocation.
     let mut file = std::fs::File::open(path).ok()?;
     let length = file.metadata().ok()?.len();
-    png_dimensions(&mut file, length)
+    let mut magic = [0u8; 2];
+    file.read_exact(&mut magic).ok()?;
+    file.seek(SeekFrom::Start(0)).ok()?;
+    if magic == [0x89, b'P'] {
+        png_dimensions(&mut file, length)
+    } else if magic == [0xff, 0xd8] {
+        jpeg_dimensions(&mut file, length)
+    } else {
+        None
+    }
 }
 
 pub(crate) fn prepared_image(path: &Path, bg: Vec4f, fg: Vec4f) -> Option<Arc<ImageBuffer>> {
@@ -338,5 +432,33 @@ mod tests {
             Some((decoded.width, decoded.height))
         );
         assert_eq!((decoded.width, decoded.height), (128, 128));
+    }
+
+    #[test]
+    fn jpeg_header_reads_sof0_dimensions_and_defers_exif_images() {
+        // Minimal SOI + SOF0 (width=640, height=480) + EOI
+        let jpeg: &[u8] = &[
+            0xff, 0xd8, // SOI
+            0xff, 0xc0, 0x00, 0x0b, // SOF0, len=11
+            0x08, // precision
+            0x01, 0xe0, // height = 480
+            0x02, 0x80, // width = 640
+            0x01, 0x01, 0x11, 0x00, // 1 component
+            0xff, 0xd9, // EOI
+        ];
+        assert_eq!(
+            jpeg_dimensions(&mut std::io::Cursor::new(jpeg), jpeg.len() as u64),
+            Some((640, 480))
+        );
+        // SOI + APP1 Exif + SOF0 must conservatively return None so EXIF orientation runs.
+        let exif_jpeg: &[u8] = &[
+            0xff, 0xd8, 0xff, 0xe1, 0x00, 0x0a, b'E', b'x', b'i', b'f', 0x00, 0x00, 0x00, 0x00,
+            0xff, 0xc0, 0x00, 0x0b, 0x08, 0x01, 0xe0, 0x02, 0x80, 0x01, 0x01, 0x11, 0x00, 0xff,
+            0xd9,
+        ];
+        assert_eq!(
+            jpeg_dimensions(&mut std::io::Cursor::new(exif_jpeg), exif_jpeg.len() as u64),
+            None
+        );
     }
 }

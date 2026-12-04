@@ -17,7 +17,27 @@ struct Fonts {
     library: LazyHash<Library>,
 }
 static FONTS: LazyLock<Fonts> = LazyLock::new(|| {
-    let fonts: Vec<_> = typst_assets::fonts()
+    // `typst-assets = "=0.15.1"` returns 17 fonts in fixed order:
+    //   0..=5   LibertinusSerif-* (unused; typeset only selects New Computer Modern)
+    //   6       NewCMMath-Bold.otf
+    //   7       NewCMMath-Book.otf (unused; only regular/bold are emitted)
+    //   8       NewCMMath-Regular.otf
+    //   9..=12  NewCM10-{Regular,Bold,Italic,BoldItalic}.otf
+    //   13..=16 DejaVuSansMono* (unused)
+    // Consuming only the 6 needed slots avoids parsing and retaining the other
+    // 11 unused font faces in memory at runtime.
+    let mut assets = typst_assets::fonts();
+    let selected = [
+        assets.nth(6),
+        assets.nth(1),
+        assets.next(),
+        assets.next(),
+        assets.next(),
+        assets.next(),
+    ];
+    let fonts: Vec<_> = selected
+        .into_iter()
+        .flatten()
         .flat_map(|bytes| Font::iter(Bytes::new(bytes)))
         .collect();
     Fonts {
@@ -173,6 +193,30 @@ pub(super) fn svg(glyphs: &[Glyph], rules: &[Rule], width: f32, height: f32) -> 
 #[cfg(test)]
 mod tests {
     use super::*;
+    #[test]
+    fn loads_only_required_new_computer_modern_faces() {
+        let families: Vec<&str> = FONTS
+            .fonts
+            .iter()
+            .map(|font| font.info().family.as_str())
+            .collect();
+        assert_eq!(families.len(), 6);
+        assert_eq!(
+            families
+                .iter()
+                .filter(|&&family| family == "New Computer Modern")
+                .count(),
+            4
+        );
+        assert_eq!(
+            families
+                .iter()
+                .filter(|&&family| family == "New Computer Modern Math")
+                .count(),
+            2
+        );
+    }
+
     #[test]
     fn closed_world_has_no_files_packages_clock_or_unquoted_code() {
         let world = ClosedWorld(Source::detached(""));

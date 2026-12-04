@@ -63,7 +63,10 @@ script_mod! {
             let reverse = mix(reverse_old, reverse_new, self.backward)
             let paper = mix(self.paper.rgb, reverse.rgb, 0.07)
             let lighting = 0.88 + 0.13 * cos(angle) - 0.16 * pow(sin(angle), 8.0)
-            let folded = vec4(paper * lighting, 1.0)
+            // Subtle edge rim on dark paper so night-mode curls stay readable.
+            let dark_paper = 1.0 - max(self.paper.r, max(self.paper.g, self.paper.b))
+            let rim = smoothstep(0.86, 1.0, cos(angle)) * dark_paper * 0.12
+            let folded = vec4(paper * lighting + vec3(rim, rim, rim), 1.0)
             let edge = smoothstep(radius - 1.0 / max(self.rect_size.x, 1.0), radius, distance)
             return mix(folded, revealed, edge)
         }
@@ -187,6 +190,23 @@ impl PageTurn {
     pub fn cancel(&mut self) {
         self.transition = Transition::default();
         self.frame = NextFrame::default();
+    }
+
+    pub fn release_textures(&mut self, cx: &mut Cx) {
+        self.cancel();
+        self.appearance = None;
+        // Keep DrawPass and DrawList2d alive so retained Areas inside native
+        // paragraph widgets never point to a freed DrawListId generation.
+        // Replacing only the Texture handles frees the full-screen GPU targets.
+        if let Some(surface) = &mut self.surface {
+            surface.targets = [render_texture(cx), render_texture(cx)];
+            surface.current = 0;
+            surface.pass.set_color_texture(
+                cx,
+                &surface.targets[0],
+                DrawPassClearColor::ClearWith(Vec4f::default()),
+            );
+        }
     }
 
     pub fn finish(&mut self) {

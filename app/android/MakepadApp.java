@@ -33,6 +33,7 @@ import dev.makepad.android.MakepadActivity;
 /** App-specific Activity additions that cargo-makepad's generated subclass lacks. */
 public class MakepadApp extends MakepadActivity {
     private static final int EPUB_PICKER_REQUEST = 0x5257;
+    private static final int POST_NOTIFICATIONS_REQUEST = 0x5259;
     private static String lanSession;
 
     private static native void nativeOnLanTransferServiceStopped(String session);
@@ -40,6 +41,13 @@ public class MakepadApp extends MakepadActivity {
     public String startLanTransferService(String session, boolean english) {
         synchronized (MakepadApp.class) {
             try {
+                if (Build.VERSION.SDK_INT >= 33
+                        && checkSelfPermission("android.permission.POST_NOTIFICATIONS")
+                                != android.content.pm.PackageManager.PERMISSION_GRANTED) {
+                    runOnUiThread(() -> requestPermissions(
+                            new String[] { "android.permission.POST_NOTIFICATIONS" },
+                            POST_NOTIFICATIONS_REQUEST));
+                }
                 Intent intent = new Intent(this, LanTransferService.class);
                 intent.putExtra("session", session);
                 intent.putExtra("english", english);
@@ -150,7 +158,7 @@ public class MakepadApp extends MakepadActivity {
 
         private void stopReceiver() {
             if (session != null) { nativeOnLanTransferServiceStopped(session); }
-            stopForeground(true);
+            stopForeground(STOP_FOREGROUND_REMOVE);
             stopSelf();
         }
 
@@ -205,45 +213,49 @@ public class MakepadApp extends MakepadActivity {
             return;
         }
 
-        ArrayList<File> copiedFiles = new ArrayList<>();
-        try {
-            LinkedHashSet<Uri> uris = new LinkedHashSet<>();
-            ClipData clip = data.getClipData();
-            if (clip != null) {
-                for (int index = 0; index < clip.getItemCount(); index++) {
-                    Uri uri = clip.getItemAt(index).getUri();
-                    if (uri != null) {
-                        uris.add(uri);
-                    }
+        final LinkedHashSet<Uri> uris = new LinkedHashSet<>();
+        ClipData clip = data.getClipData();
+        if (clip != null) {
+            for (int index = 0; index < clip.getItemCount(); index++) {
+                Uri uri = clip.getItemAt(index).getUri();
+                if (uri != null) {
+                    uris.add(uri);
                 }
             }
-            if (data.getData() != null) {
-                uris.add(data.getData());
-            }
-            if (uris.isEmpty()) {
-                nativeOnEpubPickerResult(2, null, "系统没有返回所选文件");
-                return;
-            }
-
-            File importDir = new File(getCacheDir(), "readwise-import");
-            if (!importDir.exists() && !importDir.mkdirs()) {
-                throw new IllegalStateException("无法创建 EPUB 导入缓存目录");
-            }
-
-            ArrayList<String> paths = new ArrayList<>();
-            int index = 0;
-            for (Uri uri : uris) {
-                File copy = copyToImportCache(uri, importDir, index++);
-                copiedFiles.add(copy);
-                paths.add(copy.getAbsolutePath());
-            }
-            nativeOnEpubPickerResult(1, paths.toArray(new String[0]), null);
-        } catch (Exception error) {
-            for (File copiedFile : copiedFiles) {
-                copiedFile.delete();
-            }
-            nativeOnEpubPickerResult(2, null, messageFor(error));
         }
+        if (data.getData() != null) {
+            uris.add(data.getData());
+        }
+        if (uris.isEmpty()) {
+            nativeOnEpubPickerResult(2, null, "系统没有返回所选文件");
+            return;
+        }
+
+        // Copy SAF streams off the Android UI thread so large EPUB/PDF or cloud
+        // provider reads never trigger an ANR.
+        new Thread(() -> {
+            ArrayList<File> copiedFiles = new ArrayList<>();
+            try {
+                File importDir = new File(getCacheDir(), "readwise-import");
+                if (!importDir.exists() && !importDir.mkdirs()) {
+                    throw new IllegalStateException("无法创建 EPUB 导入缓存目录");
+                }
+
+                ArrayList<String> paths = new ArrayList<>();
+                int index = 0;
+                for (Uri uri : uris) {
+                    File copy = copyToImportCache(uri, importDir, index++);
+                    copiedFiles.add(copy);
+                    paths.add(copy.getAbsolutePath());
+                }
+                nativeOnEpubPickerResult(1, paths.toArray(new String[0]), null);
+            } catch (Exception error) {
+                for (File copiedFile : copiedFiles) {
+                    copiedFile.delete();
+                }
+                nativeOnEpubPickerResult(2, null, messageFor(error));
+            }
+        }, "readwise-import-copy").start();
     }
 
     private File copyToImportCache(Uri uri, File importDir, int index) throws Exception {

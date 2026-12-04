@@ -332,6 +332,10 @@ fn current_clipped_rect(cx: &Cx, area: Area) -> Rect {
     area.clipped_rect(cx)
 }
 
+fn is_touch_platform() -> bool {
+    cfg!(any(target_os = "android", target_os = "ios"))
+}
+
 fn uses_compact_layout_for_platform(size: DVec2, is_mobile: bool) -> bool {
     is_mobile
         && size.x > 0.0
@@ -340,7 +344,23 @@ fn uses_compact_layout_for_platform(size: DVec2, is_mobile: bool) -> bool {
 }
 
 fn uses_compact_layout(size: DVec2) -> bool {
-    uses_compact_layout_for_platform(size, cfg!(any(target_os = "android", target_os = "ios")))
+    uses_compact_layout_for_platform(size, is_touch_platform())
+}
+
+/// Paged touch reading divides the viewport into left 22% (previous),
+/// center 56% (toggle toolbar), and right 22% (next) tap zones.
+fn reader_paged_tap_turn(rect: Rect, tap: DVec2) -> Option<bool> {
+    if rect.size.x <= 0.0 {
+        return None;
+    }
+    let ratio = (tap.x - rect.pos.x) / rect.size.x;
+    if ratio < 0.22 {
+        Some(false)
+    } else if ratio > 0.78 {
+        Some(true)
+    } else {
+        None
+    }
 }
 
 fn screen_orientation_changed(old_size: DVec2, new_size: DVec2) -> bool {
@@ -1408,6 +1428,7 @@ enum VocabAction {
         entries: Vec<VocabEntry>,
         message: String,
         reviewed_lemma: Option<String>,
+        mastered_lemma: Option<String>,
     },
     Removed {
         entries: Vec<VocabEntry>,
@@ -1513,6 +1534,12 @@ fn spawn_set_vocab_status(lemma: String, status: &'static str) {
             Cx::post_action(VocabAction::Error(error));
             return;
         }
+        let mastered_lemma = if status == "mastered" {
+            let _ = db.add_known_word(&lemma, "mastered");
+            Some(lemma.clone())
+        } else {
+            None
+        };
         match db.vocab_book_list() {
             Ok(entries) => Cx::post_action(VocabAction::Updated {
                 entries,
@@ -1528,6 +1555,7 @@ fn spawn_set_vocab_status(lemma: String, status: &'static str) {
                     format!("{lemma} 已回到学习中")
                 },
                 reviewed_lemma: None,
+                mastered_lemma,
             }),
             Err(error) => Cx::post_action(VocabAction::Error(error)),
         }
@@ -1542,6 +1570,12 @@ fn spawn_review_vocab(lemma: String, status: &'static str) {
             Cx::post_action(VocabAction::Error(error));
             return;
         }
+        let mastered_lemma = if status == "mastered" {
+            let _ = db.add_known_word(&lemma, "mastered");
+            Some(lemma.clone())
+        } else {
+            None
+        };
         match db.vocab_book_list() {
             Ok(entries) => Cx::post_action(VocabAction::Updated {
                 entries,
@@ -1557,6 +1591,7 @@ fn spawn_review_vocab(lemma: String, status: &'static str) {
                     format!("{lemma}：继续学习")
                 },
                 reviewed_lemma: Some(lemma),
+                mastered_lemma,
             }),
             Err(error) => Cx::post_action(VocabAction::Error(error)),
         }
@@ -2772,16 +2807,26 @@ struct ReaderSearchHit {
 static OPEN_BOOK_REQUEST_ID: AtomicU64 = AtomicU64::new(0);
 static READER_BOOK_PAGINATION_REVISION: AtomicU64 = AtomicU64::new(0);
 
+fn hash_u64(feed: impl FnOnce(&mut std::collections::hash_map::DefaultHasher)) -> u64 {
+    use std::hash::Hasher;
+    let mut hasher = std::collections::hash_map::DefaultHasher::new();
+    feed(&mut hasher);
+    hasher.finish()
+}
+
 fn reader_book_content_key() -> Option<(String, u64, usize)> {
+    use std::hash::Hash;
     let book = CURRENT_BOOK.read().unwrap();
     let book = book.as_ref()?;
-    let key = reader_source_hash(&format!(
-        "{}:{}:{}:{}",
-        book.id,
-        OPEN_BOOK_REQUEST_ID.load(Ordering::Relaxed),
-        READER_BOOK_PAGINATION_REVISION.load(Ordering::Relaxed),
-        *GLOSS_ENABLED.read().unwrap()
-    ));
+    let request_id = OPEN_BOOK_REQUEST_ID.load(Ordering::Relaxed);
+    let revision = READER_BOOK_PAGINATION_REVISION.load(Ordering::Relaxed);
+    let gloss_enabled = *GLOSS_ENABLED.read().unwrap();
+    let key = hash_u64(|h| {
+        book.id.hash(h);
+        request_id.hash(h);
+        revision.hash(h);
+        gloss_enabled.hash(h);
+    });
     Some((book.id.clone(), key, book.chapters.len()))
 }
 
@@ -2789,10 +2834,14 @@ fn reader_book_content_key() -> Option<(String, u64, usize)> {
 /// A known-word save rebuilds book-wide page counts, but silencing an existing
 /// ruby does not invalidate the active page's geometry or reading anchor.
 fn reader_page_layout_signature(chapter: usize, content_version: u64, layout_key: u64) -> u64 {
-    reader_source_hash(&format!(
-        "{}:{chapter}:{content_version}:{layout_key}",
-        OPEN_BOOK_REQUEST_ID.load(Ordering::Relaxed)
-    ))
+    use std::hash::Hash;
+    let request_id = OPEN_BOOK_REQUEST_ID.load(Ordering::Relaxed);
+    hash_u64(|h| {
+        request_id.hash(h);
+        chapter.hash(h);
+        content_version.hash(h);
+        layout_key.hash(h);
+    })
 }
 
 /// 当前打开的书对应的书架项。
@@ -2828,7 +2877,13 @@ enum CardAction {
     },
 }
 
-fn spawn_add_vocab(lemma: String, word: String, gloss: String, book_id: Option<String>) {
+fn spawn_add_vocab(
+    lemma: String,
+    word: String,
+    gloss: String,
+    book_id: Option<String>,
+    context_sentence: Option<String>,
+) {
     std::thread::spawn(move || {
         let Some(db) = DB.get() else { return };
         let level = readwise_core::vocab::lemma::word_level(&word);
@@ -2841,12 +2896,15 @@ fn spawn_add_vocab(lemma: String, word: String, gloss: String, book_id: Option<S
         } else {
             Some(gloss)
         };
+        let context_sentence = context_sentence
+            .map(|s| s.trim().to_string())
+            .filter(|s| !s.is_empty());
         let input = readwise_core::vocab::models::VocabBookAddInput {
             lemma,
             word,
             gloss,
             level: Some(level),
-            context_sentence: None,
+            context_sentence,
             book_id,
         };
         match db.vocab_book_add(&input) {
@@ -2863,6 +2921,8 @@ fn spawn_mark_known(lemma: String, book_id: Option<String>) {
             .ok_or_else(|| "数据库尚未就绪".to_string())
             .and_then(|db| {
                 db.add_known_word(&lemma, "marked")?;
+                // Keep vocab_book status consistent when a learning word is marked known in reader.
+                let _ = db.vocab_book_set_status(&lemma, "mastered");
                 let known_count = match db.get_known_words() {
                     Ok(words) => Some(words.len()),
                     Err(error) => {
@@ -3023,6 +3083,7 @@ pub(crate) fn current_reader_link_color(hovered: bool, pressed: bool) -> Vec4f {
 #[derive(Clone, Copy)]
 struct ReaderScenePalette {
     surface: Vec4f,
+    card: Vec4f,
     text: Vec4f,
     field: Vec4f,
     border: Vec4f,
@@ -3036,6 +3097,7 @@ fn reader_scene_palette(background: ReaderBackground, theme: ReaderTheme) -> Rea
     let (surface, text) = reader_palette(background, theme);
     let values = match background {
         ReaderBackground::Original => (
+            0xfaf9_f7ff,
             0xf3f3_f3ff,
             0xd8d8_d8ff,
             0x6666_66ff,
@@ -3044,14 +3106,16 @@ fn reader_scene_palette(background: ReaderBackground, theme: ReaderTheme) -> Rea
             0x2222_2228,
         ),
         ReaderBackground::Paper => (
+            0xfffd_f8ff,
             0xe9e4_d7ff,
             0xd5cd_bdff,
             0x716a_60ff,
-            0x805d_35ff,
+            0x9c50_39ff,
             0x2b29_2514,
             0x2b29_2528,
         ),
         ReaderBackground::Quiet => (
+            0xf9ee_d8ff,
             0xe2cf_acff,
             0xccb9_95ff,
             0x7562_4eff,
@@ -3060,6 +3124,7 @@ fn reader_scene_palette(background: ReaderBackground, theme: ReaderTheme) -> Rea
             0x3b30_2528,
         ),
         ReaderBackground::Sage => (
+            0xf1f6_eeff,
             0xd3df_cfff,
             0xbecd_b8ff,
             0x6070_65ff,
@@ -3068,6 +3133,7 @@ fn reader_scene_palette(background: ReaderBackground, theme: ReaderTheme) -> Rea
             0x2734_2b28,
         ),
         ReaderBackground::Sepia => (
+            0xf8f0_dfff,
             0xe6d8_bcff,
             0xcbbd_a2ff,
             0x8c78_5bff,
@@ -3076,6 +3142,7 @@ fn reader_scene_palette(background: ReaderBackground, theme: ReaderTheme) -> Rea
             0x3327_1b28,
         ),
         ReaderBackground::Snow => (
+            0xf8f9_f8ff,
             0xf3f4_f3ff,
             0xd8dc_d8ff,
             0x6b70_6bff,
@@ -3084,6 +3151,7 @@ fn reader_scene_palette(background: ReaderBackground, theme: ReaderTheme) -> Rea
             0x1415_1828,
         ),
         ReaderBackground::Night => (
+            0x282e_36ff,
             0x343b_43ff,
             0x4650_5aff,
             0x9a9b_99ff,
@@ -3092,6 +3160,7 @@ fn reader_scene_palette(background: ReaderBackground, theme: ReaderTheme) -> Rea
             0xffffff28,
         ),
         ReaderBackground::FollowTheme if theme == ReaderTheme::Light => (
+            0xeaea_eaff,
             0xc7c7_c7ff,
             0xb9b9_b9ff,
             0x6868_68ff,
@@ -3100,6 +3169,7 @@ fn reader_scene_palette(background: ReaderBackground, theme: ReaderTheme) -> Rea
             0x3333_3328,
         ),
         ReaderBackground::FollowTheme => (
+            0x5858_58ff,
             0x5959_59ff,
             0x6868_68ff,
             0xaaaa_aaff,
@@ -3110,13 +3180,14 @@ fn reader_scene_palette(background: ReaderBackground, theme: ReaderTheme) -> Rea
     };
     ReaderScenePalette {
         surface,
+        card: Vec4f::from_u32(values.0),
         text,
-        field: Vec4f::from_u32(values.0),
-        border: Vec4f::from_u32(values.1),
-        muted: Vec4f::from_u32(values.2),
-        accent: Vec4f::from_u32(values.3),
-        hover: Vec4f::from_u32(values.4),
-        pressed: Vec4f::from_u32(values.5),
+        field: Vec4f::from_u32(values.1),
+        border: Vec4f::from_u32(values.2),
+        muted: Vec4f::from_u32(values.3),
+        accent: Vec4f::from_u32(values.4),
+        hover: Vec4f::from_u32(values.5),
+        pressed: Vec4f::from_u32(values.6),
     }
 }
 
@@ -3162,6 +3233,85 @@ fn apply_reader_button_palette_with_focus(
 
 fn apply_reader_button_palette(cx: &mut Cx, widget: WidgetRef, palette: ReaderScenePalette) {
     apply_reader_button_palette_with_focus(cx, widget, palette, palette.hover);
+}
+
+fn apply_primary_button_palette(cx: &mut Cx, widget: WidgetRef, palette: ReaderScenePalette) {
+    let accent = palette.accent;
+    let luma = 0.2126 * accent.x + 0.7152 * accent.y + 0.0722 * accent.z;
+    let fg = if luma > 0.58 {
+        Vec4f::from_u32(0x1b1e_22ff)
+    } else {
+        Vec4f::from_u32(0xfffd_f8ff)
+    };
+    let hover = vec4(
+        (accent.x * 0.90).clamp(0.0, 1.0),
+        (accent.y * 0.90).clamp(0.0, 1.0),
+        (accent.z * 0.90).clamp(0.0, 1.0),
+        1.0,
+    );
+    let pressed = vec4(
+        (accent.x * 0.80).clamp(0.0, 1.0),
+        (accent.y * 0.80).clamp(0.0, 1.0),
+        (accent.z * 0.80).clamp(0.0, 1.0),
+        1.0,
+    );
+    apply_widget_paint(
+        cx,
+        widget,
+        &[
+            (ids!(draw_text.color), fg),
+            (ids!(draw_text.color_hover), fg),
+            (ids!(draw_text.color_down), fg),
+            (ids!(draw_text.color_focus), fg),
+            (ids!(draw_bg.color), accent),
+            (ids!(draw_bg.color_hover), hover),
+            (ids!(draw_bg.color_down), pressed),
+            (ids!(draw_bg.color_focus), accent),
+            (ids!(draw_bg.border_color), accent),
+            (ids!(draw_bg.border_color_hover), hover),
+            (ids!(draw_bg.border_color_down), pressed),
+            (ids!(draw_bg.border_color_focus), accent),
+        ],
+        &[],
+    );
+}
+
+fn apply_destructive_button_palette(cx: &mut Cx, widget: WidgetRef) {
+    let bg = Vec4f::from_u32(0xc93b_3bff);
+    let hover = Vec4f::from_u32(0xb130_30ff);
+    let down = Vec4f::from_u32(0x9626_26ff);
+    let fg = Vec4f::from_u32(0xffff_ffff);
+    apply_widget_paint(
+        cx,
+        widget,
+        &[
+            (ids!(draw_text.color), fg),
+            (ids!(draw_text.color_hover), fg),
+            (ids!(draw_text.color_down), fg),
+            (ids!(draw_text.color_focus), fg),
+            (ids!(draw_bg.color), bg),
+            (ids!(draw_bg.color_hover), hover),
+            (ids!(draw_bg.color_down), down),
+            (ids!(draw_bg.color_focus), bg),
+            (ids!(draw_bg.border_color), bg),
+            (ids!(draw_bg.border_color_hover), hover),
+            (ids!(draw_bg.border_color_down), down),
+            (ids!(draw_bg.border_color_focus), bg),
+        ],
+        &[],
+    );
+}
+
+fn apply_reader_card_palette(cx: &mut Cx, widget: WidgetRef, palette: ReaderScenePalette) {
+    apply_widget_paint(
+        cx,
+        widget,
+        &[
+            (ids!(draw_bg.color), palette.card),
+            (ids!(draw_bg.border_color), palette.border),
+        ],
+        &[(ids!(draw_bg.border_size), 1.0)],
+    );
 }
 
 // Flat navigation/entry rows should not inherit the input-field border and fill.
@@ -3366,6 +3516,25 @@ fn apply_reader_dropdown_popup_palette(
 #[cfg(test)]
 mod reader_scene_palette_tests {
     use super::*;
+
+    #[test]
+    fn centered_search_excerpt_keeps_late_matches_visible() {
+        let plain = format!("{} targetword {}", "alpha ".repeat(40), "omega ".repeat(20));
+        let excerpt = centered_search_excerpt(&plain, "targetword", 120);
+        assert!(excerpt.contains("targetword"), "{excerpt}");
+        assert!(excerpt.starts_with('…'), "{excerpt}");
+    }
+
+    #[test]
+    fn reader_paged_tap_zones_divide_left_center_and_right() {
+        let rect = Rect {
+            pos: dvec2(10.0, 20.0),
+            size: dvec2(400.0, 700.0),
+        };
+        assert_eq!(reader_paged_tap_turn(rect, dvec2(50.0, 200.0)), Some(false));
+        assert_eq!(reader_paged_tap_turn(rect, dvec2(210.0, 200.0)), None);
+        assert_eq!(reader_paged_tap_turn(rect, dvec2(380.0, 200.0)), Some(true));
+    }
 
     #[test]
     fn scene_surface_and_text_share_the_canonical_reader_palette() {
@@ -4502,6 +4671,32 @@ enum ReaderSearchAction {
     },
 }
 
+fn centered_search_excerpt(plain: &str, needle_lower: &str, max_chars: usize) -> String {
+    let compact = plain.split_whitespace().collect::<Vec<_>>().join(" ");
+    let compact_chars: Vec<char> = compact.chars().collect();
+    if compact_chars.len() <= max_chars {
+        return compact;
+    }
+    let lower = compact.to_lowercase();
+    let match_char = lower
+        .find(needle_lower)
+        .map(|byte_idx| lower[..byte_idx].chars().count())
+        .unwrap_or(0);
+    let half = max_chars / 3;
+    let start = match_char.saturating_sub(half);
+    let end = (start + max_chars).min(compact_chars.len());
+    let start = end.saturating_sub(max_chars);
+    let mut out = String::new();
+    if start > 0 {
+        out.push('…');
+    }
+    out.extend(&compact_chars[start..end]);
+    if end < compact_chars.len() {
+        out.push('…');
+    }
+    out
+}
+
 fn spawn_reader_search(book_id: String, query: String) {
     std::thread::spawn(move || {
         let chapters = CURRENT_BOOK
@@ -4521,11 +4716,10 @@ fn spawn_reader_search(book_id: String, query: String) {
                     {
                         let plain = readwise_core::vocab::annotate::rendered_text(fragment);
                         if plain.to_lowercase().contains(&needle) {
-                            let excerpt = plain.split_whitespace().collect::<Vec<_>>().join(" ");
                             hits.push(ReaderSearchHit {
                                 chapter,
                                 block,
-                                excerpt: excerpt.chars().take(120).collect(),
+                                excerpt: centered_search_excerpt(&plain, &needle, 120),
                             });
                             if hits.len() >= 100 {
                                 break;
@@ -4815,31 +5009,47 @@ fn percent_encode_query(text: &str) -> String {
     out
 }
 
+#[cfg(any(target_os = "macos", target_os = "windows", target_os = "linux"))]
+static ACTIVE_TTS_CHILD: LazyLock<Mutex<Option<std::process::Child>>> =
+    LazyLock::new(|| Mutex::new(None));
+
 fn speak_text(text: String) {
     std::thread::spawn(move || {
-        #[cfg(target_os = "macos")]
-        let result = std::process::Command::new("say").arg(&text).status();
-        #[cfg(target_os = "windows")]
-        let result = std::process::Command::new("PowerShell")
-            .args([
-                "-NoProfile",
-                "-Command",
-                "Add-Type -AssemblyName System.Speech; $s=New-Object System.Speech.Synthesis.SpeechSynthesizer; $s.Speak($args[0])",
-                "--",
-                &text,
-            ])
-            .status();
-        #[cfg(target_os = "linux")]
-        let result = std::process::Command::new("spd-say").arg(&text).status();
+        #[cfg(any(target_os = "macos", target_os = "windows", target_os = "linux"))]
+        {
+            if let Ok(mut guard) = ACTIVE_TTS_CHILD.lock() {
+                if let Some(mut prev) = guard.take() {
+                    let _ = prev.kill();
+                    let _ = prev.wait();
+                }
+            }
+            #[cfg(target_os = "macos")]
+            let spawned = std::process::Command::new("say").arg(&text).spawn();
+            #[cfg(target_os = "windows")]
+            let spawned = std::process::Command::new("PowerShell")
+                .args([
+                    "-NoProfile",
+                    "-Command",
+                    "Add-Type -AssemblyName System.Speech; $s=New-Object System.Speech.Synthesis.SpeechSynthesizer; $s.Speak($args[0])",
+                    "--",
+                    &text,
+                ])
+                .spawn();
+            #[cfg(target_os = "linux")]
+            let spawned = std::process::Command::new("spd-say").arg(&text).spawn();
+            match spawned {
+                Ok(child) => {
+                    if let Ok(mut guard) = ACTIVE_TTS_CHILD.lock() {
+                        *guard = Some(child);
+                    }
+                }
+                Err(error) => ::log::error!("发音失败: {}", error),
+            }
+        }
         #[cfg(not(any(target_os = "macos", target_os = "windows", target_os = "linux")))]
-        let _ = &text;
-        #[cfg(not(any(target_os = "macos", target_os = "windows", target_os = "linux")))]
-        let result: Result<std::process::ExitStatus, std::io::Error> = Err(std::io::Error::new(
-            std::io::ErrorKind::Unsupported,
-            "当前平台暂不支持系统发音",
-        ));
-        if let Err(error) = result {
-            ::log::error!("发音失败: {}", error);
+        {
+            let _ = &text;
+            ::log::info!("当前平台暂不支持系统发音");
         }
     });
 }
@@ -6393,7 +6603,7 @@ script_mod! {
             }
         }
         more_btn := ButtonFlatter{
-            width: 40 height: 36 text: "•••"
+            width: 44 height: 40 text: "•••"
             enable_long_press: true
             draw_text.text_style.font_size: 13
         }
@@ -6404,9 +6614,9 @@ script_mod! {
         new_batch: true
         capture_overload: false
         cursor: MouseCursor.Hand
-        flow: Down spacing: 5 padding: 10
+        flow: Down spacing: 6 padding: 10
         draw_bg.color: theme.color_u_hidden
-        draw_bg.border_radius: 8.0
+        draw_bg.border_radius: 10.0
         cover := View{
             width: Fill height: 116
             flow: Overlay
@@ -6417,16 +6627,23 @@ script_mod! {
                 new_batch: true
                 align: Center
                 draw_bg.color: theme.color_highlight
-                draw_bg.border_radius: 5.0
+                draw_bg.border_radius: 6.0
                 cover_letter := Label{
                     text: ""
-                    draw_text.text_style.font_size: 28
+                    draw_text.text_style: theme.font_bold{font_size: 28}
                 }
             }
             cover_img := Image{
                 width: Fill height: Fill
                 fit: ImageFit.Smallest
             }
+        }
+        card_title := Label{
+            width: Fill height: Fit
+            max_lines: 2
+            text_overflow: Ellipsis
+            text: ""
+            draw_text.text_style.font_size: 12
         }
         grid_status_row := View{
             width: Fill
@@ -6439,10 +6656,10 @@ script_mod! {
                 text_overflow: Ellipsis
                 text: ""
                 draw_text.color: theme.color_highlight
-                draw_text.text_style.font_size: 9
+                draw_text.text_style.font_size: 9.5
             }
             more_btn := ButtonFlatter{
-                width: 34 height: 30 text: "•••"
+                width: 38 height: 34 text: "•••"
                 enable_long_press: true
                 draw_text.text_style.font_size: 11
             }
@@ -6733,9 +6950,8 @@ script_mod! {
         list := PortalList{
             width: Fill height: Fill
             spacing: 8
-            // Text inputs own pointer drags for selecting and copying notes.
-            // The list still scrolls with the wheel and its scrollbar.
-            drag_scrolling: false
+            // Text inputs own pointer drags on desktop; mobile needs touch drag scrolling.
+            drag_scrolling: #(cfg!(any(target_os = "android", target_os = "ios")))
             scroll_bar: ScrollBar{
                 draw_bg +: {
                     color: #0000
@@ -6781,7 +6997,7 @@ script_mod! {
         }
         skill_actions := View{
             width: Fill height: Fit
-            flow: Right spacing: 4
+            flow: Flow.Right{wrap: true} spacing: 4
             align: Align{y: 0.5}
             skill_active := CheckBox{text: "启用"}
             skill_use := ButtonFlatter{text: "下次提问使用"}
@@ -6884,13 +7100,13 @@ script_mod! {
         }
         vocab_card_bottom := View{
             width: Fill height: Fit
-            flow: Right spacing: 6
+            flow: Flow.Right{wrap: true} spacing: 6
             align: Align{y: 0.5}
             vocab_meta := Label{
-                width: Fill height: Fit
+                width: Fit height: Fit
                 text: ""
                 draw_text.color: theme.color_label_inner_disabled
-                draw_text.text_style.font_size: 8.5
+                draw_text.text_style.font_size: 9.5
             }
             vocab_speak := ButtonFlatter{text: "发音"}
             vocab_review := ButtonFlatter{text: "复习"}
@@ -6928,7 +7144,15 @@ script_mod! {
         width: Fill height: 190
         draw_bg.color: theme.color_bg_container
         draw_grid.color: theme.color_chart_grid
-        draw_bar.color: theme.color_chart_reading
+        draw_bar +: {
+            color: theme.color_chart_reading
+            pixel: fn() {
+                let sdf = Sdf2d.viewport(self.pos * self.rect_size)
+                sdf.box(0.0, 0.0, self.rect_size.x, self.rect_size.y + 4.0, 4.0)
+                sdf.fill(self.color)
+                return sdf.result
+            }
+        }
     }
 
     mod.widgets.ReaderPageIndicatorBase = #(ReaderPageIndicator::register_widget(vm))
@@ -7364,26 +7588,88 @@ script_mod! {
                         width: Fill height: Fill
                         flow: Right
                         sidebar := SolidView{
-                        width: 150 height: Fill
-                        flow: Down padding: 12 spacing: 8
+                        width: 176 height: Fill
+                        flow: Down padding: Inset{left: 12 right: 12 top: 16 bottom: 12} spacing: 4
                         draw_bg.color: theme.color_bg_app
                         app_title := Label{
+                            padding: Inset{left: 10 bottom: 10}
                             text: "ReadWise"
-                            draw_text.text_style.font_size: 15
+                            draw_text.text_style: theme.font_bold{font_size: 17}
                         }
-                        nav_library := ButtonFlat{ width: Fill text: "书库" }
-                        nav_reader := ButtonFlat{ width: Fill text: "阅读" }
-                        nav_chat := ButtonFlat{ width: Fill text: "AI 对话" }
-                        nav_skills := ButtonFlat{ width: Fill text: "AI 技能" }
-                        nav_vocab := ButtonFlat{ width: Fill text: "生词本" }
-                        nav_statistics := ButtonFlat{ width: Fill text: "统计" }
-                        nav_settings := ButtonFlat{ width: Fill text: "设置" }
+                        nav_library := ButtonFlatter{
+                            width: Fill height: 38 margin: 0 spacing: 10
+                            padding: Inset{left: 10 right: 10}
+                            align: Align{x: 0.0 y: 0.5}
+                            icon_walk: Walk{width: 18 height: 18}
+                            draw_icon +: {svg: crate_resource("self:resources/icons/nav_shelf.svg")}
+                            draw_bg.border_radius: 8.0
+                            text: "书库"
+                        }
+                        nav_reader := ButtonFlatter{
+                            width: Fill height: 38 margin: 0 spacing: 10
+                            padding: Inset{left: 10 right: 10}
+                            align: Align{x: 0.0 y: 0.5}
+                            icon_walk: Walk{width: 18 height: 18}
+                            draw_icon +: {svg: crate_resource("self:resources/icons/nav_reading.svg")}
+                            draw_bg.border_radius: 8.0
+                            text: "阅读"
+                        }
+                        nav_chat := ButtonFlatter{
+                            width: Fill height: 38 margin: 0 spacing: 10
+                            padding: Inset{left: 10 right: 10}
+                            align: Align{x: 0.0 y: 0.5}
+                            icon_walk: Walk{width: 18 height: 18}
+                            draw_icon +: {svg: crate_resource("self:resources/icons/nav_chat.svg")}
+                            draw_bg.border_radius: 8.0
+                            text: "AI 对话"
+                        }
+                        nav_skills := ButtonFlatter{
+                            width: Fill height: 38 margin: 0 spacing: 10
+                            padding: Inset{left: 10 right: 10}
+                            align: Align{x: 0.0 y: 0.5}
+                            icon_walk: Walk{width: 18 height: 18}
+                            draw_icon +: {svg: crate_resource("self:resources/icons/nav_skills.svg")}
+                            draw_bg.border_radius: 8.0
+                            text: "AI 技能"
+                        }
+                        nav_vocab := ButtonFlatter{
+                            width: Fill height: 38 margin: 0 spacing: 10
+                            padding: Inset{left: 10 right: 10}
+                            align: Align{x: 0.0 y: 0.5}
+                            icon_walk: Walk{width: 18 height: 18}
+                            draw_icon +: {svg: crate_resource("self:resources/icons/nav_vocab.svg")}
+                            draw_bg.border_radius: 8.0
+                            text: "生词本"
+                        }
+                        nav_statistics := ButtonFlatter{
+                            width: Fill height: 38 margin: 0 spacing: 10
+                            padding: Inset{left: 10 right: 10}
+                            align: Align{x: 0.0 y: 0.5}
+                            icon_walk: Walk{width: 18 height: 18}
+                            draw_icon +: {svg: crate_resource("self:resources/icons/nav_time.svg")}
+                            draw_bg.border_radius: 8.0
+                            text: "统计"
+                        }
+                        nav_settings := ButtonFlatter{
+                            width: Fill height: 38 margin: 0 spacing: 10
+                            padding: Inset{left: 10 right: 10}
+                            align: Align{x: 0.0 y: 0.5}
+                            icon_walk: Walk{width: 18 height: 18}
+                            draw_icon +: {svg: crate_resource("self:resources/icons/reader_settings.svg")}
+                            draw_bg.border_radius: 8.0
+                            text: "设置"
+                        }
                         sidebar_fill := View{ width: Fill height: Fill }
                         db_status := Label{
                             width: Fill
+                            padding: Inset{left: 10 right: 6}
                             text: "数据库初始化中…"
-                            draw_text.text_style.font_size: 8.5
+                            draw_text.text_style.font_size: 9.5
                         }
+                    }
+                    sidebar_divider := SolidView{
+                        width: 1 height: Fill
+                        draw_bg.color: theme.color_bevel
                     }
                     main_column := SolidView{
                         width: Fill height: Fill
@@ -7424,7 +7710,7 @@ script_mod! {
                                     library_title := Label{
                                         width: Fill
                                         text: "书库"
-                                        draw_text.text_style.font_size: 18
+                                        draw_text.text_style: theme.font_bold{font_size: 20}
                                     }
                                     library_actions := View{
                                         width: Fit height: Fit flow: Right spacing: 10
@@ -8085,7 +8371,7 @@ script_mod! {
                                                     draw_text.text_style: theme.font_bold{font_size: 26}
                                                 }
                                                 card_speak_btn := ButtonFlatter{
-                                                    width: 34 height: 34 text: ""
+                                                    width: 40 height: 40 text: ""
                                                     icon_walk: Walk{width: 20 height: 20}
                                                     draw_icon.svg: crate_resource("self:resources/icons/word_speak.svg")
                                                 }
@@ -8105,7 +8391,7 @@ script_mod! {
                                                 }
                                                 Filler{}
                                                 close_card_btn := ButtonFlatter{
-                                                    width: 34 height: 34 text: ""
+                                                    width: 40 height: 40 text: ""
                                                     icon_walk: Walk{width: 20 height: 20}
                                                     draw_icon.svg: crate_resource("self:resources/icons/word_close.svg")
                                                 }
@@ -8153,6 +8439,7 @@ script_mod! {
                                             card_actions := View{
                                                 width: Fill height: Fit
                                                 flow: Flow.Right{wrap: true} spacing: 8
+                                                know_btn := WordCardAction{text: "标为已认识"}
                                                 add_vocab_btn := WordCardAction{
                                                     text: "加入生词本"
                                                     draw_icon.svg: crate_resource("self:resources/icons/reader_notes.svg")
@@ -8170,7 +8457,6 @@ script_mod! {
                                                 visible: false
                                                 width: Fill height: Fit
                                                 flow: Flow.Right{wrap: true} spacing: 8
-                                                know_btn := WordCardAction{text: "标为已认识"}
                                                 card_copy_btn := WordCardAction{text: "复制单词"}
                                             }
                                             card_hint := Label{
@@ -8296,7 +8582,7 @@ script_mod! {
                                 vocab_title := Label{
                                     width: Fill height: Fit
                                     text: "生词本"
-                                    draw_text.text_style.font_size: 18
+                                    draw_text.text_style: theme.font_bold{font_size: 20}
                                 }
                                 vocab_start_review := Button{text: "开始复习"}
                             }
@@ -8476,7 +8762,7 @@ script_mod! {
                                 statistics_title := Label{
                                     width: Fill height: Fit
                                     text: "阅读统计"
-                                    draw_text.text_style.font_size: 18
+                                    draw_text.text_style: theme.font_bold{font_size: 20}
                                 }
                                 statistics_refresh := ButtonFlat{text: "刷新"}
                             }
@@ -8484,86 +8770,86 @@ script_mod! {
                                 width: Fill height: Fit
                                 text: "正在读取统计数据…"
                                 draw_text.color: theme.color_label_inner_inactive
-                                draw_text.text_style.font_size: 9
+                                draw_text.text_style.font_size: 10
                             }
                             statistics_summary := View{
                                 width: Fill height: Fit
                                 flow: Right spacing: 10
                                 stat_today_card := RoundedView{
-                                    width: Fill height: 88
+                                    width: Fill height: 92
                                     new_batch: true
-                                    flow: Down spacing: 5 padding: 12
+                                    flow: Down spacing: 6 padding: 14
                                     draw_bg.color: theme.color_bg_container
-                                    draw_bg.border_radius: 9.0
-                                    stat_today_title := Label{text: "今日阅读" draw_text.color: theme.color_label_inner_inactive draw_text.text_style.font_size: 9}
-                                    stat_today := Label{text: "0 分钟" draw_text.text_style.font_size: 18}
+                                    draw_bg.border_radius: 10.0
+                                    stat_today_title := Label{text: "今日阅读" draw_text.color: theme.color_label_inner_inactive draw_text.text_style.font_size: 10}
+                                    stat_today := Label{text: "0 分钟" draw_text.text_style: theme.font_bold{font_size: 21}}
                                 }
                                 stat_total_card := RoundedView{
-                                    width: Fill height: 88
+                                    width: Fill height: 92
                                     new_batch: true
-                                    flow: Down spacing: 5 padding: 12
+                                    flow: Down spacing: 6 padding: 14
                                     draw_bg.color: theme.color_bg_container
-                                    draw_bg.border_radius: 9.0
-                                    stat_total_title := Label{text: "累计阅读" draw_text.color: theme.color_label_inner_inactive draw_text.text_style.font_size: 9}
-                                    stat_total := Label{text: "0 分钟" draw_text.text_style.font_size: 18}
+                                    draw_bg.border_radius: 10.0
+                                    stat_total_title := Label{text: "累计阅读" draw_text.color: theme.color_label_inner_inactive draw_text.text_style.font_size: 10}
+                                    stat_total := Label{text: "0 分钟" draw_text.text_style: theme.font_bold{font_size: 21}}
                                 }
                                 stat_days_card := RoundedView{
-                                    width: Fill height: 88
+                                    width: Fill height: 92
                                     new_batch: true
-                                    flow: Down spacing: 5 padding: 12
+                                    flow: Down spacing: 6 padding: 14
                                     draw_bg.color: theme.color_bg_container
-                                    draw_bg.border_radius: 9.0
-                                    stat_days_title := Label{text: "阅读天数" draw_text.color: theme.color_label_inner_inactive draw_text.text_style.font_size: 9}
-                                    stat_days := Label{text: "0 天" draw_text.text_style.font_size: 18}
+                                    draw_bg.border_radius: 10.0
+                                    stat_days_title := Label{text: "阅读天数" draw_text.color: theme.color_label_inner_inactive draw_text.text_style.font_size: 10}
+                                    stat_days := Label{text: "0 天" draw_text.text_style: theme.font_bold{font_size: 21}}
                                 }
                                 stat_books_card := RoundedView{
-                                    width: Fill height: 88
+                                    width: Fill height: 92
                                     new_batch: true
-                                    flow: Down spacing: 5 padding: 12
+                                    flow: Down spacing: 6 padding: 14
                                     draw_bg.color: theme.color_bg_container
-                                    draw_bg.border_radius: 9.0
-                                    stat_books_title := Label{text: "读完书籍" draw_text.color: theme.color_label_inner_inactive draw_text.text_style.font_size: 9}
-                                    stat_books := Label{text: "0 / 0" draw_text.text_style.font_size: 18}
+                                    draw_bg.border_radius: 10.0
+                                    stat_books_title := Label{text: "读完书籍" draw_text.color: theme.color_label_inner_inactive draw_text.text_style.font_size: 10}
+                                    stat_books := Label{text: "0 / 0" draw_text.text_style: theme.font_bold{font_size: 21}}
                                 }
                             }
                             reading_chart_card := RoundedView{
                                 width: Fill height: Fit
                                 new_batch: true
-                                flow: Down spacing: 10 padding: 14
+                                flow: Down spacing: 10 padding: 16
                                 draw_bg.color: theme.color_bg_container
                                 draw_bg.border_radius: 10.0
-                                reading_chart_title := Label{text: "最近 7 天阅读时长" draw_text.text_style.font_size: 13}
+                                reading_chart_title := Label{text: "最近 7 天阅读时长" draw_text.text_style: theme.font_bold{font_size: 13}}
                                 reading_chart_hint := Label{
                                     width: Fill height: Fit
                                     text: "每天 0 分钟"
                                     draw_text.color: theme.color_label_inner_inactive
-                                    draw_text.text_style.font_size: 9
+                                    draw_text.text_style.font_size: 10
                                 }
                                 reading_chart := mod.widgets.StatsBars{}
                                 reading_chart_labels := View{
                                     width: Fill height: Fit
                                     flow: Right spacing: 4
-                                    stat_day_0 := Label{width: Fill text: "" draw_text.color: theme.color_label_inner_inactive draw_text.text_style.font_size: 8}
-                                    stat_day_1 := Label{width: Fill text: "" draw_text.color: theme.color_label_inner_inactive draw_text.text_style.font_size: 8}
-                                    stat_day_2 := Label{width: Fill text: "" draw_text.color: theme.color_label_inner_inactive draw_text.text_style.font_size: 8}
-                                    stat_day_3 := Label{width: Fill text: "" draw_text.color: theme.color_label_inner_inactive draw_text.text_style.font_size: 8}
-                                    stat_day_4 := Label{width: Fill text: "" draw_text.color: theme.color_label_inner_inactive draw_text.text_style.font_size: 8}
-                                    stat_day_5 := Label{width: Fill text: "" draw_text.color: theme.color_label_inner_inactive draw_text.text_style.font_size: 8}
-                                    stat_day_6 := Label{width: Fill text: "今天" draw_text.color: theme.color_label_inner_inactive draw_text.text_style.font_size: 8}
+                                    stat_day_0 := Label{width: Fill align: Align{x: 0.5} text: "" draw_text.color: theme.color_label_inner_inactive draw_text.text_style.font_size: 9.5}
+                                    stat_day_1 := Label{width: Fill align: Align{x: 0.5} text: "" draw_text.color: theme.color_label_inner_inactive draw_text.text_style.font_size: 9.5}
+                                    stat_day_2 := Label{width: Fill align: Align{x: 0.5} text: "" draw_text.color: theme.color_label_inner_inactive draw_text.text_style.font_size: 9.5}
+                                    stat_day_3 := Label{width: Fill align: Align{x: 0.5} text: "" draw_text.color: theme.color_label_inner_inactive draw_text.text_style.font_size: 9.5}
+                                    stat_day_4 := Label{width: Fill align: Align{x: 0.5} text: "" draw_text.color: theme.color_label_inner_inactive draw_text.text_style.font_size: 9.5}
+                                    stat_day_5 := Label{width: Fill align: Align{x: 0.5} text: "" draw_text.color: theme.color_label_inner_inactive draw_text.text_style.font_size: 9.5}
+                                    stat_day_6 := Label{width: Fill align: Align{x: 0.5} text: "今天" draw_text.color: theme.color_label_inner_inactive draw_text.text_style.font_size: 9.5}
                                 }
                             }
                             vocab_chart_card := RoundedView{
                                 width: Fill height: Fit
                                 new_batch: true
-                                flow: Down spacing: 10 padding: 14
+                                flow: Down spacing: 10 padding: 16
                                 draw_bg.color: theme.color_bg_container
                                 draw_bg.border_radius: 10.0
-                                vocab_chart_title := Label{text: "词汇学习" draw_text.text_style.font_size: 13}
+                                vocab_chart_title := Label{text: "词汇学习" draw_text.text_style: theme.font_bold{font_size: 13}}
                                 vocab_chart_hint := Label{
                                     width: Fill height: Fit
                                     text: "生词 0 · 累计复习 0 次"
                                     draw_text.color: theme.color_label_inner_inactive
-                                    draw_text.text_style.font_size: 9
+                                    draw_text.text_style.font_size: 10
                                 }
                                 vocab_chart := mod.widgets.StatsBars{
                                     height: 150
@@ -8572,9 +8858,9 @@ script_mod! {
                                 vocab_chart_labels := View{
                                     width: Fill height: Fit
                                     flow: Right spacing: 4
-                                    vocab_chart_learning := Label{width: Fill text: "学习中" draw_text.color: theme.color_label_inner_inactive draw_text.text_style.font_size: 8}
-                                    vocab_chart_mastered := Label{width: Fill text: "已掌握" draw_text.color: theme.color_label_inner_inactive draw_text.text_style.font_size: 8}
-                                    vocab_chart_reviews := Label{width: Fill text: "累计复习" draw_text.color: theme.color_label_inner_inactive draw_text.text_style.font_size: 8}
+                                    vocab_chart_learning := Label{width: Fill align: Align{x: 0.5} text: "学习中" draw_text.color: theme.color_label_inner_inactive draw_text.text_style.font_size: 9.5}
+                                    vocab_chart_mastered := Label{width: Fill align: Align{x: 0.5} text: "已掌握" draw_text.color: theme.color_label_inner_inactive draw_text.text_style.font_size: 9.5}
+                                    vocab_chart_reviews := Label{width: Fill align: Align{x: 0.5} text: "累计复习" draw_text.color: theme.color_label_inner_inactive draw_text.text_style.font_size: 9.5}
                                 }
                             }
                         }
@@ -8586,7 +8872,7 @@ script_mod! {
                                 width: Fill height: Fit
                                 flow: Down spacing: 4
                                 padding: Inset{left: 24 right: 24 top: 20 bottom: 8}
-                                chat_title := Label{ text: "AI 对话" draw_text.text_style.font_size: 18 }
+                                chat_title := Label{ text: "AI 对话" draw_text.text_style: theme.font_bold{font_size: 20} }
                                 chat_status := Label{
                                     width: Fill
                                     text: "正在读取 AI 设置…"
@@ -8641,7 +8927,7 @@ script_mod! {
                                     flow: Down spacing: 4
                                     skills_title := Label{
                                         text: "AI 技能"
-                                        draw_text.text_style.font_size: 18
+                                        draw_text.text_style: theme.font_bold{font_size: 20}
                                     }
                                     skills_status := Label{
                                         width: Fill height: Fit
@@ -8721,7 +9007,7 @@ script_mod! {
                             page_settings := ScrollYView{
                             width: Fill height: Fill
                             flow: Down padding: 24 spacing: 12
-                            settings_title := Label{ text: "设置" draw_text.text_style.font_size: 18 }
+                            settings_title := Label{ text: "设置" draw_text.text_style: theme.font_bold{font_size: 20} }
                             settings_reading_heading := Label{
                                 text: "阅读"
                                 draw_text.text_style.font_size: 13
@@ -9048,6 +9334,10 @@ script_mod! {
                                 mobile_nav_vocab := MobileTab{text: "词汇" draw_icon +: {svg: crate_resource("self:resources/icons/nav_vocab.svg")}}
                                 mobile_nav_profile := MobileTab{text: "我" draw_icon +: {svg: crate_resource("self:resources/icons/nav_profile.svg")}}
                             }
+                        }
+                        keyboard_spacer := View{
+                            visible: false
+                            width: Fill height: 0
                         }
                     }
                     }
@@ -10439,15 +10729,17 @@ impl ChapterList {
         self.finish_selection();
     }
 
-    fn track_toolbar_tap(&mut self, cx: &mut Cx, event: &Event) -> bool {
-        if !self.compact_layout {
+    fn track_toolbar_tap(&mut self, cx: &mut Cx, event: &Event) -> Option<DVec2> {
+        // Touch tablets (iPad, unfolded foldables) use non-compact layout but
+        // never emit MouseMove hover, so they must keep tap-to-toggle toolbar.
+        if !self.compact_layout && !is_touch_platform() {
             self.toolbar_tap.cancel();
-            return false;
+            return None;
         }
         if let Event::TouchUpdate(event) = event {
             if event.touches.len() != 1 {
                 self.toolbar_tap.cancel();
-                return false;
+                return None;
             }
             let touch = &event.touches[0];
             match touch.state {
@@ -10463,7 +10755,8 @@ impl ChapterList {
                 TouchState::Move => self.toolbar_tap.move_to(touch.uid, touch.abs),
                 TouchState::Stop => {
                     let tapped = self.toolbar_tap.end(touch.uid, touch.abs, event.time);
-                    return tapped && self.reader_rect(cx).contains(touch.abs);
+                    return (tapped && self.reader_rect(cx).contains(touch.abs))
+                        .then_some(touch.abs);
                 }
                 TouchState::Stable => {}
             }
@@ -10482,12 +10775,12 @@ impl ChapterList {
             Event::MouseMove(event) => self.toolbar_tap.move_to(0, event.abs),
             Event::MouseUp(event) if event.button == MouseButton::PRIMARY => {
                 let tapped = self.toolbar_tap.end(0, event.abs, event.time);
-                return tapped && self.reader_rect(cx).contains(event.abs);
+                return (tapped && self.reader_rect(cx).contains(event.abs)).then_some(event.abs);
             }
             Event::LongPress(_) | Event::SelectionHandleDrag(_) => self.toolbar_tap.cancel(),
             _ => {}
         }
-        false
+        None
     }
 
     fn source_anchor(&self, block: usize, scroll: f64) -> Option<(usize, usize)> {
@@ -10512,23 +10805,39 @@ impl ChapterList {
         self.pager.reflow_source = None;
         let list_ref = self.view.reader_list(cx, ids!(list));
         let content_version = READER_CONTENT_VERSION.load(Ordering::Relaxed);
-        let signature = reader_source_hash(&format!(
-            "scroll:{content_version}:{}:{}:{:?}:{:?}:{:?}:{}:{}:{}:{}:{}:{}:{}:{:?}:{}",
-            viewport.size.x,
-            self.compact_layout,
-            *READER_FONT.read().unwrap(),
-            *READER_FONT_SIZE.read().unwrap(),
-            *READER_SPACING.read().unwrap(),
-            *crate::ruby_word::GLOSS_FONT_SIZE.read().unwrap(),
-            *GLOSS_ENABLED.read().unwrap(),
-            *READER_BOLD_TEXT.read().unwrap(),
-            *READER_MARGIN.read().unwrap(),
-            *READER_CHARACTER_SPACING.read().unwrap(),
-            *READER_WORD_SPACING.read().unwrap(),
-            *READER_JUSTIFY_TEXT.read().unwrap(),
-            *READER_TEXT_WIDTH.read().unwrap(),
-            *READER_INDENT_PARAGRAPHS.read().unwrap()
-        ));
+        let signature = {
+            use std::hash::Hash;
+            let reader_font = *READER_FONT.read().unwrap();
+            let reader_font_size = *READER_FONT_SIZE.read().unwrap();
+            let reader_spacing = *READER_SPACING.read().unwrap();
+            let gloss_font_size = *crate::ruby_word::GLOSS_FONT_SIZE.read().unwrap();
+            let gloss_enabled = *GLOSS_ENABLED.read().unwrap();
+            let bold_text = *READER_BOLD_TEXT.read().unwrap();
+            let margin = *READER_MARGIN.read().unwrap();
+            let char_spacing = *READER_CHARACTER_SPACING.read().unwrap();
+            let word_spacing = *READER_WORD_SPACING.read().unwrap();
+            let justify = *READER_JUSTIFY_TEXT.read().unwrap();
+            let text_width = *READER_TEXT_WIDTH.read().unwrap();
+            let indent = *READER_INDENT_PARAGRAPHS.read().unwrap();
+            hash_u64(|h| {
+                0x5343_524fu32.hash(h);
+                content_version.hash(h);
+                viewport.size.x.to_bits().hash(h);
+                self.compact_layout.hash(h);
+                reader_font.as_str().hash(h);
+                reader_font_size.map(f32::to_bits).hash(h);
+                reader_spacing.plain_line_spacing().to_bits().hash(h);
+                gloss_font_size.to_bits().hash(h);
+                gloss_enabled.hash(h);
+                bold_text.hash(h);
+                margin.to_bits().hash(h);
+                char_spacing.to_bits().hash(h);
+                word_spacing.to_bits().hash(h);
+                justify.hash(h);
+                text_width.as_str().hash(h);
+                indent.hash(h);
+            })
+        };
         let paragraphs = PARAGRAPHS.read().unwrap();
         let code_blocks = CODE_BLOCKS.read().unwrap();
         if self.pager.signature != signature || self.pager.metrics.len() != paragraphs.len() {
@@ -10688,23 +10997,35 @@ impl ChapterList {
             .clamp(8.0, 60.0);
         layout.height = (viewport.size.y - layout.top * 2.0).max(1.0);
         let content_version = READER_CONTENT_VERSION.load(Ordering::Relaxed);
-        let layout_signature = reader_source_hash(&format!(
-            "{:?}:{:?}:{}:{:?}:{:?}:{}:{}:{}:{}:{}:{}:{}:{}:{}",
-            layout.width,
-            layout.height,
-            layout.count,
-            *READER_FONT.read().unwrap(),
-            *READER_SPACING.read().unwrap(),
-            font,
-            *crate::ruby_word::GLOSS_FONT_SIZE.read().unwrap(),
-            *GLOSS_ENABLED.read().unwrap(),
-            *READER_BOLD_TEXT.read().unwrap(),
-            *READER_CHARACTER_SPACING.read().unwrap(),
-            *READER_WORD_SPACING.read().unwrap(),
-            *READER_JUSTIFY_TEXT.read().unwrap(),
-            *READER_INDENT_PARAGRAPHS.read().unwrap(),
-            cx.current_dpi_factor()
-        ));
+        let layout_signature = {
+            use std::hash::Hash;
+            let reader_font = *READER_FONT.read().unwrap();
+            let reader_spacing = *READER_SPACING.read().unwrap();
+            let gloss_font_size = *crate::ruby_word::GLOSS_FONT_SIZE.read().unwrap();
+            let gloss_enabled = *GLOSS_ENABLED.read().unwrap();
+            let bold_text = *READER_BOLD_TEXT.read().unwrap();
+            let char_spacing = *READER_CHARACTER_SPACING.read().unwrap();
+            let word_spacing = *READER_WORD_SPACING.read().unwrap();
+            let justify = *READER_JUSTIFY_TEXT.read().unwrap();
+            let indent = *READER_INDENT_PARAGRAPHS.read().unwrap();
+            let dpi = cx.current_dpi_factor();
+            hash_u64(|h| {
+                layout.width.to_bits().hash(h);
+                layout.height.to_bits().hash(h);
+                layout.count.hash(h);
+                reader_font.as_str().hash(h);
+                reader_spacing.plain_line_spacing().to_bits().hash(h);
+                font.to_bits().hash(h);
+                gloss_font_size.to_bits().hash(h);
+                gloss_enabled.hash(h);
+                bold_text.hash(h);
+                char_spacing.to_bits().hash(h);
+                word_spacing.to_bits().hash(h);
+                justify.hash(h);
+                indent.hash(h);
+                dpi.to_bits().hash(h);
+            })
+        };
         let chapter = CURRENT_CHAPTER.load(Ordering::Relaxed);
         if let Some((_, key, chapters)) = reader_book_content_key() {
             self.book_pages.configure(key, layout_signature, chapters);
@@ -11707,18 +12028,24 @@ impl ChapterList {
             .read()
             .unwrap()
             .unwrap_or(self.font_default_size);
-        let selection_color =
-            crate::settings_swatch::selection_color(*SELECTION_SLOT.read().unwrap());
-        self.draw_reader_selection.color = selection_color;
-        let selection_range = *SEL_RANGE.read().unwrap();
+        let indent_paragraphs = *READER_INDENT_PARAGRAPHS.read().unwrap();
         let chapter_idx = CURRENT_CHAPTER.load(Ordering::Relaxed);
-        let chapter_highlights = CURRENT_BOOK
-            .read()
-            .unwrap()
-            .as_ref()
-            .and_then(|book| book.highlights.get(&chapter_idx))
-            .cloned()
-            .unwrap_or_default();
+        let (selection_color, selection_range, chapter_highlights) = if measure {
+            (Vec4f::default(), None, Vec::new())
+        } else {
+            let selection_color =
+                crate::settings_swatch::selection_color(*SELECTION_SLOT.read().unwrap());
+            self.draw_reader_selection.color = selection_color;
+            let selection_range = *SEL_RANGE.read().unwrap();
+            let highlights = CURRENT_BOOK
+                .read()
+                .unwrap()
+                .as_ref()
+                .and_then(|book| book.highlights.get(&chapter_idx))
+                .cloned()
+                .unwrap_or_default();
+            (selection_color, selection_range, highlights)
+        };
         let normal_family = if reader_font != ReaderFont::Original {
             if bold_text {
                 self.font_active_bold.font_family.clone()
@@ -11761,10 +12088,9 @@ impl ChapterList {
 
         // Adapt only the display HTML: list/block IDs and stored
         // selection/highlight offsets still use the original para.
-        let prepared = code_text.is_none().then(|| {
-            self.paragraph_cache
-                .get(item_id, para, *READER_INDENT_PARAGRAPHS.read().unwrap())
-        });
+        let prepared = code_text
+            .is_none()
+            .then(|| self.paragraph_cache.get(item_id, para, indent_paragraphs));
         let tracked = prepared.as_ref().is_some_and(|p| p.tracked);
         let has_gloss = para.contains("<ruby");
         let is_table = is_table_block(para);
@@ -11799,10 +12125,12 @@ impl ChapterList {
             .item_layout_widths
             .get(&(chapter_idx, item_id))
             .copied();
-        let source_text = prepared
+        let source_text: std::borrow::Cow<'_, str> = prepared
             .as_ref()
-            .map(|p| p.text.clone())
-            .unwrap_or_else(|| readwise_core::vocab::annotate::rendered_text(para));
+            .map(|p| std::borrow::Cow::Borrowed(p.text.as_str()))
+            .unwrap_or_else(|| {
+                std::borrow::Cow::Owned(readwise_core::vocab::annotate::rendered_text(para))
+            });
         let source_len = source_text.len();
         let current_range =
             selection_range.and_then(|range| selection_range_in_block(range, item_id, source_len));
@@ -11885,11 +12213,7 @@ impl ChapterList {
                 // text buffer, hit tracker and selection geometry.
                 // Touch input ownership is handled separately below.
                 inner.text_flow.selectable = true;
-                let gap = if *READER_INDENT_PARAGRAPHS.read().unwrap() {
-                    0.0
-                } else {
-                    0.33
-                };
+                let gap = if indent_paragraphs { 0.0 } else { 0.33 };
                 inner.text_flow.paragraph_margin = Inset {
                     top: gap,
                     bottom: gap,
@@ -12290,7 +12614,10 @@ impl Widget for ChapterList {
             self.turn_mode = mode;
         }
         if !mode.is_paged() {
-            return self.draw_scrolling(cx, scope, walk, viewport);
+            self.page_turn.release_textures(cx);
+            return crate::ruby_word::with_frame_state(|| {
+                self.draw_scrolling(cx, scope, walk, viewport)
+            });
         }
         if viewport.size.x > 0.0 && viewport.size.y > 0.0 && viewport.size.y.is_finite() {
             self.draw_page_turn.slide = if mode == ReaderTurnMode::Slide {
@@ -12299,16 +12626,33 @@ impl Widget for ChapterList {
                 0.0
             };
             let paper = current_reader_image_palette().0;
-            let appearance = reader_source_hash(&format!(
-                "{viewport:?}:{}:{paper:?}:{:?}:{:?}:{:?}:{:?}:{}:{}",
-                cx.current_dpi_factor(),
-                *READER_COLUMNS.read().unwrap(),
-                *READER_FONT.read().unwrap(),
-                *READER_FONT_SIZE.read().unwrap(),
-                *READER_SPACING.read().unwrap(),
-                *crate::ruby_word::GLOSS_FONT_SIZE.read().unwrap(),
-                *GLOSS_ENABLED.read().unwrap()
-            ));
+            let appearance = {
+                use std::hash::Hash;
+                let dpi = cx.current_dpi_factor();
+                let columns = *READER_COLUMNS.read().unwrap();
+                let font = *READER_FONT.read().unwrap();
+                let font_size = *READER_FONT_SIZE.read().unwrap();
+                let spacing = *READER_SPACING.read().unwrap();
+                let gloss_size = *crate::ruby_word::GLOSS_FONT_SIZE.read().unwrap();
+                let gloss_enabled = *GLOSS_ENABLED.read().unwrap();
+                hash_u64(|h| {
+                    viewport.pos.x.to_bits().hash(h);
+                    viewport.pos.y.to_bits().hash(h);
+                    viewport.size.x.to_bits().hash(h);
+                    viewport.size.y.to_bits().hash(h);
+                    dpi.to_bits().hash(h);
+                    paper.x.to_bits().hash(h);
+                    paper.y.to_bits().hash(h);
+                    paper.z.to_bits().hash(h);
+                    paper.w.to_bits().hash(h);
+                    columns.as_str().hash(h);
+                    font.as_str().hash(h);
+                    font_size.map(f32::to_bits).hash(h);
+                    spacing.plain_line_spacing().to_bits().hash(h);
+                    gloss_size.to_bits().hash(h);
+                    gloss_enabled.hash(h);
+                })
+            };
             if self.page_turn.can_draw_cached(appearance) {
                 // Native paragraph areas stay valid in their retained pass.
                 // Only the empty host and the snapshot quad need drawing.
@@ -12321,7 +12665,9 @@ impl Widget for ChapterList {
                 return DrawStep::done();
             }
             let snapshot = self.page_turn.begin(cx, viewport, appearance, paper);
-            let result = self.draw_pages(cx, scope, walk, viewport);
+            let result = crate::ruby_word::with_frame_state(|| {
+                self.draw_pages(cx, scope, walk, viewport)
+            });
             if snapshot {
                 let ready = self.pager.page_ready();
                 self.page_turn
@@ -12546,7 +12892,7 @@ impl Widget for ChapterList {
             // A finger that stops inertia is not the first half of a double tap.
             self.cancel_reader_tap(cx);
             tap_outcome = TapOutcome::None;
-            toolbar_tap = false;
+            toolbar_tap = None;
         }
         let inline_activated = actions.iter().any(reader_tap_opens_inline);
         let mut delayed = Vec::new();
@@ -12559,8 +12905,18 @@ impl Widget for ChapterList {
             }
         }
         cx.extend_actions(immediate);
-        if toolbar_tap && !inline_activated {
-            delayed.push(Box::new(ReaderToolbarTap));
+        if let Some(tap_pos) = toolbar_tap {
+            if !inline_activated {
+                if self.pager.active {
+                    if let Some(forward) = reader_paged_tap_turn(self.reader_rect(cx), tap_pos) {
+                        delayed.push(Box::new(ReaderPageTurn(forward)));
+                    } else {
+                        delayed.push(Box::new(ReaderToolbarTap));
+                    }
+                } else {
+                    delayed.push(Box::new(ReaderToolbarTap));
+                }
+            }
         }
         self.defer_reader_tap(cx, delayed);
         self.track_selection(cx, event);
@@ -13342,11 +13698,11 @@ impl BookShelf {
         if cover_letter.text() != letter {
             cover_letter.set_text(cx, &letter);
         }
+        let title = card.label(cx, ids!(card_title));
+        if title.text() != book.title {
+            title.set_text(cx, &book.title);
+        }
         if show_details {
-            let title = card.label(cx, ids!(card_title));
-            if title.text() != book.title {
-                title.set_text(cx, &book.title);
-            }
             let author = card.label(cx, ids!(card_author));
             if author.text() != book.author {
                 author.set_text(cx, &book.author);
@@ -13375,7 +13731,7 @@ impl BookShelf {
                     img.set_texture(cx, None);
                     let path = std::path::Path::new(path);
                     if let Err(error) = img.load_image_file_by_path_async(cx, path) {
-                        println!("封面加载失败 {}: {:?}", path.display(), error);
+                        ::log::warn!("封面加载失败 {}: {:?}", path.display(), error);
                         img.set_texture(cx, None);
                         cover_placeholder.set_visible(cx, true);
                     }
@@ -13801,6 +14157,8 @@ pub struct App {
     #[rust]
     virtual_keyboard_open: bool,
     #[rust]
+    virtual_keyboard_height: f64,
+    #[rust]
     safe_area_insets: SafeAreaInsets,
     #[rust]
     app_in_foreground: bool,
@@ -13883,22 +14241,18 @@ impl App {
                 font_preview_normal +: {font_family: mod.prelude.widgets.FontFamily{
                     latin := mod.prelude.widgets.FontMember{res: mod.prelude.widgets.file_resource(#(regular_path)) weight: #(regular_weight)}
                     chinese := mod.prelude.widgets.FontMember{res: mod.prelude.widgets.crate_resource("makepad_widgets:resources/LXGWWenKaiRegular.ttf")}
-                    emoji := mod.prelude.widgets.FontMember{res: mod.prelude.widgets.crate_resource("makepad_widgets:resources/NotoColorEmoji.ttf")}
                 }}
                 font_preview_italic +: {font_family: mod.prelude.widgets.FontFamily{
                     latin := mod.prelude.widgets.FontMember{res: mod.prelude.widgets.file_resource(#(italic_path)) weight: #(italic_weight)}
                     chinese := mod.prelude.widgets.FontMember{res: mod.prelude.widgets.crate_resource("makepad_widgets:resources/LXGWWenKaiRegular.ttf")}
-                    emoji := mod.prelude.widgets.FontMember{res: mod.prelude.widgets.crate_resource("makepad_widgets:resources/NotoColorEmoji.ttf")}
                 }}
                 font_preview_bold +: {font_family: mod.prelude.widgets.FontFamily{
                     latin := mod.prelude.widgets.FontMember{res: mod.prelude.widgets.file_resource(#(bold_path)) weight: #(bold_weight)}
                     chinese := mod.prelude.widgets.FontMember{res: mod.prelude.widgets.crate_resource("makepad_widgets:resources/LXGWWenKaiRegular.ttf")}
-                    emoji := mod.prelude.widgets.FontMember{res: mod.prelude.widgets.crate_resource("makepad_widgets:resources/NotoColorEmoji.ttf")}
                 }}
                 font_preview_bold_italic +: {font_family: mod.prelude.widgets.FontFamily{
                     latin := mod.prelude.widgets.FontMember{res: mod.prelude.widgets.file_resource(#(bold_italic_path)) weight: #(bold_italic_weight)}
                     chinese := mod.prelude.widgets.FontMember{res: mod.prelude.widgets.crate_resource("makepad_widgets:resources/LXGWWenKaiRegular.ttf")}
-                    emoji := mod.prelude.widgets.FontMember{res: mod.prelude.widgets.crate_resource("makepad_widgets:resources/NotoColorEmoji.ttf")}
                 }}
             });
         } else {
@@ -13906,22 +14260,18 @@ impl App {
                 font_active_normal +: {font_family: mod.prelude.widgets.FontFamily{
                     latin := mod.prelude.widgets.FontMember{res: mod.prelude.widgets.file_resource(#(regular_path)) weight: #(regular_weight)}
                     chinese := mod.prelude.widgets.FontMember{res: mod.prelude.widgets.crate_resource("makepad_widgets:resources/LXGWWenKaiRegular.ttf")}
-                    emoji := mod.prelude.widgets.FontMember{res: mod.prelude.widgets.crate_resource("makepad_widgets:resources/NotoColorEmoji.ttf")}
                 }}
                 font_active_italic +: {font_family: mod.prelude.widgets.FontFamily{
                     latin := mod.prelude.widgets.FontMember{res: mod.prelude.widgets.file_resource(#(italic_path)) weight: #(italic_weight)}
                     chinese := mod.prelude.widgets.FontMember{res: mod.prelude.widgets.crate_resource("makepad_widgets:resources/LXGWWenKaiRegular.ttf")}
-                    emoji := mod.prelude.widgets.FontMember{res: mod.prelude.widgets.crate_resource("makepad_widgets:resources/NotoColorEmoji.ttf")}
                 }}
                 font_active_bold +: {font_family: mod.prelude.widgets.FontFamily{
                     latin := mod.prelude.widgets.FontMember{res: mod.prelude.widgets.file_resource(#(bold_path)) weight: #(bold_weight)}
                     chinese := mod.prelude.widgets.FontMember{res: mod.prelude.widgets.crate_resource("makepad_widgets:resources/LXGWWenKaiRegular.ttf")}
-                    emoji := mod.prelude.widgets.FontMember{res: mod.prelude.widgets.crate_resource("makepad_widgets:resources/NotoColorEmoji.ttf")}
                 }}
                 font_active_bold_italic +: {font_family: mod.prelude.widgets.FontFamily{
                     latin := mod.prelude.widgets.FontMember{res: mod.prelude.widgets.file_resource(#(bold_italic_path)) weight: #(bold_italic_weight)}
                     chinese := mod.prelude.widgets.FontMember{res: mod.prelude.widgets.crate_resource("makepad_widgets:resources/LXGWWenKaiRegular.ttf")}
-                    emoji := mod.prelude.widgets.FontMember{res: mod.prelude.widgets.crate_resource("makepad_widgets:resources/NotoColorEmoji.ttf")}
                 }}
             });
         }
@@ -14668,9 +15018,19 @@ impl App {
             if self.reader_customise_draft.is_some() {
                 self.close_reader_customise(cx);
             }
+            if let Some(mut reader) = self
+                .ui
+                .widget(cx, ids!(chapter_list))
+                .borrow_mut::<ChapterList>()
+            {
+                reader.page_turn.release_textures(cx);
+            }
         }
         self.ui
             .widget(cx, ids!(sidebar))
+            .set_visible(cx, !self.compact_layout && !self.on_reader_page);
+        self.ui
+            .widget(cx, ids!(sidebar_divider))
             .set_visible(cx, !self.compact_layout && !self.on_reader_page);
         self.sync_mobile_chrome(cx);
         self.set_reader_toolbar_visible(cx, retain_toolbar && self.reader_toolbar_visible);
@@ -14752,8 +15112,9 @@ impl App {
     }
 
     fn sync_reader_toolbar_placement(&mut self, cx: &mut Cx) {
+        let overlay_toolbar = self.compact_layout || is_touch_platform();
         let in_caption = self.on_reader_page
-            && !self.compact_layout
+            && !overlay_toolbar
             && self.ui.widget(cx, ids!(main_window.caption_bar)).visible();
         let titlebar = self.ui.widget(cx, ids!(reader_titlebar));
         if titlebar.visible() != in_caption {
@@ -14762,12 +15123,12 @@ impl App {
         }
         let header = self.ui.widget(cx, ids!(header));
         let header_visible = !in_caption
-            && (!self.compact_layout || (self.on_reader_page && self.reader_toolbar_visible));
+            && (!overlay_toolbar || (self.on_reader_page && self.reader_toolbar_visible));
         if header.visible() != header_visible {
             header.set_visible(cx, header_visible);
             self.ui.widget(cx, ids!(page_reader)).redraw(cx);
         }
-        let body_top = reader_body_top_inset(self.compact_layout, in_caption);
+        let body_top = reader_body_top_inset(overlay_toolbar, in_caption);
         let body = self.ui.widget(cx, ids!(reader_body));
         if let Some(mut inner) = body.borrow_mut::<View>() {
             if inner.walk.margin.top != body_top {
@@ -14832,13 +15193,26 @@ impl App {
     fn sync_reader_popup_top_inset(&self, cx: &mut Cx) {
         let top = if self.compact_layout && self.reader_toolbar_visible {
             88.0
+        } else if is_touch_platform() && self.reader_toolbar_visible {
+            54.0
         } else {
             0.0
         };
+        let padding = Inset {
+            left: self.safe_area_insets.left + 18.0,
+            right: self.safe_area_insets.right + 18.0,
+            top,
+            bottom: self.safe_area_insets.bottom + 8.0,
+        };
         let widget = self.ui.widget(cx, ids!(reader_panel_layer));
         if let Some(mut view) = widget.borrow_mut::<View>() {
-            if view.layout.padding.top != top {
-                view.layout.padding.top = top;
+            let old = view.layout.padding;
+            if old.left != padding.left
+                || old.right != padding.right
+                || old.top != padding.top
+                || old.bottom != padding.bottom
+            {
+                view.layout.padding = padding;
                 view.redraw(cx);
             }
         };
@@ -14945,28 +15319,70 @@ impl App {
         }
         apply_reader_surface_palette(
             cx,
+            controls.widget(cx, ids!(sidebar_divider)),
+            palette.border,
+            palette.border,
+        );
+        apply_reader_surface_palette(
+            cx,
             controls.widget(cx, ids!(main_window.caption_bar)),
             palette.surface,
             palette.surface,
         );
         apply_reader_label_palette(cx, controls.widget(cx, ids!(app_title)), palette.text);
         apply_reader_label_palette(cx, controls.widget(cx, ids!(db_status)), palette.muted);
+        for (id, selected) in [
+            (id!(nav_library), page == AppPage::Library),
+            (
+                id!(nav_reader),
+                matches!(page, AppPage::Reader | AppPage::ReadingHome),
+            ),
+            (id!(nav_chat), page == AppPage::Chat),
+            (id!(nav_skills), page == AppPage::Skills),
+            (id!(nav_vocab), page == AppPage::Vocab),
+            (id!(nav_statistics), page == AppPage::Statistics),
+            (id!(nav_settings), page == AppPage::Settings),
+        ] {
+            let widget = controls.widget(cx, &[id]);
+            let clear = vec4(0.0, 0.0, 0.0, 0.0);
+            let bg = if selected { palette.field } else { clear };
+            let fg = if selected {
+                palette.accent
+            } else {
+                palette.text
+            };
+            let icon = if selected {
+                palette.accent
+            } else {
+                palette.muted
+            };
+            apply_widget_paint(
+                cx,
+                widget.clone(),
+                &[
+                    (ids!(draw_bg.color), bg),
+                    (ids!(draw_bg.color_hover), if selected { palette.field } else { palette.hover }),
+                    (ids!(draw_bg.color_down), palette.pressed),
+                    (ids!(draw_bg.color_focus), bg),
+                    (ids!(draw_bg.border_color), clear),
+                    (ids!(draw_bg.border_color_hover), clear),
+                    (ids!(draw_bg.border_color_down), clear),
+                    (ids!(draw_bg.border_color_focus), clear),
+                    (ids!(draw_text.color), fg),
+                    (ids!(draw_text.color_hover), fg),
+                    (ids!(draw_text.color_down), fg),
+                    (ids!(draw_text.color_focus), fg),
+                ],
+                &[],
+            );
+            apply_reader_icon_palette(cx, widget, icon);
+        }
         for id in [
-            id!(nav_library),
-            id!(nav_reader),
-            id!(nav_chat),
-            id!(nav_skills),
-            id!(nav_vocab),
-            id!(nav_statistics),
-            id!(nav_settings),
             id!(mobile_nav_library),
             id!(mobile_nav_reader),
             id!(mobile_nav_vocab),
             id!(mobile_nav_profile),
         ] {
-            // Navigation buttons keep keyboard focus after a mouse click. A
-            // highlighted focus background makes the previously clicked button
-            // animate back to normal when the next button takes focus.
             apply_reader_button_palette_with_focus(
                 cx,
                 controls.widget(cx, &[id]),
@@ -15600,6 +16016,16 @@ impl App {
     }
 
     fn layout_reader_image_viewer(&mut self, cx: &mut Cx) {
+        let size = self.responsive_window_size;
+        let safe = self.safe_area_insets;
+        let card_margin = Inset {
+            left: safe.left + 12.0,
+            right: safe.right + 12.0,
+            top: safe.top + 12.0,
+            bottom: safe.bottom + 12.0,
+        };
+        let mut card = self.ui.widget(cx, ids!(image_viewer_card));
+        script_apply_eval!(cx, card, {margin: #(card_margin)});
         let image = self.ui.image(cx, ids!(image_viewer_image));
         let Some((image_width, image_height)) = image.size_in_pixels(cx) else {
             return;
@@ -15607,8 +16033,6 @@ impl App {
         if image_width == 0 || image_height == 0 {
             return;
         }
-        let size = self.responsive_window_size;
-        let safe = self.safe_area_insets;
         // Card margins and padding each consume space on both sides.
         let available_width = (size.x - safe.left - safe.right - 60.0).max(1.0);
         let available_height = (size.y - safe.top - safe.bottom - 60.0).max(1.0);
@@ -16484,24 +16908,44 @@ impl ReaderControls<'_> {
             id!(stat_books_card),
             id!(reading_chart_card),
             id!(vocab_chart_card),
-            id!(reading_chart),
-            id!(vocab_chart),
             id!(skills_left),
             id!(skill_editor),
         ] {
-            apply_reader_surface_palette(
-                cx,
-                self.ui.widget(cx, &[id]),
-                palette.surface,
-                palette.border,
-            );
+            apply_reader_card_palette(cx, self.ui.widget(cx, &[id]), palette);
+        }
+        let chart_vocab = if background == ReaderBackground::Night
+            || (background == ReaderBackground::FollowTheme
+                && *READER_THEME.read().unwrap() == ReaderTheme::Dark)
+        {
+            Vec4f::from_u32(0x88b4_d6ff)
+        } else {
+            Vec4f::from_u32(0x3f7a_68ff)
+        };
+        if let Some(mut chart) = self
+            .ui
+            .widget(cx, ids!(reading_chart))
+            .borrow_mut::<StatsBars>()
+        {
+            chart.draw_bg.color = palette.card;
+            chart.draw_grid.color = palette.border;
+            chart.draw_bar.color = palette.accent;
+            chart.draw_bg.redraw(cx);
+        }
+        if let Some(mut chart) = self
+            .ui
+            .widget(cx, ids!(vocab_chart))
+            .borrow_mut::<StatsBars>()
+        {
+            chart.draw_bg.color = palette.card;
+            chart.draw_grid.color = palette.border;
+            chart.draw_bar.color = chart_vocab;
+            chart.draw_bg.redraw(cx);
         }
         let page_button_palette = ReaderScenePalette {
-            field: palette.surface,
+            field: palette.card,
             ..palette
         };
         for id in [
-            id!(vocab_start_review),
             id!(vocab_review_close),
             id!(vocab_review_speak),
             id!(vocab_review_reveal),
@@ -16511,13 +16955,21 @@ impl ReaderControls<'_> {
             id!(skill_new),
             id!(skill_active_edit),
             id!(skill_cancel),
-            id!(skill_save),
-            id!(chat_send),
             id!(chat_cancel),
             id!(chat_clear),
         ] {
             apply_reader_button_palette(cx, self.ui.widget(cx, &[id]), page_button_palette);
         }
+        for id in [
+            id!(vocab_start_review),
+            id!(skill_save),
+            id!(chat_send),
+            id!(library_tag_save),
+            id!(library_rename_save),
+        ] {
+            apply_primary_button_palette(cx, self.ui.widget(cx, &[id]), palette);
+        }
+        apply_destructive_button_palette(cx, self.ui.widget(cx, ids!(library_delete_confirm)));
         for id in [
             id!(vocab_filter_all),
             id!(vocab_filter_learning),
@@ -16686,8 +17138,6 @@ impl ReaderControls<'_> {
             id!(note_composer),
             id!(word_card),
             id!(indicator_bg),
-            id!(library_rename_card),
-            id!(library_import_card),
             id!(reader_customise_card),
         ] {
             apply_reader_surface_palette(
@@ -16696,6 +17146,14 @@ impl ReaderControls<'_> {
                 palette.surface,
                 palette.border,
             );
+        }
+        for id in [
+            id!(tag_modal_card),
+            id!(library_delete_card),
+            id!(library_rename_card),
+            id!(library_import_card),
+        ] {
+            apply_reader_card_palette(cx, self.ui.widget(cx, &[id]), palette);
         }
         // Reader popovers use the same fill as the current reading page;
         // their border and shadow still separate them from the text below.
@@ -17475,6 +17933,15 @@ impl App {
             self.relayout_selection_popup(cx);
         }
         self.refresh_shelf_projection(cx);
+        if self.reader_customise_draft.is_some() {
+            self.ui.modal(cx, ids!(reader_customise_modal)).open(cx);
+            self.sync_reader_customise_controls(cx);
+        } else {
+            READER_CUSTOMISE_OPEN.store(false, Ordering::Release);
+        }
+        if self.library_action_book_id.is_some() {
+            self.close_library_action_menu(cx);
+        }
         if self.import_dialog_open {
             self.sync_library_import_dialog(cx);
         }
@@ -17592,22 +18059,39 @@ impl App {
         );
     }
 
+    fn sync_keyboard_spacer(&self, cx: &mut Cx) {
+        let show = self.virtual_keyboard_open && self.virtual_keyboard_height > 0.0;
+        let height = if show {
+            self.virtual_keyboard_height
+        } else {
+            0.0
+        };
+        let mut spacer = self.ui.widget(cx, ids!(keyboard_spacer));
+        spacer.set_visible(cx, show);
+        script_apply_eval!(cx, spacer, {height: #(height)});
+    }
+
     fn handle_virtual_keyboard(&mut self, cx: &mut Cx, event: &VirtualKeyboardEvent) {
-        let open = match event {
-            VirtualKeyboardEvent::WillShow { .. } | VirtualKeyboardEvent::DidShow { .. } => true,
+        let (open, height) = match event {
+            VirtualKeyboardEvent::WillShow { height, .. }
+            | VirtualKeyboardEvent::DidShow { height, .. } => (true, (*height).max(0.0)),
             // iOS emits WillHide before DidHide. Keep the bottom navigation hidden
             // throughout that animation; Android currently emits DidHide only.
             VirtualKeyboardEvent::WillHide { .. } => return,
-            VirtualKeyboardEvent::DidHide { .. } => false,
+            VirtualKeyboardEvent::DidHide { .. } => (false, 0.0),
         };
-        if self.virtual_keyboard_open == open {
+        if self.virtual_keyboard_open == open
+            && (self.virtual_keyboard_height - height).abs() < 0.5
+        {
             return;
         }
         self.virtual_keyboard_open = open;
+        self.virtual_keyboard_height = height;
         if open {
             self.reader_swipe.cancel();
         }
         self.sync_mobile_chrome(cx);
+        self.sync_keyboard_spacer(cx);
         self.ui.redraw(cx);
     }
 
@@ -17778,10 +18262,13 @@ impl App {
         self.ui
             .widget(cx, ids!(sidebar))
             .set_visible(cx, !compact && !self.on_reader_page);
+        self.ui
+            .widget(cx, ids!(sidebar_divider))
+            .set_visible(cx, !compact && !self.on_reader_page);
         self.sync_mobile_chrome(cx);
         self.ui
             .widget(cx, ids!(mobile_safe_top))
-            .set_visible(cx, compact && safe_area_insets.top > 0.0);
+            .set_visible(cx, (compact || is_touch_platform()) && safe_area_insets.top > 0.0);
         self.ui.widget(cx, ids!(title)).set_visible(cx, true);
         self.ui.widget(cx, ids!(status)).set_visible(cx, !compact);
         self.ui
@@ -17904,6 +18391,26 @@ impl App {
             let mut page = self.ui.widget(cx, &[id]);
             script_apply_eval!(cx, page, {padding: #(scroll_padding)});
         }
+        let reader_safe_padding = Inset {
+            left: safe_area_insets.left,
+            right: safe_area_insets.right,
+            top: 0.0,
+            bottom: safe_area_insets.bottom,
+        };
+        let mut reader_surface = self.ui.widget(cx, ids!(reader_surface));
+        script_apply_eval!(cx, reader_surface, {padding: #(reader_safe_padding)});
+        let modal_max_width =
+            (size.x - safe_area_insets.left - safe_area_insets.right - 24.0).max(240.0);
+        for (modal_id, preferred) in [
+            (id!(library_tag_modal), 360.0),
+            (id!(library_delete_modal), 380.0),
+            (id!(library_rename_modal), 400.0),
+        ] {
+            let width = modal_max_width.min(preferred);
+            let mut content = self.ui.widget(cx, &[modal_id, id!(content)]);
+            script_apply_eval!(cx, content, {width: #(width)});
+        }
+        self.sync_keyboard_spacer(cx);
         self.sync_reader_panel_layout(cx);
         self.ui.redraw(cx);
         true
@@ -19100,6 +19607,8 @@ impl App {
             } else {
                 format!("PDF 原始第 {} 页", snapshot.location.chapter + 1)
             }
+        } else if app_language() == AppLanguage::English {
+            format!("Chapter {}", snapshot.location.chapter + 1)
         } else {
             format!("第 {} 章", snapshot.location.chapter + 1)
         };
@@ -19368,25 +19877,28 @@ impl App {
             .borrow::<ChapterList>()
             .filter(|reader| reader.pager.active)
             .map(|reader| {
+                use std::hash::Hash;
                 let pager = &reader.pager;
-                reader_source_hash(&format!(
-                    "{}:{:?}:{:?}:{}:{}:{}:{}:{}",
-                    pager.signature,
-                    pager.layout,
-                    pager.anchor,
-                    pager.page_index.starts.len(),
-                    pager.page_index.complete,
-                    reader.book_pages.revision,
-                    pager.visible_pages,
-                    pager.spread_ready
-                ))
+                hash_u64(|h| {
+                    pager.signature.hash(h);
+                    pager.layout.count.hash(h);
+                    pager.layout.width.to_bits().hash(h);
+                    pager.layout.height.to_bits().hash(h);
+                    pager.anchor.block.hash(h);
+                    pager.anchor.y.to_bits().hash(h);
+                    pager.page_index.starts.len().hash(h);
+                    pager.page_index.complete.hash(h);
+                    reader.book_pages.revision.hash(h);
+                    pager.visible_pages.hash(h);
+                    pager.spread_ready.hash(h);
+                })
             });
         if let Some(signature) = paged_signature {
             if self.reader_footer_signature != signature {
                 self.reader_footer_signature = signature;
+                // update_progress_label already updates the progress snapshot,
+                // page footer, and bookmark indicator in one AppUiIndex walk.
                 self.update_progress_label(cx);
-                self.update_reader_page_footer(cx);
-                let _ = self.current_reader_progress_snapshot(cx);
             }
             return;
         }
@@ -19929,11 +20441,61 @@ impl App {
         self.ui.widget(cx, ids!(sel_bar)).redraw(cx);
     }
 
+    fn selection_context_sentence(&self) -> Option<String> {
+        let ((block, start), _) = (*SEL_RANGE.read().unwrap())?;
+        PARAGRAPHS
+            .read()
+            .unwrap()
+            .get(block)
+            .map(|html| {
+                crate::reader_word_card::context_sentence(
+                    &readwise_core::vocab::annotate::rendered_text(html),
+                    start,
+                )
+            })
+            .filter(|s| !s.trim().is_empty())
+    }
+
+    fn open_offline_word_card(
+        &mut self,
+        cx: &mut Cx,
+        word: String,
+        lemma: String,
+        gloss: String,
+        anchor: DVec2,
+        context: String,
+        active_uid: Option<WidgetUid>,
+    ) {
+        self.word_card_context = context;
+        self.word_card_more_open = false;
+        self.card = Some((word, lemma, gloss));
+        self.word_card_anchor = Some(anchor);
+        *crate::ruby_word::ACTIVE_WORD.write().unwrap() = active_uid;
+        self.project_word_card(cx);
+        self.ui.label(cx, ids!(card_hint)).set_text(cx, "");
+        self.ui.widget(cx, ids!(card_hint)).set_visible(cx, false);
+        self.ui
+            .view(cx, ids!(card_body))
+            .set_scroll_pos(cx, DVec2::default());
+        self.position_word_card(cx);
+        self.pending_word_card_layout = false;
+        self.ui.widget(cx, ids!(chapter_list)).redraw(cx);
+        self.ui.widget(cx, ids!(word_card_layer)).redraw(cx);
+    }
+
     fn submit_selection_question(&mut self, cx: &mut Cx, question: &str) {
         let selected = SELECTED_TEXT.read().unwrap().clone();
-        let Some(prompt) = crate::reader_selection::question_prompt(
+        let book_title = CURRENT_BOOK
+            .read()
+            .unwrap()
+            .as_ref()
+            .map(|book| book.title.clone());
+        let context_sentence = self.selection_context_sentence();
+        let Some(prompt) = crate::reader_selection::question_prompt_with_context(
             &selected,
             question,
+            book_title.as_deref(),
+            context_sentence.as_deref(),
             app_language() == AppLanguage::English,
         ) else {
             self.set_selection_hint(cx, localized("请先输入问题", "Enter a question first"));
@@ -21089,8 +21651,17 @@ impl MatchEvent for App {
                         entries,
                         message,
                         reviewed_lemma,
+                        mastered_lemma,
                     } => {
                         self.replace_vocab_entries(cx, entries.clone());
+                        if let Some(lemma) = mastered_lemma {
+                            let updated_book = CURRENT_BOOK.write().unwrap().as_mut().map(|book| {
+                                book.mark_word_known(lemma);
+                            });
+                            if updated_book.is_some() {
+                                self.hide_current_word_gloss(cx, lemma);
+                            }
+                        }
                         self.ui
                             .label(cx, ids!(vocab_status_hint))
                             .set_text(cx, message);
@@ -21716,6 +22287,32 @@ impl MatchEvent for App {
                             && reader_book_content_key()
                                 .is_some_and(|(_, key, _)| key == content.key)
                         {
+                            // Reuse background-annotated chapter chunks for unvisited non-math
+                            // chapters so jumping chapters avoids synchronous UI annotation.
+                            if *GLOSS_ENABLED.read().unwrap() {
+                                if let Some(book) = CURRENT_BOOK.write().unwrap().as_mut() {
+                                    if book.id == *book_id && !book.glosses.is_empty() {
+                                        for (idx, chapter) in content.chapters.iter().enumerate() {
+                                            let empty_placeholder = chapter.paragraphs.len() == 1
+                                                && chapter.paragraphs[0].is_empty();
+                                            if !chapter.paragraphs.is_empty()
+                                                && !empty_placeholder
+                                                && book
+                                                    .glossed_chapter_chunks
+                                                    .get(idx)
+                                                    .is_some_and(Option::is_none)
+                                                && book
+                                                    .chapters
+                                                    .get(idx)
+                                                    .is_some_and(|raw| book.math.page(idx, raw).is_none())
+                                            {
+                                                book.glossed_chapter_chunks[idx] =
+                                                    Some(chapter.paragraphs.clone());
+                                            }
+                                        }
+                                    }
+                                }
+                            }
                             let widget = self.ui.widget(cx, ids!(chapter_list));
                             if let Some(mut reader) = widget.borrow_mut::<ChapterList>() {
                                 reader.book_pages.set_content(content.clone());
@@ -22019,7 +22616,7 @@ impl MatchEvent for App {
                     .trim_end_matches(['.', ',', ';', ':', '!', '?'])
                     .to_string();
                 let lemma = readwise_core::vocab::lemma::lemmatize(&word);
-                self.word_card_context = self
+                let context = self
                     .ui
                     .widget(cx, ids!(chapter_list))
                     .borrow::<ChapterList>()
@@ -22033,20 +22630,15 @@ impl MatchEvent for App {
                         })
                     })
                     .unwrap_or_default();
-                self.word_card_more_open = false;
-                self.card = Some((word, lemma, gloss));
-                self.word_card_anchor = Some(anchor);
-                *crate::ruby_word::ACTIVE_WORD.write().unwrap() = Some(action.widget_uid);
-                self.project_word_card(cx);
-                self.ui.label(cx, ids!(card_hint)).set_text(cx, "");
-                self.ui.widget(cx, ids!(card_hint)).set_visible(cx, false);
-                self.ui
-                    .view(cx, ids!(card_body))
-                    .set_scroll_pos(cx, DVec2::default());
-                self.position_word_card(cx);
-                self.pending_word_card_layout = false;
-                self.ui.widget(cx, ids!(chapter_list)).redraw(cx);
-                self.ui.widget(cx, ids!(word_card_layer)).redraw(cx);
+                self.open_offline_word_card(
+                    cx,
+                    word,
+                    lemma,
+                    gloss,
+                    anchor,
+                    context,
+                    Some(action.widget_uid),
+                );
             }
         }
         if !app_actions_have_widgets(actions) {
@@ -23171,8 +23763,9 @@ impl MatchEvent for App {
             if let Some(word) = selected_single_word(&selected) {
                 let lemma = readwise_core::vocab::lemma::lemmatize(&word);
                 let book_id = CURRENT_ITEM.read().unwrap().as_ref().map(|i| i.id.clone());
+                let context = self.selection_context_sentence();
                 self.set_selection_hint(cx, localized("加入中…", "Adding…"));
-                spawn_add_vocab(lemma, word, String::new(), book_id);
+                spawn_add_vocab(lemma, word, String::new(), book_id, context);
             } else {
                 self.set_selection_hint(
                     cx,
@@ -23348,9 +23941,41 @@ impl MatchEvent for App {
                 );
             }
         }
+        if controls.button(cx, ids!(define_sel_btn)).clicked(actions) {
+            let selected = SELECTED_TEXT.read().unwrap().clone();
+            let offline_hit = selected_single_word(&selected).and_then(|word| {
+                let lemma = readwise_core::vocab::lemma::lemmatize(&word);
+                readwise_core::vocab::dictionary::lookup(&word, &lemma)
+                    .is_some()
+                    .then_some((word, lemma))
+            });
+            if let Some((word, lemma)) = offline_hit {
+                let popup_rect = self.ui.widget(cx, ids!(selection_popup)).area().rect(cx);
+                let anchor = dvec2(
+                    popup_rect.pos.x + popup_rect.size.x * 0.5,
+                    popup_rect.pos.y + popup_rect.size.y * 0.5,
+                );
+                let context = self.selection_context_sentence().unwrap_or_default();
+                let gloss = CURRENT_BOOK
+                    .read()
+                    .unwrap()
+                    .as_ref()
+                    .and_then(|book| book.glosses.get(&lemma).cloned())
+                    .unwrap_or_default();
+                self.clear_reader_selection(cx);
+                self.open_offline_word_card(cx, word, lemma, gloss, anchor, context, None);
+            } else {
+                self.submit_selection_question(
+                    cx,
+                    localized(
+                        "请解释所选词语的含义、词性和在此处的用法。",
+                        "Define the selected words, their parts of speech and their meaning in this context.",
+                    ),
+                );
+            }
+        }
         for (id, question) in [
             (id!(explain_sel_btn), localized("请解释这段文字，并指出重要词语和表达。", "Explain this passage and its important words and expressions.")),
-            (id!(define_sel_btn), localized("请解释所选词语的含义、词性和在此处的用法。", "Define the selected words, their parts of speech and their meaning in this context.")),
             (id!(selection_ai_why), localized("为什么在这里使用这个词？", "Why this word here?")),
             (id!(selection_ai_origin), localized("这个词源自哪里？请解释它的词源。", "Where does it come from? Explain its etymology.")),
             (id!(selection_ai_example), localized("请用所选词语造句，并解释用法。", "Use it in a sentence and explain its usage.")),
@@ -23375,8 +24000,22 @@ impl MatchEvent for App {
         if controls.button(cx, ids!(speak_sel_btn)).clicked(actions) {
             let text = SELECTED_TEXT.read().unwrap().trim().to_string();
             if !text.is_empty() {
-                speak_text(text);
-                self.set_selection_hint(cx, localized("正在发音…", "Speaking…"));
+                if cfg!(any(
+                    target_os = "macos",
+                    target_os = "windows",
+                    target_os = "linux"
+                )) {
+                    speak_text(text);
+                    self.set_selection_hint(cx, localized("正在发音…", "Speaking…"));
+                } else {
+                    self.set_selection_hint(
+                        cx,
+                        localized(
+                            "此平台暂不支持发音",
+                            "Audio pronunciation is not supported on this platform",
+                        ),
+                    );
+                }
             }
         }
         if controls.button(cx, ids!(sel_close_btn)).clicked(actions) {
@@ -23455,11 +24094,13 @@ impl MatchEvent for App {
         if controls.button(cx, ids!(add_vocab_btn)).clicked(actions) {
             if let Some((word, lemma, gloss)) = self.card.clone() {
                 let book_id = CURRENT_ITEM.read().unwrap().as_ref().map(|i| i.id.clone());
+                let context = (!self.word_card_context.trim().is_empty())
+                    .then(|| self.word_card_context.clone());
                 controls
                     .label(cx, ids!(card_hint))
                     .set_text(cx, localized("加入中…", "Adding…"));
                 controls.widget(cx, ids!(card_hint)).set_visible(cx, true);
-                spawn_add_vocab(lemma, word, gloss, book_id);
+                spawn_add_vocab(lemma, word, gloss, book_id, context);
             }
         }
         if controls.button(cx, ids!(know_btn)).clicked(actions) {
@@ -23840,12 +24481,54 @@ impl AppMain for App {
     fn script_mod(vm: &mut ScriptVm) -> ScriptValue {
         makepad_widgets::theme_mod(vm);
         script_eval!(vm, {
+            use mod.text.*
+            use mod.res.*
+            // Share a single CJK fallback font across weights and omit NotoColorEmoji
+            // (~29 MiB raw saved in mobile packages) while keeping genuine Latin weights.
+            let font_regular = TextStyle{
+                font_family: FontFamily{
+                    latin := FontMember{res: crate_resource("makepad_widgets:resources/IBMPlexSans-Text.ttf") asc: -0.1 desc: 0.0}
+                    chinese := FontMember{res: crate_resource("makepad_widgets:resources/LXGWWenKaiRegular.ttf") asc: 0.0 desc: 0.0}
+                }
+                line_spacing: 1.2
+            }
+            let font_bold = TextStyle{
+                font_family: FontFamily{
+                    latin := FontMember{res: crate_resource("makepad_widgets:resources/IBMPlexSans-SemiBold.ttf") asc: -0.1 desc: 0.0}
+                    chinese := FontMember{res: crate_resource("makepad_widgets:resources/LXGWWenKaiRegular.ttf") asc: 0.0 desc: 0.0}
+                }
+                line_spacing: 1.2
+            }
+            let font_italic = TextStyle{
+                font_family: FontFamily{
+                    latin := FontMember{res: crate_resource("makepad_widgets:resources/IBMPlexSans-Italic.ttf") asc: -0.1 desc: 0.0}
+                    chinese := FontMember{res: crate_resource("makepad_widgets:resources/LXGWWenKaiRegular.ttf") asc: 0.0 desc: 0.0}
+                }
+                line_spacing: 1.2
+            }
+            let font_bold_italic = TextStyle{
+                font_family: FontFamily{
+                    latin := FontMember{res: crate_resource("makepad_widgets:resources/IBMPlexSans-BoldItalic.ttf") asc: -0.1 desc: 0.0}
+                    chinese := FontMember{res: crate_resource("makepad_widgets:resources/LXGWWenKaiRegular.ttf") asc: 0.0 desc: 0.0}
+                }
+                line_spacing: 1.2
+            }
             mod.themes.dark = mod.themes.dark{
+                font_label: font_regular
+                font_regular: font_regular
+                font_bold: font_bold
+                font_italic: font_italic
+                font_bold_italic: font_bold_italic
                 color_chart_grid: #xFFFFFF18
                 color_chart_reading: #x62B6FF
                 color_chart_vocab: #x7FB2A6
             }
             mod.themes.light = mod.themes.light{
+                font_label: font_regular
+                font_regular: font_regular
+                font_bold: font_bold
+                font_italic: font_italic
+                font_bold_italic: font_bold_italic
                 color_chart_grid: #x00000018
                 color_chart_reading: #x236EAD
                 color_chart_vocab: #x397F70
@@ -24174,6 +24857,7 @@ impl AppMain for App {
                 || event.back_pressed())
         {
             self.close_library_action_menu(cx);
+            return;
         }
         if matches!(
             event,
@@ -24315,6 +24999,38 @@ impl AppMain for App {
                         }
                     }
                 }
+            }
+        }
+        if event.back_pressed() {
+            if self.on_reader_page && self.reader_ai_open {
+                self.set_reader_ai_visible(cx, false);
+                return;
+            }
+            if self.on_reader_page
+                && (self.selection_popup_anchor.is_some() || SEL_RANGE.read().unwrap().is_some())
+            {
+                self.clear_reader_selection(cx);
+                self.ui.widget(cx, ids!(page_reader)).redraw(cx);
+                return;
+            }
+            if self.on_reader_page {
+                self.stop_reading_timer(cx, false);
+                self.activate_page(cx, AppPage::Library);
+                self.refresh_shelf_projection(cx);
+                return;
+            }
+            if self.compact_layout
+                && matches!(
+                    self.active_page,
+                    AppPage::Chat
+                        | AppPage::Skills
+                        | AppPage::Statistics
+                        | AppPage::Settings
+                        | AppPage::Notes
+                )
+            {
+                self.activate_page(cx, AppPage::Profile);
+                return;
             }
         }
         if let Some(abs) = pointer_start {

@@ -21,6 +21,29 @@ ditto target/apple/makepad-apple-app/aarch64-apple-ios/release/readwise-app.app 
 rm -rf "$app/_CodeSignature"
 rm -f "$app/embedded.mobileprovision"
 codesign --remove-signature "$app/readwise-app" 2>/dev/null || true
+# Prune unused Makepad widget fonts and desktop/Android packaging icons while
+# retaining LXGWWenKaiRegular.ttf, IBMPlexSans/LiberationMono, SVG UI icons,
+# and third-party/typst-assets license notices.
+rm -f \
+    "$app/makepad/makepad_widgets/resources/LXGWWenKaiBold.ttf" \
+    "$app/makepad/makepad_widgets/resources/NotoColorEmoji.ttf" \
+    "$app/makepad/makepad_widgets/resources/NewCMMath-Regular.otf" \
+    "$app/makepad/makepad_widgets/resources/fa-solid-900.ttf" \
+    "$app/makepad/makepad_widgets/resources/jetbrains_mono_variable.ttf" \
+    "$app/makepad/makepad_widgets/resources/NotoSans-Regular.ttf" \
+    "$app/makepad/readwise_app/resources/icon.icns" \
+    "$app/makepad/readwise_app/resources/icon.ico" \
+    "$app/makepad/readwise_app/resources/icon.svg" \
+    "$app/makepad/readwise_app/resources/icon-small.svg" \
+    "$app/makepad/readwise_app/resources/"icon_*.png \
+    "$app/makepad/readwise_app/resources/lan_transfer.html"
+rm -rf "$app/makepad/readwise_app/resources/android"
+# Subset LXGWWenKaiRegular.ttf to Simplified Chinese + app/vocab symbols
+# (drops Traditional-only CJK, Japanese Kana/Kanji, Korean Hangul: 19.1 MB -> ~3.5 MB).
+cjk_font="$app/makepad/makepad_widgets/resources/LXGWWenKaiRegular.ttf"
+if [[ -f "$cjk_font" ]]; then
+    python3 scripts/subset_cjk_font.py "$cjk_font" "$cjk_font" "$(pwd)"
+fi
 /usr/libexec/PlistBuddy -c "Set :CFBundleShortVersionString $version" "$app/Info.plist"
 /usr/libexec/PlistBuddy -c "Set :CFBundleVersion $version" "$app/Info.plist"
 /usr/libexec/PlistBuddy -c 'Set :CFBundleDisplayName ReadWise' "$app/Info.plist"
@@ -51,7 +74,7 @@ PY
 fi
 archive="$(pwd)/target/dist/ReadWise-iOS-arm64-$version-$suffix.ipa"
 rm -f "$archive"
-(cd "$stage" && /usr/bin/zip -qry "$archive" Payload)
+(cd "$stage" && /usr/bin/zip -9qry "$archive" Payload)
 unzip -tq "$archive"
 echo "iOS IPA: $archive"
 [[ "$suffix" != unsigned ]] || echo 'Unsigned device IPA: re-sign before installing; not an App Store submission.'

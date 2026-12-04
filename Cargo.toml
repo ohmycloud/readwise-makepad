@@ -3,7 +3,12 @@ resolver = "2"
 members = ["app", "core", "web", "math"]
 
 [profile.release]
+# Optimize for distribution package size while keeping `panic = "unwind"` because
+# PDF cover/figure rasterization and image decoding rely on `std::panic::catch_unwind`.
+opt-level = "z"
 lto = true
+codegen-units = 1
+strip = "symbols"
 
 [patch."https://github.com/makepad/makepad"]
 makepad-draw = { path = "vendor/makepad-draw" }

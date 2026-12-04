@@ -1,7 +1,7 @@
 //! Bounded CPU-only preparation for steady scrolling. Native TextFlow still
 //! owns glyph layout, selection, ruby slots and all measured geometry.
 use std::{
-    collections::HashMap,
+    collections::{HashMap, VecDeque},
     hash::{Hash, Hasher},
     sync::Arc,
 };
@@ -15,6 +15,7 @@ pub struct PreparedParagraph {
 #[derive(Default)]
 pub struct ParagraphCache {
     entries: HashMap<usize, (u64, Arc<PreparedParagraph>)>,
+    order: VecDeque<usize>,
     bytes: usize,
 }
 
@@ -24,7 +25,18 @@ impl ParagraphCache {
 
     pub fn clear(&mut self) {
         self.entries.clear();
+        self.order.clear();
         self.bytes = 0;
+    }
+
+    fn touch(&mut self, block: usize) {
+        if self.order.back().copied() == Some(block) {
+            return;
+        }
+        if let Some(pos) = self.order.iter().position(|&id| id == block) {
+            self.order.remove(pos);
+        }
+        self.order.push_back(block);
     }
 
     pub fn get(&mut self, block: usize, html: &str, indent: bool) -> Arc<PreparedParagraph> {
@@ -32,8 +44,14 @@ impl ParagraphCache {
         html.hash(&mut hash);
         indent.hash(&mut hash);
         let key = hash.finish();
-        if let Some((_, entry)) = self.entries.get(&block).filter(|(old, _)| *old == key) {
-            return entry.clone();
+        if let Some(entry) = self
+            .entries
+            .get(&block)
+            .filter(|(old, _)| *old == key)
+            .map(|(_, entry)| entry.clone())
+        {
+            self.touch(block);
+            return entry;
         }
         let display = crate::reader_inline_code::wrap_html(&crate::reader_paragraph::display_html(
             &crate::reader_lists::normalize_html(html),
@@ -48,13 +66,23 @@ impl ParagraphCache {
         let size = entry.html.len() + entry.text.len();
         if let Some((_, old)) = self.entries.remove(&block) {
             self.bytes -= old.html.len() + old.text.len();
+            if let Some(pos) = self.order.iter().position(|&id| id == block) {
+                self.order.remove(pos);
+            }
         }
         if size <= Self::MAX_BYTES {
-            if self.entries.len() >= Self::MAX_ENTRIES || self.bytes + size > Self::MAX_BYTES {
-                self.clear();
+            while self.entries.len() >= Self::MAX_ENTRIES || self.bytes + size > Self::MAX_BYTES {
+                let Some(oldest) = self.order.pop_front() else {
+                    self.clear();
+                    break;
+                };
+                if let Some((_, old)) = self.entries.remove(&oldest) {
+                    self.bytes -= old.html.len() + old.text.len();
+                }
             }
             self.bytes += size;
             self.entries.insert(block, (key, entry.clone()));
+            self.order.push_back(block);
         }
         entry
     }

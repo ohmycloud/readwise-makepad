@@ -75,7 +75,7 @@ the XDG desktop entry and icon. Set XDG_BIN_HOME or XDG_DATA_HOME before
 running it to select different user directories.
 EOF
 
-tar -C "$dist_dir" -czf "$archive" "$bundle_name"
+GZIP=-9 tar -C "$dist_dir" -czf "$archive" "$bundle_name"
 
 test -x "$bundle_dir/ReadWise"
 test -x "$bundle_dir/install-user.sh"

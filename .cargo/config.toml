@@ -1,0 +1,12 @@
+[env]
+# Makepad auto-discovers icons only at `<workspace_root>/resources/`, whereas
+# ReadWise keeps app icons under `app/resources/`. Setting these relative to
+# the workspace root gives plain `cargo run` the giraffe Dock/window icon too
+# (without overriding explicit values passed by `cargo makepad`).
+MAKEPAD_APP_ICON_32 = { value = "app/resources/icon_32.png", relative = true }
+MAKEPAD_APP_ICON_64 = { value = "app/resources/icon_64.png", relative = true }
+MAKEPAD_APP_ICON_128 = { value = "app/resources/icon_128.png", relative = true }
+MAKEPAD_APP_ICON_256 = { value = "app/resources/icon_256.png", relative = true }
+MAKEPAD_APP_ICON_512 = { value = "app/resources/icon_512.png", relative = true }
+MAKEPAD_APP_ICON_1024 = { value = "app/resources/icon_1024.png", relative = true }
+MAKEPAD_APP_ICON_ICO = { value = "app/resources/icon.ico", relative = true }

@@ -4331,6 +4331,7 @@ dependencies = [
  "chrono",
  "dirs",
  "epub",
+ "flate2",
  "hayro",
  "log 0.4.33",
  "pdf_oxide",

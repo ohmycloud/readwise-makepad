@@ -1,5 +1,15 @@
-use super::lemma::lemmatize;
+use super::lemma::{lemmatize, normalize_token};
+use super::reader_lexicon::{reading_band, ReaderLexicon};
 use std::collections::{HashMap, HashSet};
+
+fn html_tag_name(inner: &str) -> &str {
+    let trimmed = inner.trim_start_matches('/');
+    let len = trimmed
+        .bytes()
+        .take_while(|b| b.is_ascii_alphanumeric())
+        .count();
+    &trimmed[..len]
+}
 
 /// 词与释义在 <ruby> 内文中的分隔符（私有区字符，正文不可能出现）。
 /// 释义随文本走而非存 widget 属性：Html 复用 widget 时 set_text 每帧刷新，
@@ -33,21 +43,20 @@ pub fn annotate_html(
             let tag = &rest[..=gt_rel];
             let inner = &tag[1..tag.len() - 1];
             let is_close = inner.starts_with('/');
-            let name: String = inner
-                .trim_start_matches('/')
-                .chars()
-                .take_while(|c| c.is_ascii_alphanumeric())
-                .collect::<String>()
-                .to_lowercase();
+            let name = html_tag_name(inner);
             // Code/table cannot host ruby; Makepad's HtmlLink also consumes its
             // text as one widget and drops nested ruby plus following link text.
-            if matches!(name.as_str(), "code" | "pre" | "table" | "a") {
+            if name.eq_ignore_ascii_case("code")
+                || name.eq_ignore_ascii_case("pre")
+                || name.eq_ignore_ascii_case("table")
+                || name.eq_ignore_ascii_case("a")
+            {
                 code_depth += if is_close { -1 } else { 1 };
                 code_depth = code_depth.max(0);
             }
-            if name == "readeralignon" && !is_close {
+            if name.eq_ignore_ascii_case("readeralignon") && !is_close {
                 centered_caption = true;
-            } else if name == "readeralignoff" && !is_close {
+            } else if name.eq_ignore_ascii_case("readeralignoff") && !is_close {
                 centered_caption = false;
             }
             out.push_str(tag);
@@ -110,6 +119,7 @@ pub fn flatten_lists(html: &str) -> String {
 
     let mut out = String::with_capacity(html.len());
     let mut li_depth: i32 = 0;
+    let mut li_had_closed_p = false;
     let mut list_stack = Vec::new();
     let mut i = 0;
     while i < html.len() {
@@ -127,38 +137,42 @@ pub fn flatten_lists(html: &str) -> String {
         let tag_end = tag_start + gt_rel;
         let inner = &html[tag_start + 1..tag_end];
         let is_close = inner.starts_with('/');
-        let name: String = inner
-            .trim_start_matches('/')
-            .chars()
-            .take_while(|c| c.is_ascii_alphanumeric())
-            .collect::<String>()
-            .to_lowercase();
-        match (name.as_str(), is_close) {
-            ("ul", false) => list_stack.push(ListKind::Unordered),
-            ("ol", false) => {
-                list_stack.push(ListKind::Ordered(ordered_start(&html[tag_start..=tag_end])))
-            }
-            ("ul", true) | ("ol", true) => {
-                list_stack.pop();
-            }
-            ("li", false) => {
-                li_depth += 1;
-                out.push_str("<p>");
-                match list_stack.last_mut() {
-                    Some(ListKind::Ordered(next)) => {
-                        out.push_str(&format!("{}. ", *next));
-                        *next += 1;
-                    }
-                    _ => out.push_str("• "),
+        let name = html_tag_name(inner);
+        if name.eq_ignore_ascii_case("ul") && !is_close {
+            list_stack.push(ListKind::Unordered);
+        } else if name.eq_ignore_ascii_case("ol") && !is_close {
+            list_stack.push(ListKind::Ordered(ordered_start(&html[tag_start..=tag_end])));
+        } else if (name.eq_ignore_ascii_case("ul") || name.eq_ignore_ascii_case("ol")) && is_close {
+            list_stack.pop();
+        } else if name.eq_ignore_ascii_case("li") && !is_close {
+            li_depth += 1;
+            li_had_closed_p = false;
+            out.push_str("<p>");
+            match list_stack.last_mut() {
+                Some(ListKind::Ordered(next)) => {
+                    use std::fmt::Write;
+                    let _ = write!(out, "{}. ", *next);
+                    *next += 1;
                 }
+                _ => out.push_str("• "),
             }
-            ("li", true) => {
-                li_depth = (li_depth - 1).max(0);
-                out.push_str("</p>");
+        } else if name.eq_ignore_ascii_case("li") && is_close {
+            li_depth = (li_depth - 1).max(0);
+            li_had_closed_p = false;
+            out.push_str("</p>");
+        } else if name.eq_ignore_ascii_case("p") && li_depth > 0 {
+            // li 内嵌的 <p>（Manning 等出版社常见）会造成 p 嵌套破坏段落间距，剥掉；
+            // 相邻多个 <p> 之间补空格，避免词粘连。
+            if is_close {
+                li_had_closed_p = true;
+            } else if li_had_closed_p {
+                if !out.ends_with(|c: char| c.is_whitespace()) {
+                    out.push(' ');
+                }
+                li_had_closed_p = false;
             }
-            // li 内嵌的 <p>（Manning 等出版社常见）会造成 p 嵌套破坏段落间距，剥掉
-            ("p", _) if li_depth > 0 => {}
-            _ => out.push_str(&html[tag_start..=tag_end]),
+        } else {
+            out.push_str(&html[tag_start..=tag_end]);
         }
         i = tag_end + 1;
     }
@@ -258,6 +272,60 @@ fn is_word_char(c: char) -> bool {
     c.is_ascii_alphabetic() || c == '\'' || c == '\u{2019}' || c == '-'
 }
 
+fn is_short_all_caps_acronym(word: &str) -> bool {
+    word.len() >= 2 && word.len() <= 5 && word.bytes().all(|b| b.is_ascii_uppercase())
+}
+
+fn is_dot_abbreviation(word: &str, followed_by_dot: bool) -> bool {
+    if !followed_by_dot || word.len() > 4 {
+        return false;
+    }
+    const ABBREVS: &[&str] = &[
+        "fig", "vol", "eq", "sec", "ch", "no", "pp", "ed", "eds", "al", "vs", "mr", "mrs", "ms",
+        "dr", "prof", "st", "jan", "feb", "mar", "apr", "jun", "jul", "aug", "sep", "sept", "oct",
+        "nov", "dec",
+    ];
+    ABBREVS.iter().any(|abbr| word.eq_ignore_ascii_case(abbr))
+}
+
+fn lookup_word_gloss<'a>(
+    word: &str,
+    glosses: &'a HashMap<String, String>,
+    known: &HashSet<String>,
+) -> Option<&'a str> {
+    if word.len() < 2 || is_short_all_caps_acronym(word) {
+        return None;
+    }
+    let normalized = normalize_token(word);
+    if normalized.len() < 2 || known.contains(&normalized) {
+        return None;
+    }
+    if let Some(gloss) = glosses.get(&normalized) {
+        return Some(gloss.as_str());
+    }
+    let lemma = lemmatize(word);
+    if lemma == normalized {
+        return None;
+    }
+    if known.contains(&lemma) {
+        return None;
+    }
+    // 常见表层词（如 data=Band 1）若比其罕见词根（datum=Band 6）更常用且未入当前等级表，
+    // 不回退到词根误注。
+    if ReaderLexicon::is_builtin(&normalized) && reading_band(&normalized) < reading_band(&lemma) {
+        return None;
+    }
+    glosses.get(&lemma).map(String::as_str)
+}
+
+fn push_ruby(out: &mut String, word: &str, gloss: &str) {
+    out.push_str("<ruby>");
+    out.push_str(word);
+    out.push(RUBY_SEP);
+    out.push_str(gloss);
+    out.push_str("</ruby>");
+}
+
 /// 纯文本段分词与注音（词形：字母开头，可含 '’-）。
 fn annotate_text(
     text: &str,
@@ -284,25 +352,48 @@ fn annotate_text(
         if word.len() < 2 {
             continue;
         }
-        let lemma = lemmatize(word);
-        if known.contains(&lemma) {
+        let word_end = start + word.len();
+        let followed_by_dot = text.as_bytes().get(word_end) == Some(&b'.');
+        if is_dot_abbreviation(word, followed_by_dot) {
             continue;
         }
-        if let Some(gloss) = glosses.get(&lemma) {
+        if let Some(gloss) = lookup_word_gloss(word, glosses, known) {
             out.push_str(&text[last..start]);
-            out.push_str(&format!("<ruby>{}{}{}</ruby>", word, RUBY_SEP, gloss));
-            last = start + word.len();
+            push_ruby(out, word, gloss);
+            last = word_end;
+        } else if word.contains('-') {
+            // 未整体收录的连字符复合词（如 self-deprecating），降级按子词分别查注音。
+            let mut any = false;
+            let mut seg_start = start;
+            for part in word.split('-') {
+                if !part.is_empty() && lookup_word_gloss(part, glosses, known).is_some() {
+                    any = true;
+                    break;
+                }
+                seg_start += part.len() + 1;
+            }
+            let _ = seg_start;
+            if any {
+                out.push_str(&text[last..start]);
+                for (idx, part) in word.split('-').enumerate() {
+                    if idx > 0 {
+                        out.push('-');
+                    }
+                    if let Some(gloss) = lookup_word_gloss(part, glosses, known) {
+                        push_ruby(out, part, gloss);
+                    } else {
+                        out.push_str(part);
+                    }
+                }
+                last = word_end;
+            }
         }
     }
     out.push_str(&text[last..]);
 }
 
 fn is_line_break_tag(inner: &str) -> bool {
-    inner
-        .chars()
-        .take_while(|c| c.is_ascii_alphanumeric())
-        .collect::<String>()
-        .eq_ignore_ascii_case("br")
+    html_tag_name(inner).eq_ignore_ascii_case("br")
 }
 
 /// 把 TextFlow UTF-8 字节区间 [start, end) 包成 <mark> 段（高亮渲染用）。
@@ -445,23 +536,20 @@ pub fn rendered_text(html: &str) -> String {
         if rest.starts_with('<') {
             let Some(gt_rel) = rest.find('>') else { break };
             let tag = &rest[1..gt_rel];
-            let name: String = tag
-                .trim_start_matches('/')
-                .chars()
-                .take_while(|c| c.is_ascii_alphanumeric())
-                .collect::<String>()
-                .to_lowercase();
+            let name = html_tag_name(tag);
             i += gt_rel + 1;
-            if !tag.starts_with('/') && name == "br" {
+            if !tag.starts_with('/') && name.eq_ignore_ascii_case("br") {
                 out.push('\n');
             }
-            if !tag.starts_with('/') && (name == "ruby" || name == "mark") {
-                let close = format!("</{}>", name);
-                let Some(close_rel) = html[i..].find(&close) else {
+            let is_ruby = name.eq_ignore_ascii_case("ruby");
+            let is_mark = name.eq_ignore_ascii_case("mark");
+            if !tag.starts_with('/') && (is_ruby || is_mark) {
+                let close = if is_ruby { "</ruby>" } else { "</mark>" };
+                let Some(close_rel) = html[i..].find(close) else {
                     continue;
                 };
                 let content = &html[i..i + close_rel];
-                let visible = if name == "ruby" {
+                let visible = if is_ruby {
                     content.split(RUBY_SEP).next().unwrap_or(content)
                 } else {
                     content.split(MARK_SEP).next().unwrap_or(content)
@@ -699,7 +787,32 @@ mod tests {
     #[test]
     fn flatten_strips_nested_p_inside_li() {
         let src = "<ul><li><p>alpha</p></li><li><p>beta</p><p>gamma</p></li></ul>";
-        assert_eq!(flatten_lists(src), "<p>• alpha</p><p>• betagamma</p>");
+        assert_eq!(flatten_lists(src), "<p>• alpha</p><p>• beta gamma</p>");
+    }
+
+    #[test]
+    fn skips_short_acronyms_abbreviations_and_protects_common_surface_words() {
+        let glosses = HashMap::from([
+            ("os".to_string(), "骨".to_string()),
+            ("ml".to_string(), "法学硕士".to_string()),
+            ("fig".to_string(), "无花果".to_string()),
+            ("vol".to_string(), "卷标".to_string()),
+            ("datum".to_string(), "论据".to_string()),
+            ("deprecate".to_string(), "反对".to_string()),
+            ("solitude".to_string(), "孤独".to_string()),
+        ]);
+        let out = annotate_html(
+            "<p>OS and ML in Fig. 1 Vol. 2 have data and self-deprecating solitude.</p>",
+            &glosses,
+            &HashSet::new(),
+        );
+        assert!(!out.contains("<ruby>OS"), "{out}");
+        assert!(!out.contains("<ruby>ML"), "{out}");
+        assert!(!out.contains("<ruby>Fig"), "{out}");
+        assert!(!out.contains("<ruby>Vol"), "{out}");
+        assert!(!out.contains("<ruby>data"), "{out}");
+        assert!(out.contains("self-<ruby>deprecating\u{E000}反对</ruby>"), "{out}");
+        assert!(out.contains("<ruby>solitude\u{E000}孤独</ruby>"), "{out}");
     }
 
     #[test]
