@@ -6649,7 +6649,8 @@ script_mod! {
             }
         }
         card_title := Label{
-            width: Fill height: Fit
+            width: Fill height: 42
+            align: Align{x: 0.0 y: 0.0}
             max_lines: 2
             text_overflow: Ellipsis
             text: ""
@@ -7727,17 +7728,26 @@ script_mod! {
                                         width: Fit height: Fit flow: Right spacing: 10
                                         align: Align{y: 0.5}
                                     library_view_list := RadioButtonTabFlat{
+                                        height: 32
+                                        padding: Inset{left: 12 right: 12 top: 0 bottom: 0}
+                                        align: Align{x: 0.5 y: 0.5}
                                         text: "列表"
                                         draw_bg.color: theme.color_bg_app
                                         draw_bg.color_active: theme.color_bg_app
                                     }
                                     library_view_grid := RadioButtonTabFlat{
+                                        height: 32
+                                        padding: Inset{left: 12 right: 12 top: 0 bottom: 0}
+                                        align: Align{x: 0.5 y: 0.5}
                                         text: "网格"
                                         draw_bg.color: theme.color_bg_app
                                         draw_bg.color_active: theme.color_bg_app
                                     }
                                     import_epub_btn := ButtonFlat{
                                         visible: true
+                                        height: 32
+                                        padding: Inset{left: 12 right: 12 top: 0 bottom: 0}
+                                        align: Align{x: 0.5 y: 0.5}
                                         text: "导入书籍"
                                         draw_bg.color: theme.color_bg_app
                                         draw_bg.color_focus: theme.color_bg_app
@@ -8616,9 +8626,24 @@ script_mod! {
                                 vocab_filters := View{
                                     width: Fit height: Fit
                                     flow: Right spacing: 8
-                                    vocab_filter_all := RadioButtonTabFlat{text: "全部"}
-                                    vocab_filter_learning := RadioButtonTabFlat{text: "学习中"}
-                                    vocab_filter_mastered := RadioButtonTabFlat{text: "已掌握"}
+                                    vocab_filter_all := RadioButtonTabFlat{
+                                        height: 34
+                                        padding: Inset{left: 12 right: 12 top: 0 bottom: 0}
+                                        align: Align{x: 0.5 y: 0.5}
+                                        text: "全部"
+                                    }
+                                    vocab_filter_learning := RadioButtonTabFlat{
+                                        height: 34
+                                        padding: Inset{left: 12 right: 12 top: 0 bottom: 0}
+                                        align: Align{x: 0.5 y: 0.5}
+                                        text: "学习中"
+                                    }
+                                    vocab_filter_mastered := RadioButtonTabFlat{
+                                        height: 34
+                                        padding: Inset{left: 12 right: 12 top: 0 bottom: 0}
+                                        align: Align{x: 0.5 y: 0.5}
+                                        text: "已掌握"
+                                    }
                                 }
                             }
                             vocab_filter_hint := Label{
@@ -8786,41 +8811,49 @@ script_mod! {
                             statistics_summary := View{
                                 width: Fill height: Fit
                                 flow: Right spacing: 10
-                                stat_today_card := RoundedView{
-                                    width: Fill height: 92
-                                    new_batch: true
-                                    flow: Down spacing: 6 padding: 14
-                                    draw_bg.color: theme.color_bg_container
-                                    draw_bg.border_radius: 10.0
-                                    stat_today_title := Label{text: "今日阅读" draw_text.color: theme.color_label_inner_inactive draw_text.text_style.font_size: 10}
-                                    stat_today := Label{text: "0 分钟" draw_text.text_style: theme.font_bold{font_size: 21}}
+                                statistics_summary_top := View{
+                                    width: Fill height: Fit
+                                    flow: Right spacing: 10
+                                    stat_today_card := RoundedView{
+                                        width: Fill height: 92
+                                        new_batch: true
+                                        flow: Down spacing: 6 padding: 14
+                                        draw_bg.color: theme.color_bg_container
+                                        draw_bg.border_radius: 10.0
+                                        stat_today_title := Label{width: Fill text: "今日阅读" draw_text.color: theme.color_label_inner_inactive draw_text.text_style.font_size: 10}
+                                        stat_today := Label{width: Fill text: "0 分钟" draw_text.text_style: theme.font_bold{font_size: 21}}
+                                    }
+                                    stat_total_card := RoundedView{
+                                        width: Fill height: 92
+                                        new_batch: true
+                                        flow: Down spacing: 6 padding: 14
+                                        draw_bg.color: theme.color_bg_container
+                                        draw_bg.border_radius: 10.0
+                                        stat_total_title := Label{width: Fill text: "累计阅读" draw_text.color: theme.color_label_inner_inactive draw_text.text_style.font_size: 10}
+                                        stat_total := Label{width: Fill text: "0 分钟" draw_text.text_style: theme.font_bold{font_size: 21}}
+                                    }
                                 }
-                                stat_total_card := RoundedView{
-                                    width: Fill height: 92
-                                    new_batch: true
-                                    flow: Down spacing: 6 padding: 14
-                                    draw_bg.color: theme.color_bg_container
-                                    draw_bg.border_radius: 10.0
-                                    stat_total_title := Label{text: "累计阅读" draw_text.color: theme.color_label_inner_inactive draw_text.text_style.font_size: 10}
-                                    stat_total := Label{text: "0 分钟" draw_text.text_style: theme.font_bold{font_size: 21}}
-                                }
-                                stat_days_card := RoundedView{
-                                    width: Fill height: 92
-                                    new_batch: true
-                                    flow: Down spacing: 6 padding: 14
-                                    draw_bg.color: theme.color_bg_container
-                                    draw_bg.border_radius: 10.0
-                                    stat_days_title := Label{text: "阅读天数" draw_text.color: theme.color_label_inner_inactive draw_text.text_style.font_size: 10}
-                                    stat_days := Label{text: "0 天" draw_text.text_style: theme.font_bold{font_size: 21}}
-                                }
-                                stat_books_card := RoundedView{
-                                    width: Fill height: 92
-                                    new_batch: true
-                                    flow: Down spacing: 6 padding: 14
-                                    draw_bg.color: theme.color_bg_container
-                                    draw_bg.border_radius: 10.0
-                                    stat_books_title := Label{text: "读完书籍" draw_text.color: theme.color_label_inner_inactive draw_text.text_style.font_size: 10}
-                                    stat_books := Label{text: "0 / 0" draw_text.text_style: theme.font_bold{font_size: 21}}
+                                statistics_summary_bottom := View{
+                                    width: Fill height: Fit
+                                    flow: Right spacing: 10
+                                    stat_days_card := RoundedView{
+                                        width: Fill height: 92
+                                        new_batch: true
+                                        flow: Down spacing: 6 padding: 14
+                                        draw_bg.color: theme.color_bg_container
+                                        draw_bg.border_radius: 10.0
+                                        stat_days_title := Label{width: Fill text: "阅读天数" draw_text.color: theme.color_label_inner_inactive draw_text.text_style.font_size: 10}
+                                        stat_days := Label{width: Fill text: "0 天" draw_text.text_style: theme.font_bold{font_size: 21}}
+                                    }
+                                    stat_books_card := RoundedView{
+                                        width: Fill height: 92
+                                        new_batch: true
+                                        flow: Down spacing: 6 padding: 14
+                                        draw_bg.color: theme.color_bg_container
+                                        draw_bg.border_radius: 10.0
+                                        stat_books_title := Label{width: Fill text: "读完书籍" draw_text.color: theme.color_label_inner_inactive draw_text.text_style.font_size: 10}
+                                        stat_books := Label{width: Fill text: "0 / 0" draw_text.text_style: theme.font_bold{font_size: 21}}
+                                    }
                                 }
                             }
                             reading_chart_card := RoundedView{
@@ -8829,7 +8862,7 @@ script_mod! {
                                 flow: Down spacing: 10 padding: 16
                                 draw_bg.color: theme.color_bg_container
                                 draw_bg.border_radius: 10.0
-                                reading_chart_title := Label{text: "最近 7 天阅读时长" draw_text.text_style: theme.font_bold{font_size: 13}}
+                                reading_chart_title := Label{width: Fill text: "最近 7 天阅读时长" draw_text.text_style: theme.font_bold{font_size: 13}}
                                 reading_chart_hint := Label{
                                     width: Fill height: Fit
                                     text: "每天 0 分钟"
@@ -8973,6 +9006,7 @@ script_mod! {
                                         draw_text.text_style.font_size: 14
                                     }
                                     skill_name_title := Label{
+                                        width: Fill height: Fit
                                         text: "名称"
                                         draw_text.color: theme.color_label_inner_inactive
                                         draw_text.text_style.font_size: 9
@@ -8982,10 +9016,12 @@ script_mod! {
                                         empty_text: "例如：逐句精读"
                                     }
                                     skill_active_edit := CheckBox{
+                                        width: Fill
                                         text: "启用这个技能"
                                         active: true
                                     }
                                     skill_prompt_title := Label{
+                                        width: Fill height: Fit
                                         text: "Prompt 模板（Markdown）"
                                         draw_text.color: theme.color_label_inner_inactive
                                         draw_text.text_style.font_size: 9
@@ -9008,8 +9044,18 @@ script_mod! {
                                         width: Fill height: Fit
                                         flow: Right spacing: 8
                                         align: Align{x: 1.0 y: 0.5}
-                                        skill_cancel := ButtonFlat{text: "清空"}
-                                        skill_save := Button{text: "保存"}
+                                        skill_cancel := ButtonFlat{
+                                            height: 32
+                                            padding: Inset{left: 14 right: 14 top: 0 bottom: 0}
+                                            align: Align{x: 0.5 y: 0.5}
+                                            text: "清空"
+                                        }
+                                        skill_save := Button{
+                                            height: 32
+                                            padding: Inset{left: 14 right: 14 top: 0 bottom: 0}
+                                            align: Align{x: 0.5 y: 0.5}
+                                            text: "保存"
+                                        }
                                     }
                                 }
                             }
@@ -9026,7 +9072,7 @@ script_mod! {
                             }
                             language_row := View{
                                 width: Fill height: Fit
-                                flow: Right spacing: 12
+                                flow: Flow.Right{wrap: true row_align: RowAlign.Center} spacing: 12
                                 align: Align{y: 0.5}
                                 language_label := Label{text: "界面语言"}
                                 language_chinese := RadioButtonTabFlat{text: "中文"}
@@ -9037,12 +9083,12 @@ script_mod! {
                                 flow: Down spacing: 8
                                 english_level_row := View{
                                     width: Fill height: Fit
-                                    flow: Right spacing: 12
+                                    flow: Flow.Right{wrap: true row_align: RowAlign.Center} spacing: 12
                                     align: Align{y: 0.5}
                                     english_level_label := Label{text: "英文水平"}
                                     english_level_choice := DropDown{
                                         popup_menu_position: mod.widgets.PopupMenuPosition.BelowInput
-                                        width: Fill{max: 180} height: 32
+                                        width: 180 height: 32
                                         align: Align{x: 0.0 y: 0.5}
                                         padding: Inset{left: 12 right: 24 top: 0 bottom: 0}
                                         labels: ["A1-入门", "A2-初级", "B1-中级", "B2-中高级", "C1-高级", "C2-精通", "C3-自定义"]
@@ -9057,7 +9103,7 @@ script_mod! {
                             }
                             theme_row := View{
                                 width: Fill height: Fit
-                                flow: Right spacing: 12
+                                flow: Flow.Right{wrap: true row_align: RowAlign.Center} spacing: 12
                                 align: Align{y: 0.5}
                                 theme_label := Label{text: "外观主题"}
                                 theme_dark := RadioButtonTabFlat{text: "深色"}
@@ -9099,7 +9145,7 @@ script_mod! {
                             }
                             font_family_row := View{
                                 width: Fill height: Fit
-                                flow: Right spacing: 12
+                                flow: Flow.Right{wrap: true row_align: RowAlign.Center} spacing: 12
                                 align: Align{y: 0.5}
                                 font_family_label := Label{text: "正文字体"}
                                 reader_font_choice := DropDown{
@@ -9112,7 +9158,7 @@ script_mod! {
                             }
                             line_spacing_row := View{
                                 width: Fill height: Fit
-                                flow: Right spacing: 12
+                                flow: Flow.Right{wrap: true row_align: RowAlign.Center} spacing: 12
                                 align: Align{y: 0.5}
                                 line_spacing_label := Label{text: "正文行距"}
                                 reader_spacing_default := RadioButtonTabFlat{text: "默认"}
@@ -9121,7 +9167,7 @@ script_mod! {
                             }
                             font_row := View{
                                 width: Fill height: Fit
-                                spacing: 12
+                                flow: Flow.Right{wrap: true row_align: RowAlign.Center} spacing: 12
                                 align: Align{ y: 0.5 }
                                 font_size_title := Label{ text: "正文字号" }
                                 font_dec := ButtonFlat{ text: "A-" }
@@ -9132,11 +9178,11 @@ script_mod! {
                                 width: Fill height: Fit
                                 spacing: 12
                                 align: Align{ y: 0.5 }
-                                gloss_enable := CheckBox{ text: "生词注音（关闭则原样显示文章）" }
+                                gloss_enable := CheckBox{ width: Fill text: "生词注音（关闭则原样显示文章）" }
                             }
                             gloss_row := View{
                                 width: Fill height: Fit
-                                spacing: 12
+                                flow: Flow.Right{wrap: true row_align: RowAlign.Center} spacing: 12
                                 align: Align{ y: 0.5 }
                                 gloss_size_title := Label{ text: "注音字号" }
                                 gloss_dec := ButtonFlat{ text: "A-" }
@@ -9247,9 +9293,9 @@ script_mod! {
                             }
                             ai_settings_actions := View{
                                 width: Fill height: Fit
-                                spacing: 12
-                                ai_save := Button{ text: "保存 AI 设置" }
-                                reload_button := Button{ text: "重载示例章节" }
+                                flow: Flow.Right{wrap: true row_align: RowAlign.Center} spacing: 12
+                                ai_save := Button{ height: 34 text: "保存 AI 设置" }
+                                reload_button := Button{ height: 34 text: "重载示例章节" }
                             }
                             ai_settings_status := Label{
                                 width: Fill height: Fit
@@ -9282,7 +9328,7 @@ script_mod! {
                                 }
                                 local_ai_numbers := View{
                                     width: Fill height: Fit
-                                    flow: Right spacing: 10
+                                    flow: Flow.Right{wrap: true row_align: RowAlign.Center} spacing: 10
                                     align: Align{y: 0.5}
                                     local_ai_port_label := Label{text: "端口"}
                                     local_ai_port := TextInput{
@@ -9310,15 +9356,17 @@ script_mod! {
                                     }
                                 }
                                 local_ai_auto_start := CheckBox{
+                                    width: Fill
                                     text: "应用启动时自动加载本地模型"
                                 }
                                 local_ai_actions := View{
                                     width: Fill height: Fit
-                                    flow: Right spacing: 10
-                                    local_ai_start := Button{text: "启动并使用"}
-                                    local_ai_save := ButtonFlat{text: "仅保存设置"}
+                                    flow: Flow.Right{wrap: true row_align: RowAlign.Center} spacing: 10
+                                    local_ai_start := Button{height: 34 text: "启动并使用"}
+                                    local_ai_save := ButtonFlat{height: 34 text: "仅保存设置"}
                                     local_ai_stop := ButtonFlatter{
                                         visible: false
+                                        height: 34
                                         text: "停止本地服务"
                                     }
                                 }
@@ -13408,19 +13456,57 @@ struct SkillList {
     projection_revision: usize,
     #[rust]
     alternate_template: bool,
+    #[rust]
+    stacked: bool,
+    #[rust]
+    stacked_height: f64,
+    #[rust]
+    last_stacked_width: f64,
+}
+
+impl SkillList {
+    fn set_stacked(&mut self, stacked: bool) {
+        if self.stacked != stacked {
+            self.stacked = stacked;
+            if stacked {
+                let count = SKILLS.read().unwrap().entries.len().max(1);
+                self.stacked_height = (count as f64 * 180.0).max(160.0);
+                self.last_stacked_width = 0.0;
+            }
+        }
+    }
 }
 
 impl Widget for SkillList {
-    fn draw_walk(&mut self, cx: &mut Cx2d, scope: &mut Scope, walk: Walk) -> DrawStep {
+    fn draw_walk(&mut self, cx: &mut Cx2d, scope: &mut Scope, mut walk: Walk) -> DrawStep {
         let projection = SKILLS.read().unwrap();
         let language = *APP_LANGUAGE.read().unwrap();
+        let entry_count = projection.entries.len();
+        let avail_width = cx.turtle().inner_rect().size.x;
+        let revision_changed = self.projection_revision != projection.revision;
+        if self.stacked {
+            let width_changed =
+                avail_width.is_finite() && (avail_width - self.last_stacked_width).abs() > 1.0;
+            if self.stacked_height <= 0.0 || revision_changed || width_changed {
+                let estimate = (entry_count.max(1) as f64 * 180.0).max(160.0);
+                self.stacked_height = self.stacked_height.max(estimate);
+                if avail_width.is_finite() && avail_width > 0.0 {
+                    self.last_stacked_width = avail_width;
+                }
+            }
+            walk.height = Size::Fixed(self.stacked_height);
+        }
+        let mut drawn_count = 0usize;
+        let mut measured_cards_height = 0.0f64;
         while let Some(step) = self.view.draw_walk(cx, scope, walk).step() {
             if let Some(mut list) = step.as_portal_list().borrow_mut() {
-                list.set_item_range(cx, 0, projection.entries.len());
-                if self.projection_revision != projection.revision {
+                list.set_item_range(cx, 0, entry_count);
+                if revision_changed {
                     list.set_first_id_and_scroll(0, 0.0);
                     self.projection_revision = projection.revision;
                     self.alternate_template = !self.alternate_template;
+                } else if self.stacked {
+                    list.set_first_id_and_scroll(0, 0.0);
                 }
                 let template = if self.alternate_template {
                     id!(SkillCardAlternate)
@@ -13488,13 +13574,38 @@ impl Widget for SkillList {
                     apply_reader_button_palette(cx, skill_edit, palette);
                     apply_reader_button_palette(cx, skill_delete, palette);
                     item.draw_all_unscoped(cx);
+                    if self.stacked {
+                        let card_h = item.area().rect(cx).size.y;
+                        if card_h.is_finite() && card_h > 0.0 {
+                            measured_cards_height += card_h;
+                            drawn_count += 1;
+                        }
+                    }
                 }
+            }
+        }
+        if self.stacked {
+            let target_height = if entry_count == 0 {
+                48.0
+            } else if drawn_count >= entry_count {
+                let gaps = entry_count.saturating_sub(1) as f64 * 8.0;
+                (measured_cards_height + gaps + 4.0).max(60.0)
+            } else {
+                // Grow until every skill card fits cleanly without an inner scrollbar.
+                self.stacked_height + (entry_count - drawn_count) as f64 * 200.0
+            };
+            if (target_height - self.stacked_height).abs() > 1.0 {
+                self.stacked_height = target_height;
+                cx.cx.redraw_all();
             }
         }
         DrawStep::done()
     }
 
     fn handle_event(&mut self, cx: &mut Cx, event: &Event, scope: &mut Scope) {
+        if self.stacked && matches!(event, Event::Scroll(_)) {
+            return;
+        }
         self.view.handle_event(cx, event, scope);
     }
 }
@@ -18344,24 +18455,48 @@ impl App {
         ] {
             self.ui.widget(cx, &[id]).set_visible(cx, !compact);
         }
+        let stack_skills = compact || size.x < 920.0;
         let mut skills_body = self.ui.widget(cx, ids!(skills_body));
-        let skills_flow = if compact { Flow::Down } else { Flow::right() };
+        let skills_flow = if stack_skills { Flow::Down } else { Flow::right() };
         script_apply_eval!(cx, skills_body, {flow: #(skills_flow)});
         let mut skills_list = self.ui.widget(cx, ids!(skills_left));
-        let list_width = if compact {
+        let list_width = if stack_skills {
             Size::fill()
+        } else if size.x < 1080.0 {
+            Size::Fixed(280.0)
         } else {
             Size::Fixed(330.0)
         };
-        let list_height = if compact {
-            Size::Fixed(240.0)
+        let list_height = if stack_skills {
+            Size::fit()
         } else {
             Size::fill()
         };
         script_apply_eval!(cx, skills_list, {width: #(list_width) height: #(list_height)});
+        let skill_list_widget = self.ui.widget(cx, ids!(skill_list));
+        if let Some(mut inner) = skill_list_widget.borrow_mut::<SkillList>() {
+            inner.set_stacked(stack_skills);
+        }
+        let mut skill_portal = skill_list_widget.widget(cx, ids!(list));
+        let skill_portal_drag = !stack_skills;
+        let skill_portal_bar_size = if stack_skills { 0.0 } else { 10.0 };
+        let skill_portal_padding = if stack_skills {
+            Inset::default()
+        } else {
+            Inset {
+                right: 8.0,
+                bottom: 8.0,
+                ..Inset::default()
+            }
+        };
+        script_apply_eval!(cx, skill_portal, {
+            drag_scrolling: #(skill_portal_drag)
+            padding: #(skill_portal_padding)
+            scroll_bar +: {bar_size: #(skill_portal_bar_size)}
+        });
         let mut editor = self.ui.widget(cx, ids!(skill_editor));
-        let editor_height = if compact {
-            Size::Fixed(560.0)
+        let editor_height = if stack_skills {
+            Size::Fixed(if compact { 560.0 } else { 460.0 })
         } else {
             Size::fill()
         };
@@ -18372,12 +18507,22 @@ impl App {
         let mut filters = self.ui.widget(cx, ids!(library_filter_row));
         let filter_flow = if compact { Flow::Down } else { Flow::right() };
         script_apply_eval!(cx, filters, {flow: #(filter_flow)});
-        for id in [id!(vocab_header), id!(vocab_toolbar)] {
-            let mut row = self.ui.widget(cx, &[id]);
-            script_apply_eval!(cx, row, {flow: #(filter_flow)});
-        }
+        let mut vocab_header = self.ui.widget(cx, ids!(vocab_header));
+        script_apply_eval!(cx, vocab_header, {flow: #(filter_flow)});
+        let stack_vocab_toolbar = compact || size.x < 820.0;
+        let vocab_toolbar_flow = if stack_vocab_toolbar {
+            Flow::Down
+        } else {
+            Flow::right()
+        };
+        let mut vocab_toolbar = self.ui.widget(cx, ids!(vocab_toolbar));
+        script_apply_eval!(cx, vocab_toolbar, {flow: #(vocab_toolbar_flow)});
         let mut vocab_filters = self.ui.widget(cx, ids!(vocab_filters));
-        let vocab_filters_width = if compact { Size::fill() } else { Size::fit() };
+        let vocab_filters_width = if stack_vocab_toolbar {
+            Size::fill()
+        } else {
+            Size::fit()
+        };
         script_apply_eval!(cx, vocab_filters, {width: #(vocab_filters_width)});
         let mut dropdown = self.ui.widget(cx, ids!(library_tag_filter));
         let filter_width = if compact {
@@ -18387,7 +18532,13 @@ impl App {
         };
         script_apply_eval!(cx, dropdown, {width: #(filter_width)});
         let mut summary = self.ui.widget(cx, ids!(statistics_summary));
-        let summary_flow = if compact { Flow::Down } else { Flow::right() };
+        // Stack the two 2-card rows vertically below 960px so KPI numbers like
+        // "12 小时 35 分" never clip inside narrow desktop or mobile cards.
+        let summary_flow = if compact || size.x < 960.0 {
+            Flow::Down
+        } else {
+            Flow::right()
+        };
         script_apply_eval!(cx, summary, {flow: #(summary_flow)});
         let safe_top = safe_area_insets.top;
         let mobile_nav_padding = Inset {
