@@ -1,7 +1,8 @@
 #!/usr/bin/env bash
 set -euo pipefail
 cd "$(dirname "$0")/.."
-export PATH="$(pwd)/target/release-tools/installed/bin:$PATH"
+unset RUSTC CARGO
+export PATH="$(pwd)/target/release-tools/installed/bin:$HOME/.cargo/bin:$PATH"
 [[ "$(uname -s)" == Darwin ]] || { echo 'iOS packaging requires macOS and Xcode' >&2; exit 1; }
 version="$(python3 -c 'import tomllib; print(tomllib.load(open("app/Cargo.toml", "rb"))["package"]["version"])')"
 bundle_id="${READWISE_IOS_BUNDLE_ID:-org.ohmycloud.readwise}"
@@ -47,6 +48,26 @@ fi
 /usr/libexec/PlistBuddy -c "Set :CFBundleShortVersionString $version" "$app/Info.plist"
 /usr/libexec/PlistBuddy -c "Set :CFBundleVersion $version" "$app/Info.plist"
 /usr/libexec/PlistBuddy -c 'Set :CFBundleDisplayName ReadWise' "$app/Info.plist"
+# iOS 27+ SDK requires adopting the UIScene lifecycle (`UIApplicationSceneManifest`).
+python3 - "$app/Info.plist" <<'PY'
+import plistlib, sys
+path = sys.argv[1]
+with open(path, "rb") as f:
+    plist = plistlib.load(f)
+plist["UIApplicationSceneManifest"] = {
+    "UIApplicationSupportsMultipleScenes": False,
+    "UISceneConfigurations": {
+        "UIWindowSceneSessionRoleApplication": [
+            {
+                "UISceneConfigurationName": "Default Configuration",
+                "UISceneDelegateClassName": "MakepadSceneDelegate",
+            }
+        ]
+    },
+}
+with open(path, "wb") as f:
+    plistlib.dump(plist, f, fmt=plistlib.FMT_XML)
+PY
 suffix=unsigned
 if [[ -n "$identity" ]]; then
     security cms -D -i "$profile" > "$stage/profile.plist"

@@ -47,6 +47,40 @@ type VocabEntry = readwise_core::vocab::models::VocabBookEntry;
 
 app_main!(App);
 
+#[cfg(target_os = "ios")]
+pub fn app_main_ios() {
+    Cx::init_log();
+    if Cx::pre_start() {
+        return;
+    }
+    let mut inner = makepad_widgets::makepad_platform::_app_main_event_closure!(App);
+    let mut started = false;
+    let cx = std::rc::Rc::new(std::cell::RefCell::new(Cx::new(Box::new(
+        move |cx: &mut Cx, event: &Event| {
+            // Makepad's iOS backend fires `IosEvent::Init` (which dispatches `Event::Startup`)
+            // on every `apply_new_window_geom` call until `draw_in_rect` clears `first_draw`.
+            // Under iOS 27's UIScene lifecycle, `viewSafeAreaInsetsDidChange` fires before the
+            // first Metal draw, causing a second `Event::Startup` that constructs a new `App`
+            // while the first `App`'s `WindowId(0)` is still alive — shifting `main_window` to
+            // `WindowId(1)` while all iOS touch events hardcode `WindowId(0)`.
+            if matches!(event, Event::Startup) {
+                if started {
+                    return;
+                }
+                started = true;
+            }
+            inner(cx, event);
+        },
+    ))));
+    let studio_http = makepad_widgets::makepad_platform::resolve_studio_http();
+    cx.borrow_mut().init_websockets(&studio_http);
+    if makepad_widgets::makepad_platform::should_run_stdin_loop_from_env() {
+        cx.borrow_mut().in_makepad_studio = true;
+    }
+    cx.borrow_mut().init_cx_os();
+    Cx::event_loop(cx);
+}
+
 /// Passive widget notifications still reach widgets, but require no global
 /// control lookup. Never skip a mixed batch containing a click or data action.
 fn app_action_batch_is_passive(actions: &Actions, on_reader_page: bool) -> bool {

@@ -361,6 +361,26 @@ run_build() {
     /usr/libexec/PlistBuddy -c "Set :CFBundleShortVersionString $VERSION" "$APP_DIR/Info.plist"
     /usr/libexec/PlistBuddy -c "Set :CFBundleVersion $VERSION" "$APP_DIR/Info.plist"
     /usr/libexec/PlistBuddy -c 'Set :CFBundleDisplayName ReadWise' "$APP_DIR/Info.plist"
+    # iOS 27+ SDK requires adopting the UIScene lifecycle (`UIApplicationSceneManifest`).
+    python3 - "$APP_DIR/Info.plist" <<'PY'
+import plistlib, sys
+path = sys.argv[1]
+with open(path, "rb") as f:
+    plist = plistlib.load(f)
+plist["UIApplicationSceneManifest"] = {
+    "UIApplicationSupportsMultipleScenes": False,
+    "UISceneConfigurations": {
+        "UIWindowSceneSessionRoleApplication": [
+            {
+                "UISceneConfigurationName": "Default Configuration",
+                "UISceneDelegateClassName": "MakepadSceneDelegate",
+            }
+        ]
+    },
+}
+with open(path, "wb") as f:
+    plistlib.dump(plist, f, fmt=plistlib.FMT_XML)
+PY
     printf '%s\n' "$BUNDLE_ID" > "$STAGE_DIR/bundle_id.txt"
     echo "==> Staged app size: $(du -sh "$APP_DIR" | awk '{print $1}')"
 }

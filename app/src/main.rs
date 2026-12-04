@@ -10,6 +10,8 @@ mod desktop_import;
 #[cfg(target_os = "macos")]
 mod desktop_window;
 mod i18n;
+#[cfg(target_os = "ios")]
+mod ios_scene;
 mod lan_transfer;
 mod mark_span;
 #[cfg(target_os = "ios")]
@@ -80,7 +82,13 @@ static LOGGER: StderrLogger = StderrLogger;
 #[cfg(not(any(target_os = "android", target_env = "ohos")))]
 fn main() {
     let _ = log::set_logger(&LOGGER).map(|_| log::set_max_level(log::LevelFilter::Info));
-    app::app_main()
+    #[cfg(target_os = "ios")]
+    {
+        ios_scene::register_scene_delegate();
+        app::app_main_ios();
+    }
+    #[cfg(not(target_os = "ios"))]
+    app::app_main();
 }
 
 #[cfg(all(test, not(any(target_os = "android", target_env = "ohos"))))]

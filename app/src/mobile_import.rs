@@ -90,8 +90,7 @@ pub fn open_epub_picker() -> Result<(), String> {
     }
 
     unsafe {
-        let application: ObjcId = msg_send![class!(UIApplication), sharedApplication];
-        let window: ObjcId = msg_send![application, keyWindow];
+        let window = crate::ios_scene::active_key_window();
         if window == nil {
             return Err("无法取得 iOS 主窗口".to_string());
         }
