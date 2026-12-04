@@ -119,9 +119,9 @@ script_mod! {
         icon_walk: Walk{width: 16 height: 16}
         draw_bg +: {
             color: #0000
-            color_hover: #x493b29
-            color_down: #x574733
-            color_focus: #x493b29
+            color_hover: #xf0e9dc
+            color_down: #xe6ddcd
+            color_focus: #xf0e9dc
             border_size: 0.0
             border_radius: 8.0
             pixel: fn() {
@@ -133,17 +133,17 @@ script_mod! {
         }
         draw_text +: {
             text_style.font_size: 11
-            color: #xf3ead8 color_hover: #xfff7e8 color_down: #xfff7e8 color_focus: #xfff7e8
+            color: #x2b2925 color_hover: #x1d1b18 color_down: #x1d1b18 color_focus: #x1d1b18
         }
         draw_icon +: {
-            color: #xb3a184 color_hover: #xf3ead8 color_down: #xf3ead8 color_focus: #xf3ead8
+            color: #x6b6358 color_hover: #x2b2925 color_down: #x2b2925 color_focus: #x2b2925
         }
     }
     mod.widgets.SelectionSwatch = mod.widgets.SelectionAction{
         width: 32 height: 32 padding: 0 text: ""
         draw_bg +: {
             color: #xf2c438
-            border_color: #xf3ead8
+            border_color: #x6b6358
             border_size: 0.0
             pixel: fn() {
                 let center = self.rect_size * 0.5
@@ -171,12 +171,12 @@ script_mod! {
             icon := Icon{
                 width: 17 height: 18
                 icon_walk: Walk{width: 17 height: 17}
-                draw_icon.color: #xb3a184
+                draw_icon.color: #x6b6358
             }
             labels := View{
                 width: Fill height: Fit flow: Down spacing: 3
-                menu_title := Label{width: Fill height: Fit padding: 0 text: "" draw_text.color: #xf3ead8 draw_text.text_style.font_size: 12}
-                menu_subtitle := Label{width: Fill height: Fit padding: 0 text: "" draw_text.color: #xaa9779 draw_text.text_style.font_size: 10}
+                menu_title := Label{width: Fill height: Fit padding: 0 text: "" draw_text.color: #x2b2925 draw_text.text_style.font_size: 12}
+                menu_subtitle := Label{width: Fill height: Fit padding: 0 text: "" draw_text.color: #x7a7165 draw_text.text_style.font_size: 10}
             }
         }
     }
@@ -188,11 +188,11 @@ script_mod! {
         }
         draw_text +: {
             text_style.font_size: 12
-            color: #xf3ead8 color_hover: #xf3ead8 color_focus: #xf3ead8
-            color_empty: #xaa9779 color_empty_hover: #xaa9779 color_empty_focus: #xaa9779
+            color: #x2b2925 color_hover: #x2b2925 color_focus: #x2b2925
+            color_empty: #x9c9386 color_empty_hover: #x9c9386 color_empty_focus: #x9c9386
         }
-        draw_cursor.color: #xf3ead8
-        draw_selection.color: #x65563d
+        draw_cursor.color: #x2b2925
+        draw_selection.color: #xe3dac8
     }
 }
 

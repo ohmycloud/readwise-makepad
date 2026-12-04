@@ -8217,10 +8217,12 @@ script_mod! {
                                     selection_popup := RoundedShadowView{
                                         width: 460 height: 44
                                         new_batch: true padding: 6 flow: Down
-                                        draw_bg.color: #x302617
+                                        draw_bg.color: #xfffdf8
+                                        draw_bg.border_color: #xddd5c7
+                                        draw_bg.border_size: 1.0
                                         draw_bg.border_radius: 20.0
-                                        draw_bg.shadow_color: #0004
-                                        draw_bg.shadow_radius: 12.0
+                                        draw_bg.shadow_color: #0002
+                                        draw_bg.shadow_radius: 14.0
                                         draw_bg.shadow_offset: vec2(0, 4)
                                         selection_scroll := ScrollYView{
                                             width: Fill height: Fill
@@ -8236,7 +8238,7 @@ script_mod! {
                                                     flow: Flow.Right{wrap: true} spacing: 2
                                                     align: Align{y: 0.5}
                                                     ask_ai_sel_btn := mod.widgets.SelectionAction{text: "问 AI"}
-                                                    SolidView{width: 1 height: 20 margin: Inset{left: 4 right: 4} draw_bg.color: #x574936}
+                                                    SolidView{width: 1 height: 20 margin: Inset{left: 4 right: 4} draw_bg.color: #xe5ddd0}
                                                     explain_sel_btn := mod.widgets.SelectionAction{
                                                         text: "解释"
                                                         draw_icon.svg: crate_resource("self:resources/icons/selection_explain.svg")
@@ -8271,21 +8273,21 @@ script_mod! {
                                                         selection_ai_web := mod.widgets.SelectionAction{
                                                             width: 68 text: "Web"
                                                             draw_icon.svg: crate_resource("self:resources/icons/selection_web.svg")
-                                                            draw_bg +: {color: #xf4ead5 color_hover: #xfffff0 color_down: #xd9c8a7 color_focus: #xfffff0}
-                                                            draw_text +: {color: #x302617 color_hover: #x302617 color_down: #x302617 color_focus: #x302617}
-                                                            draw_icon +: {color: #x302617 color_hover: #x302617 color_down: #x302617 color_focus: #x302617}
+                                                            draw_bg +: {color: #xf0e9dc color_hover: #xe6ddcd color_down: #xdcd1be color_focus: #xe6ddcd}
+                                                            draw_text +: {color: #x2b2925 color_hover: #x1d1b18 color_down: #x1d1b18 color_focus: #x1d1b18}
+                                                            draw_icon +: {color: #x6b6358 color_hover: #x2b2925 color_down: #x2b2925 color_focus: #x2b2925}
                                                         }
                                                         selection_ai_send := mod.widgets.SelectionAction{
                                                             width: 32 text: ""
-                                                            draw_bg.color: #x344127
-                                                            draw_icon.svg: crate_resource("self:resources/icons/selection_send.svg")
+                                                            draw_bg +: {color: #x9c5039 color_hover: #x86422d color_down: #x733725 color_focus: #x86422d}
+                                                            draw_icon +: {svg: crate_resource("self:resources/icons/selection_send.svg") color: #xfffdf8 color_hover: #xfffdf8 color_down: #xfffdf8 color_focus: #xfffdf8}
                                                         }
                                                     }
-                                                    SolidView{width: Fill height: 1 draw_bg.color: #x493c29}
+                                                    SolidView{width: Fill height: 1 draw_bg.color: #xe5ddd0}
                                                     selection_ai_suggestions := View{
                                                         width: Fill height: Fit
                                                         flow: Flow.Right{wrap: true} spacing: 2
-                                                        selection_ai_why := mod.widgets.SelectionAction{text: "为什么用这个词？" draw_bg.color: #x493b29}
+                                                        selection_ai_why := mod.widgets.SelectionAction{text: "为什么用这个词？" draw_bg.color: #xf3ece0}
                                                         selection_ai_origin := mod.widgets.SelectionAction{text: "这个词源自哪里？"}
                                                         selection_ai_example := mod.widgets.SelectionAction{text: "用它造个句子"}
                                                         selection_ai_back := mod.widgets.SelectionAction{text: "返回"}
@@ -8294,23 +8296,28 @@ script_mod! {
                                                 sel_hint := Label{
                                                     visible: false width: Fill height: Fit text: ""
                                                     margin: Inset{left: 10 right: 10 bottom: 4}
-                                                    draw_text.color: #xb3a184
+                                                    draw_text.color: #x7a7165
                                                     draw_text.text_style.font_size: 10
                                                 }
                                             }
                                         }
                                     }
                                     selection_pointer := View{
-                                        width: 18 height: 8 show_bg: true new_batch: true
+                                        width: 18 height: 9 show_bg: true new_batch: true
                                         draw_bg +: {
-                                            color: #x302617
+                                            color: #xfffdf8
+                                            border_color: #xddd5c7
                                             pixel: fn() {
                                                 let sdf = Sdf2d.viewport(self.pos * self.rect_size)
-                                                sdf.move_to(0.0, 0.0)
-                                                sdf.line_to(18.0, 0.0)
+                                                sdf.move_to(0.5, 0.0)
+                                                sdf.line_to(17.5, 0.0)
                                                 sdf.line_to(9.0, 8.0)
                                                 sdf.close_path()
                                                 sdf.fill(self.color)
+                                                sdf.move_to(0.5, 0.0)
+                                                sdf.line_to(9.0, 8.0)
+                                                sdf.line_to(17.5, 0.0)
+                                                sdf.stroke(self.border_color, 1.0)
                                                 return sdf.result
                                             }
                                         }
@@ -8318,11 +8325,13 @@ script_mod! {
                                     selection_more := RoundedShadowView{
                                         visible: false width: 288 height: 360
                                         new_batch: true padding: 6 flow: Down
-                                        draw_bg.color: #x302617
+                                        draw_bg.color: #xfffdf8
+                                        draw_bg.border_color: #xddd5c7
+                                        draw_bg.border_size: 1.0
                                         draw_bg.border_radius: 12.0
-                                        draw_bg.shadow_color: #0004
-                                        draw_bg.shadow_radius: 10.0
-                                        draw_bg.shadow_offset: vec2(0, 3)
+                                        draw_bg.shadow_color: #0002
+                                        draw_bg.shadow_radius: 14.0
+                                        draw_bg.shadow_offset: vec2(0, 4)
                                         selection_more_scroll := ScrollYView{
                                             width: Fill height: Fill
                                             scroll_bars +: {scroll_bar_y +: {draw_bg +: {
@@ -8344,7 +8353,7 @@ script_mod! {
                                                 selection_more_counter := mod.widgets.SelectionMenuItem{
                                                     content.icon.draw_icon.svg: crate_resource("self:resources/icons/selection_counter.svg")
                                                 }
-                                                SolidView{width: Fill height: 1 margin: Inset{left: 10 right: 10 top: 4 bottom: 4} draw_bg.color: #x493c29}
+                                                SolidView{width: Fill height: 1 margin: Inset{left: 10 right: 10 top: 4 bottom: 4} draw_bg.color: #xe5ddd0}
                                                 selection_more_quote := mod.widgets.SelectionMenuItem{
                                                     content.icon.draw_icon.svg: crate_resource("self:resources/icons/selection_quote.svg")
                                                 }
@@ -20546,7 +20555,7 @@ impl App {
             .set_visible(cx, !self.selection_ai_open && self.selection_more_open);
         let mut more_button = self.ui.widget(cx, ids!(more_sel_btn));
         let active = if self.selection_more_open {
-            Vec4f::from_u32(0x493b29ff)
+            Vec4f::from_u32(0xf0e9_dcff)
         } else {
             Vec4f::default()
         };
