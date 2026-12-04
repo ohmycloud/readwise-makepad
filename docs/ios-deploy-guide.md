@@ -1,7 +1,39 @@
 # iOS 真机部署避坑指南（Makepad + cargo-makepad）
 
-> 基于 2026-07-14 首次部署 iPhone 17（iOS 26.5）的完整踩坑记录。
-> 按此清单顺序操作可避开我们踩过的全部坑。
+> 基于真机部署（iPhone 17，iOS 26.5 / iOS 27.2.1）的完整实测与自动化沉淀。
+> 首次接入新设备时按下方手动清单完成 Xcode 准备；之后日常打包与续签直接使用自动化脚本即可。
+
+## 一键自动化部署（推荐）
+
+仓库已内置自动化脚本 `scripts/deploy_ios_device.sh` 以及配套的 Agent Skill（`.agents/skills/ios-device-deploy/SKILL.md`）：
+
+```bash
+# 完整流程：检测真机 → 自动续签过期描述文件 → 编译 Release → 裁剪/子集化字体 → 签名 → 安装并启动
+./scripts/deploy_ios_device.sh
+
+# 日常快速调试（跳过 Release LTO，编译更快）
+./scripts/deploy_ios_device.sh --debug
+
+# 同时导出已签名 .ipa 到 target/dist/
+./scripts/deploy_ios_device.sh --ipa
+```
+
+支持按阶段拆分执行（便于仅检查环境、仅重签或隔离编译）：
+
+```bash
+./scripts/deploy_ios_device.sh --check         # 检查设备/证书/描述文件，过期时自动调 xcodebuild 续签
+./scripts/deploy_ios_device.sh --build-only    # 编译 arm64 包、清理冗余字体与图标并做简中子集化
+./scripts/deploy_ios_device.sh --install-only  # 对已暂存的 ReadWise.app 签名、安装并拉起
+```
+
+脚本已自动规避下文绝大多数坑：
+- 自动清理 `RUSTC`/`CARGO` 并将 `target/release-tools/installed/bin` 与 `~/.cargo/bin` 置于 `PATH` 最前（避开 Homebrew Rust 劫持）；
+- 自动从 `xcrun devicectl list devices` 识别已连接的真机 CoreDevice UUID 与硬件 UDID；
+- 自动校验本地 `.mobileprovision` 是否覆盖当前 UDID 且未过期，过期时自动查找 Xcode 辅助工程执行 `xcodebuild -allowProvisioningUpdates` 续签；
+- 自动复用 `scripts/package_ios.sh` 同款资源裁剪与 `LXGWWenKaiRegular.ttf` 简中子集化（包体约 47 MB）；
+- 当免费 Apple ID 描述文件续签后首次远程启动被拦截（`profile has not been explicitly trusted by the user`）时，自动提示在手机「设置 → 通用 → VPN 与设备管理」中信任开发者。
+
+如需覆盖自动检测值，可通过参数（`--bundle-id`、`--device`、`--profile`、`--cert`、`--xcodeproj`）或环境变量（`READWISE_IOS_BUNDLE_ID`、`READWISE_IOS_DEVICE`、`READWISE_IOS_PROFILE`、`READWISE_IOS_CODESIGN_IDENTITY`、`READWISE_IOS_XCODEPROJ`）指定。
 
 ## 核心概念（先读，能少走一半弯路）
 
