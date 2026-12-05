@@ -18,6 +18,7 @@ import android.os.PowerManager;
 import android.content.pm.ServiceInfo;
 import android.provider.OpenableColumns;
 import android.provider.Settings;
+import android.speech.tts.TextToSpeech;
 
 import java.io.BufferedInputStream;
 import java.io.BufferedOutputStream;
@@ -35,8 +36,85 @@ public class MakepadApp extends MakepadActivity {
     private static final int EPUB_PICKER_REQUEST = 0x5257;
     private static final int POST_NOTIFICATIONS_REQUEST = 0x5259;
     private static String lanSession;
+    private TextToSpeech ttsEngine;
+    private boolean ttsReady;
+    private String pendingTtsText;
 
     private static native void nativeOnLanTransferServiceStopped(String session);
+
+    public void speakText(String text) {
+        if (text == null) {
+            return;
+        }
+        String trimmed = text.trim();
+        if (trimmed.isEmpty()) {
+            return;
+        }
+        runOnUiThread(() -> {
+            if (ttsEngine == null) {
+                pendingTtsText = trimmed;
+                ttsEngine = new TextToSpeech(getApplicationContext(), status -> {
+                    if (status == TextToSpeech.SUCCESS) {
+                        ttsReady = true;
+                        String queued = pendingTtsText;
+                        pendingTtsText = null;
+                        if (queued != null && !queued.isEmpty()) {
+                            speakWithEngine(queued);
+                        }
+                    } else {
+                        ttsReady = false;
+                        pendingTtsText = null;
+                    }
+                });
+                return;
+            }
+            if (!ttsReady) {
+                pendingTtsText = trimmed;
+                return;
+            }
+            speakWithEngine(trimmed);
+        });
+    }
+
+    private void speakWithEngine(String text) {
+        if (ttsEngine == null || !ttsReady) {
+            return;
+        }
+        Locale locale = containsCjk(text) ? Locale.SIMPLIFIED_CHINESE : Locale.US;
+        int avail = ttsEngine.isLanguageAvailable(locale);
+        if (avail >= TextToSpeech.LANG_AVAILABLE) {
+            ttsEngine.setLanguage(locale);
+        }
+        ttsEngine.speak(text, TextToSpeech.QUEUE_FLUSH, null, "readwise-tts");
+    }
+
+    private static boolean containsCjk(String text) {
+        for (int i = 0; i < text.length(); i++) {
+            char ch = text.charAt(i);
+            if ((ch >= '\u3400' && ch <= '\u4DBF')
+                    || (ch >= '\u4E00' && ch <= '\u9FFF')
+                    || (ch >= '\uF900' && ch <= '\uFAFF')) {
+                return true;
+            }
+        }
+        return false;
+    }
+
+    @Override
+    protected void onDestroy() {
+        if (ttsEngine != null) {
+            try {
+                ttsEngine.stop();
+                ttsEngine.shutdown();
+            } catch (Exception ignored) {
+                // Best-effort cleanup during activity teardown.
+            }
+            ttsEngine = null;
+            ttsReady = false;
+            pendingTtsText = null;
+        }
+        super.onDestroy();
+    }
 
     public String startLanTransferService(String session, boolean english) {
         synchronized (MakepadApp.class) {

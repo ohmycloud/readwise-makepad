@@ -4091,6 +4091,48 @@ mod lazy_gloss_tests {
     }
 
     #[test]
+    fn marking_inflected_surface_word_known_silences_current_and_skips_later_chapters() {
+        let mut book = book();
+        book.chapters = vec![
+            "<p>This is page one.</p>".into(),
+            "<p>This is page two.</p>".into(),
+        ];
+        book.glosses
+            .insert("is".into(), "be的现在式第三人称".into());
+        let first_before = book.chapter_chunks(0, true).unwrap().join("");
+        assert!(first_before.contains("<ruby>is\u{e000}be的现在式第三人称</ruby>"));
+        assert!(book.glossed_chapter_chunks[1].is_none());
+
+        let lemma = readwise_core::vocab::lemma::lemmatize("is");
+        assert_eq!(lemma, "be");
+        let sig_before = reader_page_layout_signature(0, 7, 10);
+        book.mark_word_known(&lemma);
+        assert_eq!(reader_page_layout_signature(0, 7, 10), sig_before);
+
+        // Current (cached) chapter keeps ruby slot in place without gloss text.
+        let first_after = book.chapter_chunks(0, true).unwrap().join("");
+        assert!(first_after.contains("<ruby>is\u{e000}</ruby>"), "{first_after}");
+        assert!(!first_after.contains("be的现在式第三人称"), "{first_after}");
+
+        // Later (uncached) chapter must not re-annotate "is".
+        let second = book.chapter_chunks(1, true).unwrap().join("");
+        assert!(!second.contains("<ruby>is"), "{second}");
+        assert!(!second.contains("be的现在式第三人称"), "{second}");
+
+        // Background pagination for the later chapter matches identically.
+        assert_eq!(
+            pagination_chapter_chunks(
+                &book.chapters[1],
+                book.glossed_chapter_chunks[1].clone(),
+                true,
+                &book.glosses,
+                &book.known_words,
+            ),
+            book.chapter_chunks(1, true).unwrap()
+        );
+    }
+
+    #[test]
     fn newly_known_words_are_silenced_without_changing_cached_ruby_slots() {
         let mut book = book();
         let before = book.chapter_chunks(0, true).unwrap();
@@ -5058,44 +5100,60 @@ static ACTIVE_TTS_CHILD: LazyLock<Mutex<Option<std::process::Child>>> =
     LazyLock::new(|| Mutex::new(None));
 
 fn speak_text(text: String) {
+    #[cfg(target_os = "ios")]
+    {
+        crate::ios_tts::speak_text(text);
+        return;
+    }
+    #[cfg(target_os = "android")]
+    {
+        std::thread::spawn(move || {
+            crate::android_tts::speak_text(&text);
+        });
+        return;
+    }
+    #[cfg(any(target_os = "macos", target_os = "windows", target_os = "linux"))]
     std::thread::spawn(move || {
-        #[cfg(any(target_os = "macos", target_os = "windows", target_os = "linux"))]
-        {
-            if let Ok(mut guard) = ACTIVE_TTS_CHILD.lock() {
-                if let Some(mut prev) = guard.take() {
-                    let _ = prev.kill();
-                    let _ = prev.wait();
-                }
-            }
-            #[cfg(target_os = "macos")]
-            let spawned = std::process::Command::new("say").arg(&text).spawn();
-            #[cfg(target_os = "windows")]
-            let spawned = std::process::Command::new("PowerShell")
-                .args([
-                    "-NoProfile",
-                    "-Command",
-                    "Add-Type -AssemblyName System.Speech; $s=New-Object System.Speech.Synthesis.SpeechSynthesizer; $s.Speak($args[0])",
-                    "--",
-                    &text,
-                ])
-                .spawn();
-            #[cfg(target_os = "linux")]
-            let spawned = std::process::Command::new("spd-say").arg(&text).spawn();
-            match spawned {
-                Ok(child) => {
-                    if let Ok(mut guard) = ACTIVE_TTS_CHILD.lock() {
-                        *guard = Some(child);
-                    }
-                }
-                Err(error) => ::log::error!("发音失败: {}", error),
+        if let Ok(mut guard) = ACTIVE_TTS_CHILD.lock() {
+            if let Some(mut prev) = guard.take() {
+                let _ = prev.kill();
+                let _ = prev.wait();
             }
         }
-        #[cfg(not(any(target_os = "macos", target_os = "windows", target_os = "linux")))]
-        {
-            let _ = &text;
-            ::log::info!("当前平台暂不支持系统发音");
+        #[cfg(target_os = "macos")]
+        let spawned = std::process::Command::new("say").arg(&text).spawn();
+        #[cfg(target_os = "windows")]
+        let spawned = std::process::Command::new("PowerShell")
+            .args([
+                "-NoProfile",
+                "-Command",
+                "Add-Type -AssemblyName System.Speech; $s=New-Object System.Speech.Synthesis.SpeechSynthesizer; $s.Speak($args[0])",
+                "--",
+                &text,
+            ])
+            .spawn();
+        #[cfg(target_os = "linux")]
+        let spawned = std::process::Command::new("spd-say").arg(&text).spawn();
+        match spawned {
+            Ok(child) => {
+                if let Ok(mut guard) = ACTIVE_TTS_CHILD.lock() {
+                    *guard = Some(child);
+                }
+            }
+            Err(error) => ::log::error!("发音失败: {}", error),
         }
     });
+    #[cfg(not(any(
+        target_os = "macos",
+        target_os = "windows",
+        target_os = "linux",
+        target_os = "ios",
+        target_os = "android"
+    )))]
+    {
+        let _ = &text;
+        ::log::info!("当前平台暂不支持系统发音");
+    }
 }
 
 /// Only an explicit book open retires the previous document. Annotation-only
@@ -9486,11 +9544,16 @@ script_mod! {
                                     library_import_choices := View{
                                         width: Fill height: Fit flow: Down spacing: 12
                                         library_import_local := ButtonFlat{
-                                            visible: #(cfg!(any(target_os = "android", target_os = "ios", target_os = "macos")))
+                                            visible: #(cfg!(any(
+                                                target_os = "android",
+                                                target_os = "ios",
+                                                target_os = "macos",
+                                                target_os = "windows",
+                                                target_os = "linux"
+                                            )))
                                             width: Fill height: 44 margin: 0 text: "本机文件"
                                         }
                                         library_import_lan := ButtonFlat{
-                                            visible: #(cfg!(not(target_os = "ios")))
                                             width: Fill height: 44 margin: 0 text: "局域网传书"
                                         }
                                     }
@@ -14488,8 +14551,10 @@ impl App {
         let choice_count = usize::from(cfg!(any(
             target_os = "android",
             target_os = "ios",
-            target_os = "macos"
-        ))) + usize::from(cfg!(not(target_os = "ios")));
+            target_os = "macos",
+            target_os = "windows",
+            target_os = "linux"
+        ))) + 1;
         let preferred_height = if self.lan_transfer_mode {
             460.0
         } else {
@@ -14628,9 +14693,22 @@ impl App {
         match result {
             Ok(receiver) => {
                 self.lan_transfer = Some(receiver);
+                #[cfg(target_os = "ios")]
+                crate::ios_scene::set_lan_transfer_active(true);
                 self.lan_transfer_mode = true;
                 self.lan_import_count = 0;
-                self.lan_transfer_status = localized("等待传书 · 关闭界面或切到后台仍可接收，网址 30 分钟后失效。", "Waiting for books. Receiving continues when this screen is closed or the app is in the background. This address expires in 30 minutes.").into();
+                self.lan_transfer_status = if cfg!(target_os = "ios") {
+                    localized(
+                        "等待传书 · 关闭界面仍可接收；切到后台受 iOS 限制仅可短暂继续，网址 30 分钟后失效。",
+                        "Waiting for books. Receiving continues when this screen is closed (briefly in background on iOS). This address expires in 30 minutes.",
+                    )
+                } else {
+                    localized(
+                        "等待传书 · 关闭界面或切到后台仍可接收，网址 30 分钟后失效。",
+                        "Waiting for books. Receiving continues when this screen is closed or the app is in the background. This address expires in 30 minutes.",
+                    )
+                }
+                .into();
             }
             Err(error) => self.lan_transfer_status = error,
         }
@@ -14639,6 +14717,8 @@ impl App {
 
     fn stop_lan_transfer(&mut self, cx: &mut Cx) {
         if self.lan_transfer.take().is_some() {
+            #[cfg(target_os = "ios")]
+            crate::ios_scene::set_lan_transfer_active(false);
             self.ui
                 .widget(cx, ids!(library_import_scroll))
                 .set_scroll_pos(cx, DVec2::default());
@@ -15739,7 +15819,7 @@ impl App {
                     "点击右上角“导入书籍”从系统文件选择器中添加 EPUB / PDF",
                     "Choose Import books in the top-right corner to add EPUB / PDF files",
                 )
-            } else if cfg!(target_os = "macos") {
+            } else if cfg!(any(target_os = "macos", target_os = "windows", target_os = "linux")) {
                 localized(
                     "点击右上角“导入书籍”，或把 EPUB / PDF 拖进窗口",
                     "Choose Import books in the top-right corner, or drop an EPUB / PDF here",
@@ -21439,6 +21519,8 @@ impl MatchEvent for App {
 
     fn handle_shutdown(&mut self, cx: &mut Cx) {
         self.lan_transfer = None;
+        #[cfg(target_os = "ios")]
+        crate::ios_scene::set_lan_transfer_active(false);
         self.flush_reader_progress(cx);
         if let Some(id) = self.reading_session_id.take() {
             if let Some(db) = DB.get() {
@@ -21537,6 +21619,8 @@ impl MatchEvent for App {
                         TransferNotice::Failed(error) => error.clone(),
                         TransferNotice::Stopped => {
                             self.lan_transfer = None;
+                            #[cfg(target_os = "ios")]
+                            crate::ios_scene::set_lan_transfer_active(false);
                             self.ui
                                 .widget(cx, ids!(library_import_scroll))
                                 .set_scroll_pos(cx, DVec2::default());
@@ -21574,7 +21658,7 @@ impl MatchEvent for App {
                 self.handle_scroll_boundary(cx, turn);
                 continue;
             }
-            #[cfg(target_os = "macos")]
+            #[cfg(any(target_os = "macos", target_os = "windows", target_os = "linux"))]
             if let Some(import_action) =
                 action.downcast_ref::<crate::desktop_import::DesktopImportAction>()
             {
@@ -22632,13 +22716,20 @@ impl MatchEvent for App {
                             } else {
                                 format!("共 {items} 本 · 点击“导入书籍”添加 EPUB / PDF")
                             }
-                        } else if cfg!(target_os = "macos")
-                            && app_language() == AppLanguage::English
+                        } else if cfg!(any(
+                            target_os = "macos",
+                            target_os = "windows",
+                            target_os = "linux"
+                        )) && app_language() == AppLanguage::English
                         {
                             format!(
                                 "{items} books · Choose Import books or drop an EPUB / PDF here"
                             )
-                        } else if cfg!(target_os = "macos") {
+                        } else if cfg!(any(
+                            target_os = "macos",
+                            target_os = "windows",
+                            target_os = "linux"
+                        )) {
                             format!("共 {items} 本 · 点击“导入书籍”或拖入 EPUB / PDF")
                         } else if app_language() == AppLanguage::English {
                             format!("{items} books · Drop an EPUB / PDF or place it in the import folder")
@@ -23174,11 +23265,11 @@ impl MatchEvent for App {
             .clicked(actions)
         {
             self.close_library_import_dialog(cx);
-            #[cfg(target_os = "macos")]
+            #[cfg(any(target_os = "macos", target_os = "windows", target_os = "linux"))]
             if self.import_picker_frame.is_none() {
                 // The action is delivered inside Makepad's MouseUp dispatch,
                 // before it clears the pressed finger. Present the native
-                // sheet after that event has fully unwound.
+                // dialog after that event has fully unwound.
                 self.import_picker_frame = Some(cx.new_next_frame());
             }
             #[cfg(target_os = "ios")]
@@ -24254,7 +24345,9 @@ impl MatchEvent for App {
                 if cfg!(any(
                     target_os = "macos",
                     target_os = "windows",
-                    target_os = "linux"
+                    target_os = "linux",
+                    target_os = "ios",
+                    target_os = "android"
                 )) {
                     speak_text(text);
                     self.set_selection_hint(cx, localized("正在发音…", "Speaking…"));
@@ -24293,7 +24386,9 @@ impl MatchEvent for App {
                 if cfg!(any(
                     target_os = "macos",
                     target_os = "windows",
-                    target_os = "linux"
+                    target_os = "linux",
+                    target_os = "ios",
+                    target_os = "android"
                 )) {
                     speak_text(word.clone());
                 } else {
@@ -25021,7 +25116,7 @@ impl AppMain for App {
                 }
             }
         }
-        #[cfg(target_os = "macos")]
+        #[cfg(any(target_os = "macos", target_os = "windows", target_os = "linux"))]
         if self
             .import_picker_frame
             .as_ref()

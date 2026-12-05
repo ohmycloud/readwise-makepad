@@ -1549,3 +1549,377 @@ async fn reader_uses_one_request_snapshot_even_if_settings_change_before_render(
         .await
         .unwrap();
 }
+
+#[tokio::test]
+async fn bookmarks_notes_crud_and_reading_sessions_round_trip_with_csrf() {
+    let root = tempfile::tempdir().unwrap();
+    let assets = tempfile::tempdir().unwrap();
+    let state = State::open(root.path().to_owned(), vec!["localhost:3000".into()])
+        .await
+        .unwrap();
+    let router = router(state.clone(), test_assets(assets.path()));
+    let (status, _, imported) = request(
+        &router,
+        "POST",
+        "/api/import",
+        "multipart/form-data; boundary=test-boundary",
+        multipart(&epub(), true),
+        "localhost:3000",
+        true,
+    )
+    .await;
+    assert_eq!(status, 200, "{imported}");
+    let book: serde_json::Value = serde_json::from_str(&imported).unwrap();
+    let book_id = book["id"].as_str().unwrap().to_owned();
+
+    // CSRF rejection without x-readwise-request header
+    for (path, payload) in [
+        (
+            "/api/bookmarks",
+            serde_json::json!({"book_id": book_id, "location": {"chapter": 0, "block": 1, "offset": 0}, "label": "Mark"}),
+        ),
+        (
+            "/api/reading-session/start",
+            serde_json::json!({"book_id": book_id}),
+        ),
+    ] {
+        let (code, _, _) = request(
+            &router,
+            "POST",
+            path,
+            "application/json",
+            serde_json::to_vec(&payload).unwrap(),
+            "localhost:3000",
+            false,
+        )
+        .await;
+        assert_eq!(code, 403, "{path} must enforce CSRF header");
+    }
+
+    // Bookmarks add, deduplicate, list, remove
+    let (status, _, added) = post(
+        &router,
+        "/api/bookmarks",
+        serde_json::json!({"book_id": book_id, "location": {"chapter": 0, "block": 2, "offset": 0}, "label": "Forest opening"}),
+    )
+    .await;
+    assert_eq!(status, 200, "{added}");
+    let body: serde_json::Value = serde_json::from_str(&added).unwrap();
+    assert_eq!(body["bookmarks"].as_array().unwrap().len(), 1);
+    let bookmark_id = body["bookmarks"][0]["id"].as_str().unwrap().to_owned();
+    assert_eq!(
+        body["bookmarks"][0]["href"].as_str().unwrap(),
+        format!("/read/{book_id}/0#web-block-2")
+    );
+
+    // Duplicate at same location does not create a second entry
+    let (status, _, dup) = post(
+        &router,
+        "/api/bookmarks",
+        serde_json::json!({"book_id": book_id, "location": {"chapter": 0, "block": 2, "offset": 0}, "label": "Forest opening"}),
+    )
+    .await;
+    assert_eq!(status, 200, "{dup}");
+    assert_eq!(
+        serde_json::from_str::<serde_json::Value>(&dup).unwrap()["bookmarks"]
+            .as_array()
+            .unwrap()
+            .len(),
+        1
+    );
+
+    let (status, _, list_json) = get(&router, &format!("/api/bookmarks/{book_id}")).await;
+    assert_eq!(status, 200);
+    assert_eq!(
+        serde_json::from_str::<serde_json::Value>(&list_json)
+            .unwrap()
+            .as_array()
+            .unwrap()
+            .len(),
+        1
+    );
+
+    let (status, _, removed) = post(
+        &router,
+        "/api/bookmarks/remove",
+        serde_json::json!({"book_id": book_id, "bookmark_id": bookmark_id}),
+    )
+    .await;
+    assert_eq!(status, 200, "{removed}");
+    assert!(
+        serde_json::from_str::<serde_json::Value>(&removed).unwrap()["bookmarks"]
+            .as_array()
+            .unwrap()
+            .is_empty()
+    );
+
+    // Notes list, inline update, HTML escaping on /notes, and delete
+    let (status, _, created_excerpt) = post(
+        &router,
+        "/api/excerpts",
+        serde_json::json!({"book_id": book_id, "chapter": 0, "text": "Initial excerpt"}),
+    )
+    .await;
+    assert_eq!(status, 200, "{created_excerpt}");
+    let note_id = serde_json::from_str::<serde_json::Value>(&created_excerpt).unwrap()["id"]
+        .as_str()
+        .unwrap()
+        .to_owned();
+
+    let (status, _, notes_json) = get(&router, &format!("/api/notes?book_id={book_id}")).await;
+    assert_eq!(status, 200);
+    assert_eq!(
+        serde_json::from_str::<serde_json::Value>(&notes_json)
+            .unwrap()
+            .as_array()
+            .unwrap()
+            .len(),
+        1
+    );
+
+    let (status, _, updated) = post(
+        &router,
+        &format!("/api/notes/{note_id}"),
+        serde_json::json!({"content": "Updated note <b>escaped</b>"}),
+    )
+    .await;
+    assert_eq!(status, 200, "{updated}");
+    assert_eq!(
+        serde_json::from_str::<serde_json::Value>(&updated).unwrap()["content"],
+        "Updated note <b>escaped</b>"
+    );
+
+    let (status, _, notes_html) = get(&router, "/notes").await;
+    assert_eq!(status, 200);
+    assert!(notes_html.contains("Updated note &lt;b&gt;escaped&lt;/b&gt;"));
+    assert!(!notes_html.contains("<b>escaped</b>"));
+
+    let (status, _, deleted) = post(&router, &format!("/api/notes/{note_id}/delete"), serde_json::json!({})).await;
+    assert_eq!(status, 200, "{deleted}");
+    let (status, _, all_notes) = get(&router, "/api/notes").await;
+    assert_eq!(status, 200);
+    assert!(
+        serde_json::from_str::<serde_json::Value>(&all_notes)
+            .unwrap()
+            .as_array()
+            .unwrap()
+            .is_empty()
+    );
+
+    // Reading session start / checkpoint / finish + /statistics page
+    let (status, _, started) = post(
+        &router,
+        "/api/reading-session/start",
+        serde_json::json!({"book_id": book_id}),
+    )
+    .await;
+    assert_eq!(status, 200, "{started}");
+    let session_id = serde_json::from_str::<serde_json::Value>(&started).unwrap()["id"]
+        .as_str()
+        .unwrap()
+        .to_owned();
+    assert_eq!(
+        post(
+            &router,
+            "/api/reading-session/checkpoint",
+            serde_json::json!({"id": session_id})
+        )
+        .await
+        .0,
+        200
+    );
+    assert_eq!(
+        post(
+            &router,
+            "/api/reading-session/finish",
+            serde_json::json!({"id": session_id})
+        )
+        .await
+        .0,
+        200
+    );
+
+    let (status, _, stats_html) = get(&router, "/statistics").await;
+    assert_eq!(status, 200);
+    assert!(stats_html.contains("累计阅读时长"));
+    assert!(stats_html.contains("近 7 日阅读"));
+    assert!(!stats_html.contains("本阶段尚未接入"));
+}
+
+#[tokio::test]
+async fn ai_threads_and_skills_endpoints_and_pages_enforce_validation_and_csrf() {
+    let root = tempfile::tempdir().unwrap();
+    let assets = tempfile::tempdir().unwrap();
+    let state = State::open(root.path().to_owned(), vec!["localhost:3000".into()])
+        .await
+        .unwrap();
+    let router = router(state.clone(), test_assets(assets.path()));
+
+    // Save a secret API key and verify /chat and /skills never leak it into HTML
+    assert_eq!(
+        post(
+            &router,
+            "/api/ai/settings",
+            serde_json::json!({
+                "endpoint": "https://api.example.com/v1/chat/completions",
+                "model": "gpt-test",
+                "api_key": "sk-super-secret-web-token"
+            })
+        )
+        .await
+        .0,
+        200
+    );
+
+    let (status, _, chat_html) = get(&router, "/chat").await;
+    assert_eq!(status, 200);
+    assert!(chat_html.contains("AI 对话"));
+    assert!(!chat_html.contains("sk-super-secret-web-token"));
+
+    let (status, _, skills_html) = get(&router, "/skills").await;
+    assert_eq!(status, 200);
+    assert!(skills_html.contains("AI 技能"));
+    assert!(!skills_html.contains("sk-super-secret-web-token"));
+
+    // Thread lifecycle: create, list, get, empty-message validation, delete
+    let (status, _, created) = post(
+        &router,
+        "/api/threads",
+        serde_json::json!({"title": "讨论第一章"}),
+    )
+    .await;
+    assert_eq!(status, 200, "{created}");
+    let thread_id = serde_json::from_str::<serde_json::Value>(&created).unwrap()["id"]
+        .as_str()
+        .unwrap()
+        .to_owned();
+
+    let (status, _, threads_json) = get(&router, "/api/threads").await;
+    assert_eq!(status, 200);
+    assert_eq!(
+        serde_json::from_str::<serde_json::Value>(&threads_json)
+            .unwrap()
+            .as_array()
+            .unwrap()
+            .len(),
+        1
+    );
+
+    let (status, _, detail_json) = get(&router, &format!("/api/threads/{thread_id}")).await;
+    assert_eq!(status, 200);
+    assert_eq!(
+        serde_json::from_str::<serde_json::Value>(&detail_json).unwrap()["title"],
+        "讨论第一章"
+    );
+
+    // Reject blank message before opening SSE
+    assert_eq!(
+        post(
+            &router,
+            &format!("/api/threads/{thread_id}/messages"),
+            serde_json::json!({"message": "   "})
+        )
+        .await
+        .0,
+        400
+    );
+
+    // Reject missing CSRF header on message POST
+    let (code, _, _) = request(
+        &router,
+        "POST",
+        &format!("/api/threads/{thread_id}/messages"),
+        "application/json",
+        serde_json::to_vec(&serde_json::json!({"message": "hello"})).unwrap(),
+        "localhost:3000",
+        false,
+    )
+    .await;
+    assert_eq!(code, 403);
+
+    assert_eq!(
+        post(
+            &router,
+            &format!("/api/threads/{thread_id}/delete"),
+            serde_json::json!({})
+        )
+        .await
+        .0,
+        200
+    );
+    assert_eq!(get(&router, &format!("/api/threads/{thread_id}")).await.0, 404);
+
+    // Skills CRUD: list, create, toggle, update, delete
+    let (status, _, initial_skills) = get(&router, "/api/skills").await;
+    assert_eq!(status, 200);
+    let initial_count = serde_json::from_str::<serde_json::Value>(&initial_skills)
+        .unwrap()
+        .as_array()
+        .unwrap()
+        .len();
+
+    let (status, _, saved_skill) = post(
+        &router,
+        "/api/skills/save",
+        serde_json::json!({
+            "name": "精读拆解",
+            "content": "按论点、论据、反例三部分分析段落。",
+            "is_active": true
+        }),
+    )
+    .await;
+    assert_eq!(status, 200, "{saved_skill}");
+    let skill_id = serde_json::from_str::<serde_json::Value>(&saved_skill).unwrap()["id"]
+        .as_str()
+        .unwrap()
+        .to_owned();
+
+    assert_eq!(
+        post(
+            &router,
+            "/api/skills/toggle",
+            serde_json::json!({"id": skill_id, "is_active": false})
+        )
+        .await
+        .0,
+        200
+    );
+
+    let (status, _, updated_skill) = post(
+        &router,
+        "/api/skills/save",
+        serde_json::json!({
+            "id": skill_id,
+            "name": "精读拆解 Pro",
+            "content": "输出结构化总结与关键术语。",
+            "is_active": true
+        }),
+    )
+    .await;
+    assert_eq!(status, 200, "{updated_skill}");
+    assert_eq!(
+        serde_json::from_str::<serde_json::Value>(&updated_skill).unwrap()["name"],
+        "精读拆解 Pro"
+    );
+
+    assert_eq!(
+        post(
+            &router,
+            "/api/skills/delete",
+            serde_json::json!({"id": skill_id})
+        )
+        .await
+        .0,
+        200
+    );
+    let (status, _, after_skills) = get(&router, "/api/skills").await;
+    assert_eq!(status, 200);
+    assert_eq!(
+        serde_json::from_str::<serde_json::Value>(&after_skills)
+            .unwrap()
+            .as_array()
+            .unwrap()
+            .len(),
+        initial_count
+    );
+}

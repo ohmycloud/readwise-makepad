@@ -182,7 +182,8 @@ pub fn annotate(block: &str, glosses: &HashMap<String, String>, known: &HashSet<
         let body = &rest[..end];
         if let Some((word, gloss)) = body.split_once(RUBY_SEP) {
             let lemma = lemmatize(word);
-            let is_known = known.contains(&lemma);
+            let is_known = known.contains(&lemma)
+                || known.contains(&readwise_core::vocab::lemma::normalize_token(word));
             out.push_str(&format!(
                 "<ruby tabindex=\"0\" role=\"button\" data-lemma=\"{}\" data-known=\"{is_known}\"><span class=\"word\">{word}</span><rt>{gloss}</rt></ruby>",
                 escape(&lemma),

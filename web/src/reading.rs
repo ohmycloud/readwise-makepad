@@ -1,6 +1,6 @@
 //! Web-only annotation coordinates. Never put DOM offsets into native book_notes.
 use crate::{
-    library::State,
+    library::{Location, State},
     routes::{self, ChapterNo},
     settings::Preferences,
 };
@@ -13,8 +13,14 @@ use std::{path::Path, time::Duration};
 use topcoat::{
     Result,
     context::Cx,
-    router::{content::Json, error::bad_request, path_param, route},
+    router::{
+        content::Json,
+        error::{bad_request, not_found},
+        path_param, request, route,
+    },
 };
+
+path_param!(note_id);
 
 pub async fn open_storage(directory: &Path) -> Result<sqlx::SqlitePool> {
     let pool = SqlitePoolOptions::new()
@@ -367,4 +373,285 @@ async fn book_search(cx: &Cx, Json(input): Json<SearchInput>) -> Result<Json<ser
         Ok(results)
     }).await.map_err(|e| bad_request(e.to_string()))?;
     Ok(Json(serde_json::json!({"results": results})))
+}
+
+#[derive(Debug, Serialize)]
+pub struct BookmarkView {
+    pub id: String,
+    pub location: String,
+    pub chapter: usize,
+    pub block: usize,
+    pub offset: usize,
+    pub label: String,
+    pub href: String,
+    pub created_at: i64,
+}
+
+fn format_bookmarks(
+    book_id: &str,
+    items: Vec<readwise_core::books::Bookmark>,
+) -> Vec<BookmarkView> {
+    items
+        .into_iter()
+        .map(|item| {
+            let loc = Location::decode(&item.location);
+            BookmarkView {
+                id: item.id,
+                location: item.location,
+                chapter: loc.chapter,
+                block: loc.block,
+                offset: loc.offset,
+                label: item.label,
+                href: format!("/read/{book_id}/{}#web-block-{}", loc.chapter, loc.block),
+                created_at: item.created_at,
+            }
+        })
+        .collect()
+}
+
+#[route(GET "/api/bookmarks/{book_id}")]
+async fn list_bookmarks(cx: &Cx) -> Result<Json<Vec<BookmarkView>>> {
+    let id = routes::book_id(cx)?;
+    let state = routes::state(cx);
+    let list = state
+        .call(move |library| {
+            if library.book(&id)?.is_none() {
+                return Err("书籍不存在".into());
+            }
+            let items = library.db.get_bookmarks(&id)?;
+            Ok(format_bookmarks(&id, items))
+        })
+        .await
+        .map_err(|e| bad_request(e.to_string()))?;
+    Ok(Json(list))
+}
+
+#[derive(Deserialize)]
+struct BookmarkInput {
+    book_id: String,
+    location: Location,
+    #[serde(default)]
+    label: String,
+}
+
+#[route(POST "/api/bookmarks")]
+async fn add_bookmark(
+    cx: &Cx,
+    Json(input): Json<BookmarkInput>,
+) -> Result<Json<serde_json::Value>> {
+    uuid::Uuid::parse_str(&input.book_id).map_err(|_| bad_request("书籍 ID 无效"))?;
+    if input.label.len() > 400 {
+        return Err(bad_request("书签标题过长").into());
+    }
+    let state = routes::state(cx);
+    let bookmarks = state
+        .call(move |library| {
+            let book = library.book(&input.book_id)?.ok_or("书籍不存在")?;
+            let content = library.content(&book)?;
+            let chapter = content
+                .chapters
+                .get(input.location.chapter)
+                .ok_or("章节不存在")?;
+            let encoded = input.location.encode();
+            let existing = library.db.get_bookmarks(&input.book_id)?;
+            if !existing.iter().any(|item| item.location == encoded) {
+                let label = input.label.trim();
+                let label = if label.is_empty() {
+                    chapter.title.as_str()
+                } else {
+                    label
+                };
+                library.db.add_bookmark(&input.book_id, &encoded, label)?;
+            }
+            let updated = library.db.get_bookmarks(&input.book_id)?;
+            Ok(format_bookmarks(&input.book_id, updated))
+        })
+        .await
+        .map_err(|e| bad_request(e.to_string()))?;
+    Ok(Json(serde_json::json!({
+        "saved": true,
+        "bookmarks": bookmarks,
+    })))
+}
+
+#[derive(Deserialize)]
+struct RemoveBookmarkInput {
+    book_id: String,
+    bookmark_id: String,
+}
+
+#[route(POST "/api/bookmarks/remove")]
+async fn remove_bookmark(
+    cx: &Cx,
+    Json(input): Json<RemoveBookmarkInput>,
+) -> Result<Json<serde_json::Value>> {
+    uuid::Uuid::parse_str(&input.book_id).map_err(|_| bad_request("书籍 ID 无效"))?;
+    uuid::Uuid::parse_str(&input.bookmark_id).map_err(|_| bad_request("书签 ID 无效"))?;
+    let state = routes::state(cx);
+    let bookmarks = state
+        .call(move |library| {
+            if library.book(&input.book_id)?.is_none() {
+                return Err("书籍不存在".into());
+            }
+            library
+                .db
+                .delete_bookmark(&input.book_id, &input.bookmark_id)?;
+            let updated = library.db.get_bookmarks(&input.book_id)?;
+            Ok(format_bookmarks(&input.book_id, updated))
+        })
+        .await
+        .map_err(|e| bad_request(e.to_string()))?;
+    Ok(Json(serde_json::json!({
+        "saved": true,
+        "bookmarks": bookmarks,
+    })))
+}
+
+#[derive(Debug, Serialize)]
+pub struct NoteView {
+    pub id: String,
+    pub book_id: Option<String>,
+    pub book_title: Option<String>,
+    pub book_author: Option<String>,
+    pub title: String,
+    pub content: String,
+    pub created_at: i64,
+    pub updated_at: i64,
+}
+
+impl From<readwise_core::notes::models::Note> for NoteView {
+    fn from(note: readwise_core::notes::models::Note) -> Self {
+        Self {
+            id: note.id,
+            book_id: note.book_id,
+            book_title: note.book_title,
+            book_author: note.book_author,
+            title: note.title,
+            content: note.content,
+            created_at: note.created_at,
+            updated_at: note.updated_at,
+        }
+    }
+}
+
+pub fn query_value<'a>(cx: &'a Cx, key: &str) -> Option<&'a str> {
+    let query = request::uri(cx).query()?;
+    for pair in query.split('&') {
+        let Some((k, v)) = pair.split_once('=') else {
+            continue;
+        };
+        if k == key && !v.is_empty() {
+            return Some(v);
+        }
+    }
+    None
+}
+
+#[route(GET "/api/notes")]
+async fn list_notes(cx: &Cx) -> Result<Json<Vec<NoteView>>> {
+    let book_id = match query_value(cx, "book_id") {
+        Some(value) => {
+            uuid::Uuid::parse_str(value).map_err(|_| bad_request("书籍 ID 无效"))?;
+            Some(value.to_owned())
+        }
+        None => None,
+    };
+    let notes = routes::state(cx)
+        .call(move |library| {
+            let items = match book_id.as_deref() {
+                Some(id) => library.db.get_notes_by_book(id)?,
+                None => library.db.get_all_notes()?,
+            };
+            Ok(items.into_iter().map(NoteView::from).collect())
+        })
+        .await
+        .map_err(|e| bad_request(e.to_string()))?;
+    Ok(Json(notes))
+}
+
+#[derive(Deserialize)]
+struct UpdateNoteInput {
+    content: String,
+}
+
+#[route(POST "/api/notes/{note_id}")]
+async fn update_note(
+    cx: &Cx,
+    Json(input): Json<UpdateNoteInput>,
+) -> Result<Json<NoteView>> {
+    let id = path_param::<NoteId>(cx).to_owned();
+    uuid::Uuid::parse_str(&id).map_err(|_| not_found())?;
+    if input.content.trim().is_empty() || input.content.len() > 36_000 {
+        return Err(bad_request("笔记内容不能为空，且不能超过 36000 字节").into());
+    }
+    let updated = routes::state(cx)
+        .call(move |library| library.db.update_note(&id, &input.content))
+        .await
+        .map_err(|e| bad_request(e.to_string()))?;
+    Ok(Json(NoteView::from(updated)))
+}
+
+#[route(POST "/api/notes/{note_id}/delete")]
+async fn delete_note(cx: &Cx) -> Result<Json<serde_json::Value>> {
+    let id = path_param::<NoteId>(cx).to_owned();
+    uuid::Uuid::parse_str(&id).map_err(|_| not_found())?;
+    routes::state(cx)
+        .call(move |library| library.db.delete_note(&id))
+        .await
+        .map_err(|e| bad_request(e.to_string()))?;
+    Ok(Json(serde_json::json!({"deleted": true})))
+}
+
+#[derive(Deserialize)]
+struct StartSessionInput {
+    book_id: String,
+}
+
+#[route(POST "/api/reading-session/start")]
+async fn start_reading_session(
+    cx: &Cx,
+    Json(input): Json<StartSessionInput>,
+) -> Result<Json<serde_json::Value>> {
+    uuid::Uuid::parse_str(&input.book_id).map_err(|_| bad_request("书籍 ID 无效"))?;
+    let id = routes::state(cx)
+        .call(move |library| {
+            if library.book(&input.book_id)?.is_none() {
+                return Err("书籍不存在".into());
+            }
+            library.db.start_reading_session(&input.book_id)
+        })
+        .await
+        .map_err(|e| bad_request(e.to_string()))?;
+    Ok(Json(serde_json::json!({"id": id})))
+}
+
+#[derive(Deserialize)]
+struct SessionIdInput {
+    id: String,
+}
+
+#[route(POST "/api/reading-session/checkpoint")]
+async fn checkpoint_reading_session(
+    cx: &Cx,
+    Json(input): Json<SessionIdInput>,
+) -> Result<Json<serde_json::Value>> {
+    uuid::Uuid::parse_str(&input.id).map_err(|_| bad_request("会话 ID 无效"))?;
+    routes::state(cx)
+        .call(move |library| library.db.checkpoint_reading_session(&input.id))
+        .await
+        .map_err(|e| bad_request(e.to_string()))?;
+    Ok(Json(serde_json::json!({"saved": true})))
+}
+
+#[route(POST "/api/reading-session/finish")]
+async fn finish_reading_session(
+    cx: &Cx,
+    Json(input): Json<SessionIdInput>,
+) -> Result<Json<serde_json::Value>> {
+    uuid::Uuid::parse_str(&input.id).map_err(|_| bad_request("会话 ID 无效"))?;
+    routes::state(cx)
+        .call(move |library| library.db.finish_reading_session(&input.id))
+        .await
+        .map_err(|e| bad_request(e.to_string()))?;
+    Ok(Json(serde_json::json!({"saved": true})))
 }

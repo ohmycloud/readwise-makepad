@@ -2,16 +2,20 @@
 mod android_import;
 #[cfg(target_os = "android")]
 mod android_lan_transfer;
+#[cfg(target_os = "android")]
+mod android_tts;
 mod app;
 mod app_ui_index;
 mod chapter_image;
-#[cfg(target_os = "macos")]
+#[cfg(any(target_os = "macos", target_os = "windows", target_os = "linux"))]
 mod desktop_import;
 #[cfg(target_os = "macos")]
 mod desktop_window;
 mod i18n;
 #[cfg(target_os = "ios")]
 mod ios_scene;
+#[cfg(target_os = "ios")]
+mod ios_tts;
 mod lan_transfer;
 mod mark_span;
 #[cfg(target_os = "ios")]

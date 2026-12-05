@@ -550,3 +550,525 @@ document.addEventListener("click", async event => {
     location.reload();
   } catch (error) { toast(error.message); button.disabled = false; }
 });
+
+// Reading session timer, bookmarks, and notes drawer in the reader.
+if (article) {
+  const bookId = article.dataset.bookId;
+  const chapterNo = Number(article.dataset.chapter);
+  let sessionId = null;
+  let sessionTimer = null;
+
+  async function startSession() {
+    if (sessionId || document.hidden) return;
+    try {
+      const res = await api("/api/reading-session/start", { book_id: bookId });
+      sessionId = res.id;
+      clearInterval(sessionTimer);
+      sessionTimer = setInterval(() => {
+        if (sessionId && !document.hidden) {
+          api("/api/reading-session/checkpoint", { id: sessionId }).catch(() => {});
+        }
+      }, 30000);
+    } catch { /* Non-blocking telemetry */ }
+  }
+
+  function finishSession() {
+    clearInterval(sessionTimer);
+    sessionTimer = null;
+    if (!sessionId) return;
+    const id = sessionId;
+    sessionId = null;
+    api("/api/reading-session/finish", { id }, { keepalive: true }).catch(() => {});
+  }
+
+  startSession();
+  document.addEventListener("visibilitychange", () => {
+    if (document.hidden) finishSession();
+    else startSession();
+  });
+  window.addEventListener("pagehide", finishSession);
+
+  let bookmarks = [];
+  const toggleBookmarkBtn = $("#toggle-bookmark");
+  const bookmarksList = $("#bookmarks-list");
+  const bookmarksEmpty = $("#bookmarks-empty");
+
+  function currentBookmarkMatch() {
+    const anchor = captureAnchor() || { chapter: chapterNo, block: 0, offset: 0 };
+    return bookmarks.find(b => b.chapter === anchor.chapter && b.block === anchor.block)
+      || bookmarks.find(b => b.chapter === anchor.chapter);
+  }
+
+  function renderBookmarks() {
+    if (toggleBookmarkBtn) {
+      const matched = Boolean(currentBookmarkMatch());
+      toggleBookmarkBtn.textContent = matched ? "★" : "☆";
+      toggleBookmarkBtn.setAttribute("aria-pressed", String(matched));
+    }
+    if (!bookmarksList) return;
+    bookmarksList.replaceChildren();
+    if (bookmarksEmpty) bookmarksEmpty.hidden = bookmarks.length > 0;
+    for (const item of bookmarks) {
+      const row = document.createElement("div");
+      row.className = "drawer-item";
+      const link = document.createElement("a");
+      link.className = "drawer-item-link";
+      link.href = item.href;
+      const title = document.createElement("strong");
+      title.textContent = item.label || `第 ${item.chapter + 1} 章`;
+      const meta = document.createElement("span");
+      meta.className = "small muted";
+      meta.textContent = `Ch.${item.chapter + 1} · #${item.block + 1}`;
+      link.append(title, meta);
+      const del = document.createElement("button");
+      del.type = "button";
+      del.className = "button quiet danger";
+      del.textContent = translate("删除");
+      del.addEventListener("click", async () => {
+        del.disabled = true;
+        try {
+          const res = await api("/api/bookmarks/remove", { book_id: bookId, bookmark_id: item.id });
+          bookmarks = res.bookmarks || [];
+          renderBookmarks();
+          toast("已移除书签");
+        } catch (err) { toast(err.message); del.disabled = false; }
+      });
+      row.append(link, del);
+      bookmarksList.append(row);
+    }
+  }
+
+  async function refreshBookmarks() {
+    try {
+      bookmarks = await api(`/api/bookmarks/${bookId}`, null, { method: "GET" });
+      renderBookmarks();
+    } catch { /* ignore when disconnected */ }
+  }
+
+  refreshBookmarks();
+
+  toggleBookmarkBtn?.addEventListener("click", async () => {
+    toggleBookmarkBtn.disabled = true;
+    try {
+      const existing = currentBookmarkMatch();
+      if (existing) {
+        const res = await api("/api/bookmarks/remove", { book_id: bookId, bookmark_id: existing.id });
+        bookmarks = res.bookmarks || [];
+        toast("已移除书签");
+      } else {
+        const anchor = captureAnchor() || { chapter: chapterNo, block: 0, offset: 0 };
+        const blockEl = article.querySelector(`[data-block="${anchor.block}"]`);
+        const snippet = (blockEl?.textContent || "").replace(/\s+/g, " ").trim().slice(0, 60);
+        const res = await api("/api/bookmarks", {
+          book_id: bookId,
+          location: { chapter: anchor.chapter, block: anchor.block, offset: anchor.offset },
+          label: snippet,
+        });
+        bookmarks = res.bookmarks || [];
+        toast("已添加书签");
+      }
+      renderBookmarks();
+    } catch (err) { toast(err.message); }
+    finally { toggleBookmarkBtn.disabled = false; }
+  });
+
+  async function refreshReaderNotes() {
+    const list = $("#reader-notes-list");
+    const empty = $("#reader-notes-empty");
+    if (!list) return;
+    try {
+      const notes = await api(`/api/notes?book_id=${encodeURIComponent(bookId)}`, null, { method: "GET" });
+      list.replaceChildren();
+      if (empty) empty.hidden = notes.length > 0;
+      for (const note of notes) {
+        const card = document.createElement("article");
+        card.className = "drawer-note";
+        const pre = document.createElement("pre");
+        pre.className = "excerpt-text";
+        pre.textContent = note.content;
+        const form = document.createElement("form");
+        form.className = "note-edit-form";
+        form.hidden = true;
+        const textarea = document.createElement("textarea");
+        textarea.className = "note-editor";
+        textarea.rows = 4;
+        textarea.value = note.content;
+        const formActions = document.createElement("div");
+        formActions.className = "note-entry-actions";
+        const saveBtn = document.createElement("button");
+        saveBtn.type = "submit";
+        saveBtn.className = "button primary";
+        saveBtn.textContent = translate("保存修改");
+        const cancelBtn = document.createElement("button");
+        cancelBtn.type = "button";
+        cancelBtn.className = "button quiet";
+        cancelBtn.textContent = translate("取消");
+        cancelBtn.addEventListener("click", () => { form.hidden = true; pre.hidden = false; });
+        formActions.append(saveBtn, cancelBtn);
+        form.append(textarea, formActions);
+        form.addEventListener("submit", async event => {
+          event.preventDefault();
+          saveBtn.disabled = true;
+          try {
+            const updated = await api(`/api/notes/${note.id}`, { content: textarea.value });
+            pre.textContent = updated.content;
+            textarea.value = updated.content;
+            form.hidden = true;
+            pre.hidden = false;
+            toast("笔记已更新");
+          } catch (err) { toast(err.message); }
+          finally { saveBtn.disabled = false; }
+        });
+        const actions = document.createElement("div");
+        actions.className = "note-entry-actions";
+        const editBtn = document.createElement("button");
+        editBtn.type = "button";
+        editBtn.className = "button quiet";
+        editBtn.textContent = translate("编辑");
+        editBtn.addEventListener("click", () => { pre.hidden = true; form.hidden = false; textarea.focus(); });
+        const delBtn = document.createElement("button");
+        delBtn.type = "button";
+        delBtn.className = "button quiet danger";
+        delBtn.textContent = translate("删除");
+        delBtn.addEventListener("click", async () => {
+          delBtn.disabled = true;
+          try {
+            await api(`/api/notes/${note.id}/delete`, {});
+            card.remove();
+            if (empty) empty.hidden = list.children.length > 0;
+            toast("笔记已删除");
+          } catch (err) { toast(err.message); delBtn.disabled = false; }
+        });
+        actions.append(editBtn, delBtn);
+        card.append(pre, form, actions);
+        list.append(card);
+      }
+    } catch { /* ignore when disconnected */ }
+  }
+
+  document.addEventListener("click", event => {
+    const opener = event.target.closest("[data-open]");
+    if (!opener) return;
+    if (opener.dataset.open === "bookmarks-dialog") refreshBookmarks();
+    if (opener.dataset.open === "notes-dialog") refreshReaderNotes();
+  });
+}
+
+// Inline note edit & delete on /excerpts/{book_id} and /notes.
+const notesPage = $("[data-notes-page]");
+if (notesPage) {
+  notesPage.addEventListener("click", async event => {
+    const editBtn = event.target.closest("[data-edit-note]");
+    if (editBtn) {
+      const card = editBtn.closest(".excerpt-entry");
+      $(".excerpt-text", card).hidden = true;
+      const form = $(".note-edit-form", card);
+      form.hidden = false;
+      $("textarea", form)?.focus();
+      return;
+    }
+    const cancelBtn = event.target.closest("[data-cancel-note-edit]");
+    if (cancelBtn) {
+      const card = cancelBtn.closest(".excerpt-entry");
+      $(".note-edit-form", card).hidden = true;
+      $(".excerpt-text", card).hidden = false;
+      return;
+    }
+    const delBtn = event.target.closest("[data-delete-note]");
+    if (delBtn) {
+      const id = delBtn.dataset.deleteNote;
+      delBtn.disabled = true;
+      try {
+        await api(`/api/notes/${id}/delete`, {});
+        delBtn.closest(".excerpt-entry")?.remove();
+        toast("笔记已删除");
+      } catch (err) { toast(err.message); delBtn.disabled = false; }
+    }
+  });
+  notesPage.addEventListener("submit", async event => {
+    const form = event.target.closest(".note-edit-form");
+    if (!form) return;
+    event.preventDefault();
+    const card = form.closest(".excerpt-entry");
+    const id = card.dataset.noteId;
+    const submitBtn = $("button[type=submit]", form);
+    const textarea = $("textarea", form);
+    submitBtn.disabled = true;
+    try {
+      const updated = await api(`/api/notes/${id}`, { content: textarea.value });
+      $(".excerpt-text", card).textContent = updated.content;
+      textarea.value = updated.content;
+      form.hidden = true;
+      $(".excerpt-text", card).hidden = false;
+      toast("笔记已更新");
+    } catch (err) { toast(err.message); }
+    finally { submitBtn.disabled = false; }
+  });
+}
+
+// Multi-turn AI chat with SSE streaming on /chat.
+const chatPage = $("[data-chat-page]");
+if (chatPage) {
+  let activeThreadId = null;
+  let chatController = null;
+  const threadList = $("#thread-list");
+  const messagesBox = $("#chat-messages");
+  const composer = $("#chat-composer");
+  const chatInput = $("#chat-input");
+  const sendBtn = $("#chat-send-btn");
+  const stopBtn = $("#chat-stop-btn");
+  const bookSelect = $("#chat-book-select");
+
+  function appendBubble(role, text) {
+    const bubble = document.createElement("article");
+    bubble.className = `chat-bubble chat-${role}`;
+    const body = document.createElement("pre");
+    body.className = "chat-bubble-body";
+    body.textContent = text;
+    bubble.append(body);
+    messagesBox.append(bubble);
+    messagesBox.scrollTop = messagesBox.scrollHeight;
+    return body;
+  }
+
+  function highlightActiveThread() {
+    for (const item of $$(".thread-item", threadList)) {
+      item.dataset.active = String(item.dataset.threadId === activeThreadId);
+    }
+  }
+
+  function renderThreadItem(thread) {
+    $("#threads-empty")?.remove();
+    let item = threadList.querySelector(`.thread-item[data-thread-id="${thread.id}"]`);
+    if (item) {
+      $(".thread-select span", item).textContent = thread.title;
+      return;
+    }
+    item = document.createElement("div");
+    item.className = "thread-item";
+    item.dataset.threadId = thread.id;
+    const select = document.createElement("button");
+    select.type = "button";
+    select.className = "thread-select";
+    select.dataset.selectThread = thread.id;
+    const span = document.createElement("span");
+    span.textContent = thread.title;
+    select.append(span);
+    const del = document.createElement("button");
+    del.type = "button";
+    del.className = "button quiet danger thread-delete";
+    del.dataset.deleteThread = thread.id;
+    del.textContent = "×";
+    item.append(select, del);
+    threadList.prepend(item);
+  }
+
+  async function selectThread(id) {
+    try {
+      const thread = await api(`/api/threads/${id}`, null, { method: "GET" });
+      activeThreadId = thread.id;
+      highlightActiveThread();
+      messagesBox.replaceChildren();
+      if (!thread.messages.length) {
+        const p = document.createElement("p");
+        p.className = "muted small";
+        p.textContent = translate("输入你想讨论的问题…");
+        messagesBox.append(p);
+      } else {
+        for (const msg of thread.messages) appendBubble(msg.role, msg.content);
+      }
+    } catch (err) { toast(err.message); }
+  }
+
+  $("#new-thread-btn")?.addEventListener("click", async () => {
+    try {
+      const thread = await api("/api/threads", {
+        book_id: bookSelect?.value || null,
+        title: translate("新建对话"),
+      });
+      renderThreadItem(thread);
+      activeThreadId = thread.id;
+      highlightActiveThread();
+      messagesBox.replaceChildren();
+      chatInput?.focus();
+    } catch (err) { toast(err.message); }
+  });
+
+  threadList?.addEventListener("click", async event => {
+    const sel = event.target.closest("[data-select-thread]");
+    if (sel) { selectThread(sel.dataset.selectThread); return; }
+    const del = event.target.closest("[data-delete-thread]");
+    if (del) {
+      const id = del.dataset.deleteThread;
+      del.disabled = true;
+      try {
+        await api(`/api/threads/${id}/delete`, {});
+        del.closest(".thread-item")?.remove();
+        if (activeThreadId === id) {
+          activeThreadId = null;
+          messagesBox.replaceChildren();
+        }
+        toast("对话已删除");
+      } catch (err) { toast(err.message); del.disabled = false; }
+    }
+  });
+
+  stopBtn?.addEventListener("click", () => { chatController?.abort(); });
+
+  composer?.addEventListener("submit", async event => {
+    event.preventDefault();
+    const text = chatInput.value.trim();
+    if (!text || sendBtn.disabled) return;
+    sendBtn.disabled = true;
+    stopBtn.hidden = false;
+    chatController = new AbortController();
+    try {
+      if (!activeThreadId) {
+        const created = await api("/api/threads", {
+          book_id: bookSelect?.value || null,
+          title: text.slice(0, 40),
+        });
+        renderThreadItem(created);
+        activeThreadId = created.id;
+        highlightActiveThread();
+        messagesBox.replaceChildren();
+      } else if (messagesBox.querySelector("p.muted")) {
+        messagesBox.replaceChildren();
+      }
+      chatInput.value = "";
+      appendBubble("user", text);
+      const assistantBody = appendBubble("assistant", "");
+
+      const response = await fetch(`/api/threads/${activeThreadId}/messages`, {
+        method: "POST",
+        credentials: "same-origin",
+        headers: { "content-type": "application/json", "x-readwise-request": "1" },
+        body: JSON.stringify({ message: text }),
+        signal: chatController.signal,
+      });
+      if (!response.ok) {
+        const detail = (await response.text()).trim();
+        throw new Error(detail && detail.length < 500 ? detail : `请求失败（${response.status}）`);
+      }
+      const reader = response.body.getReader();
+      const decoder = new TextDecoder();
+      let buffer = "";
+      let currentEvent = "message";
+      while (true) {
+        const { done, value } = await reader.read();
+        if (done) break;
+        buffer += decoder.decode(value, { stream: true });
+        let idx;
+        while ((idx = buffer.indexOf("\n\n")) !== -1) {
+          const frame = buffer.slice(0, idx);
+          buffer = buffer.slice(idx + 2);
+          currentEvent = "message";
+          const dataLines = [];
+          for (const rawLine of frame.split(/\r?\n/)) {
+            if (rawLine.startsWith("event:")) currentEvent = rawLine.slice(6).trim();
+            else if (rawLine.startsWith("data:")) dataLines.push(rawLine.slice(5).trim());
+          }
+          if (!dataLines.length) continue;
+          const payload = JSON.parse(dataLines.join("\n"));
+          if (currentEvent === "delta" && payload.text) {
+            assistantBody.textContent += payload.text;
+            messagesBox.scrollTop = messagesBox.scrollHeight;
+          } else if (currentEvent === "done" && payload.thread) {
+            renderThreadItem(payload.thread);
+            highlightActiveThread();
+          } else if (currentEvent === "error") {
+            throw new Error(payload.message || "AI 请求失败");
+          }
+        }
+      }
+    } catch (err) {
+      if (err.name !== "AbortError") toast(err.message);
+    } finally {
+      chatController = null;
+      sendBtn.disabled = false;
+      stopBtn.hidden = true;
+    }
+  });
+
+  const firstThread = $(".thread-item", threadList);
+  if (firstThread) selectThread(firstThread.dataset.threadId);
+}
+
+// AI Skills CRUD on /skills.
+const skillsPage = $("[data-skills-page]");
+if (skillsPage) {
+  const form = $("#skill-form");
+  const idInput = $("#skill-id");
+  const nameInput = $("#skill-name");
+  const contentInput = $("#skill-content");
+  const activeInput = $("#skill-active");
+  const cancelBtn = $("#skill-cancel-btn");
+  const heading = $("#skill-form-heading");
+
+  function resetSkillForm() {
+    idInput.value = "";
+    nameInput.value = "";
+    nameInput.readOnly = false;
+    contentInput.value = "";
+    activeInput.checked = true;
+    cancelBtn.hidden = true;
+    heading.textContent = translate("新建技能");
+  }
+
+  cancelBtn?.addEventListener("click", resetSkillForm);
+
+  form?.addEventListener("submit", async event => {
+    event.preventDefault();
+    const submitBtn = $("button[type=submit]", form);
+    submitBtn.disabled = true;
+    try {
+      await api("/api/skills/save", {
+        id: idInput.value || null,
+        name: nameInput.value,
+        content: contentInput.value,
+        is_active: activeInput.checked,
+      });
+      toast("技能已保存");
+      location.reload();
+    } catch (err) { toast(err.message); submitBtn.disabled = false; }
+  });
+
+  skillsPage.addEventListener("change", async event => {
+    const toggle = event.target.closest("[data-toggle-skill]");
+    if (!toggle) return;
+    toggle.disabled = true;
+    try {
+      await api("/api/skills/toggle", { id: toggle.dataset.toggleSkill, is_active: toggle.checked });
+      toast("已保存");
+    } catch (err) {
+      toggle.checked = !toggle.checked;
+      toast(err.message);
+    } finally { toggle.disabled = false; }
+  });
+
+  skillsPage.addEventListener("click", async event => {
+    const editBtn = event.target.closest("[data-edit-skill]");
+    if (editBtn) {
+      const card = editBtn.closest(".skill-card");
+      idInput.value = card.dataset.skillId;
+      nameInput.value = card.dataset.skillName;
+      nameInput.readOnly = card.dataset.skillSystem === "true";
+      contentInput.value = card.dataset.skillContent;
+      activeInput.checked = card.dataset.skillActive === "true";
+      cancelBtn.hidden = false;
+      heading.textContent = `${translate("编辑")} · ${card.dataset.skillName}`;
+      contentInput.focus();
+      form.scrollIntoView({ behavior: "smooth", block: "nearest" });
+      return;
+    }
+    const delBtn = event.target.closest("[data-delete-skill]");
+    if (delBtn) {
+      delBtn.disabled = true;
+      try {
+        await api("/api/skills/delete", { id: delBtn.dataset.deleteSkill });
+        delBtn.closest(".skill-card")?.remove();
+        toast("技能已删除");
+      } catch (err) { toast(err.message); delBtn.disabled = false; }
+    }
+  });
+}

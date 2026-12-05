@@ -481,12 +481,6 @@ fn catalog(locale: &Locale) -> BTreeMap<&'static str, String> {
         ),
         ("笔记", t!(notes).resolve_in(locale).into_owned()),
         (
-            "本阶段尚未接入 Web 阅读计时及已有笔记编辑；不会用模拟数据代替。",
-            t!(reading_timers_and_editing_existing_notes_are_not_available_yet_n)
-                .resolve_in(locale)
-                .into_owned(),
-        ),
-        (
             "跳到正文",
             t!(skip_to_content).resolve_in(locale).into_owned(),
         ),
@@ -717,6 +711,94 @@ fn catalog(locale: &Locale) -> BTreeMap<&'static str, String> {
             t!(known_count, count = "{count}")
                 .resolve_in(locale)
                 .into_owned(),
+        ),
+        ("书签", t!(bookmarks).resolve_in(locale).into_owned()),
+        (
+            "添加或取消书签",
+            t!(toggle_bookmark).resolve_in(locale).into_owned(),
+        ),
+        (
+            "暂无书签，点击顶栏 ☆ 收藏当前位置。",
+            t!(no_bookmarks_yet).resolve_in(locale).into_owned(),
+        ),
+        ("全部笔记", t!(all_notes).resolve_in(locale).into_owned()),
+        ("编辑", t!(edit_action).resolve_in(locale).into_owned()),
+        ("保存修改", t!(save_changes).resolve_in(locale).into_owned()),
+        (
+            "全部笔记 →",
+            t!(view_all_notes).resolve_in(locale).into_owned(),
+        ),
+        (
+            "打开完整摘录页",
+            t!(open_full_excerpts).resolve_in(locale).into_owned(),
+        ),
+        ("暂无笔记", t!(no_notes_yet).resolve_in(locale).into_owned()),
+        (
+            "累计阅读时长",
+            t!(total_reading_time).resolve_in(locale).into_owned(),
+        ),
+        (
+            "今日阅读",
+            t!(today_reading_time).resolve_in(locale).into_owned(),
+        ),
+        ("活跃天数", t!(active_days).resolve_in(locale).into_owned()),
+        (
+            "已读完",
+            t!(finished_books).resolve_in(locale).into_owned(),
+        ),
+        (
+            "近 7 日阅读",
+            t!(last_seven_days).resolve_in(locale).into_owned(),
+        ),
+        ("AI 对话", t!(ai_chat).resolve_in(locale).into_owned()),
+        ("AI 技能", t!(ai_skills).resolve_in(locale).into_owned()),
+        ("新建对话", t!(new_chat).resolve_in(locale).into_owned()),
+        (
+            "对话历史",
+            t!(thread_history).resolve_in(locale).into_owned(),
+        ),
+        ("发送", t!(send_action).resolve_in(locale).into_owned()),
+        ("停止", t!(stop_action).resolve_in(locale).into_owned()),
+        (
+            "输入你想讨论的问题…",
+            t!(chat_placeholder).resolve_in(locale).into_owned(),
+        ),
+        (
+            "不关联书籍",
+            t!(no_book_linked).resolve_in(locale).into_owned(),
+        ),
+        (
+            "暂无对话，点击「新建对话」开始。",
+            t!(no_threads_yet).resolve_in(locale).into_owned(),
+        ),
+        ("技能名称", t!(skill_name).resolve_in(locale).into_owned()),
+        (
+            "系统提示词内容",
+            t!(skill_prompt_content).resolve_in(locale).into_owned(),
+        ),
+        ("新建技能", t!(new_skill).resolve_in(locale).into_owned()),
+        ("启用", t!(enabled_label).resolve_in(locale).into_owned()),
+        ("系统内置", t!(system_skill).resolve_in(locale).into_owned()),
+        (
+            "自定义技能",
+            t!(custom_skill).resolve_in(locale).into_owned(),
+        ),
+        ("保存技能", t!(save_skill).resolve_in(locale).into_owned()),
+        (
+            "已添加书签",
+            t!(bookmark_added).resolve_in(locale).into_owned(),
+        ),
+        (
+            "已移除书签",
+            t!(bookmark_removed).resolve_in(locale).into_owned(),
+        ),
+        ("笔记已更新", t!(note_updated).resolve_in(locale).into_owned()),
+        ("笔记已删除", t!(note_deleted).resolve_in(locale).into_owned()),
+        ("技能已保存", t!(skill_saved).resolve_in(locale).into_owned()),
+        ("技能已删除", t!(skill_deleted).resolve_in(locale).into_owned()),
+        (
+            "对话已删除",
+            t!(thread_deleted).resolve_in(locale).into_owned(),
         ),
     ])
 }

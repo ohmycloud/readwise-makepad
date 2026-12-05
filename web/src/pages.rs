@@ -371,9 +371,22 @@ async fn read_chapter(cx: &Cx) -> Result<impl View> {
                     (text(cx, "← 书架"))
                 </a>
                 <span class="reader-book-title">(&title)</span>
-                <a class="button quiet" href=(href!(excerpts, BookId(&id)))>
-                    (text(cx, "摘录"))
-                </a>
+                <button
+                    type="button"
+                    class="button quiet"
+                    id="toggle-bookmark"
+                    aria-pressed="false"
+                    aria-label=(translate(cx, "添加或取消书签"))
+                    data-i18n-aria-label="添加或取消书签"
+                >
+                    "☆"
+                </button>
+                <button type="button" class="button quiet" data-open="bookmarks-dialog">
+                    (text(cx, "书签"))
+                </button>
+                <button type="button" class="button quiet" data-open="notes-dialog">
+                    (text(cx, "笔记"))
+                </button>
                 <button type="button" class="button quiet" data-open="toc-dialog">
                     (text(cx, "目录"))
                 </button>
@@ -486,6 +499,35 @@ async fn read_chapter(cx: &Cx) -> Result<impl View> {
                 </footer>
             </main>
             crate::selection::toolbar(preferences: &preferences)
+            <dialog id="bookmarks-dialog" class="panel-dialog">
+                <div class="dialog-heading">
+                    <h2>(text(cx, "书签"))</h2>
+                    <button class="button quiet" data-close="" type="button">
+                        (text(cx, "关闭"))
+                    </button>
+                </div>
+                <p id="bookmarks-empty" class="muted small" hidden=(true)>
+                    (text(cx, "暂无书签，点击顶栏 ☆ 收藏当前位置。"))
+                </p>
+                <div id="bookmarks-list" class="drawer-list"></div>
+            </dialog>
+            <dialog id="notes-dialog" class="panel-dialog">
+                <div class="dialog-heading">
+                    <h2>(text(cx, "笔记"))</h2>
+                    <div class="dialog-heading-actions">
+                        <a class="button quiet small" href=(href!(excerpts, BookId(&id)))>
+                            (text(cx, "打开完整摘录页"))
+                        </a>
+                        <button class="button quiet" data-close="" type="button">
+                            (text(cx, "关闭"))
+                        </button>
+                    </div>
+                </div>
+                <p id="reader-notes-empty" class="muted small" hidden=(true)>
+                    (text(cx, "暂无笔记"))
+                </p>
+                <div id="reader-notes-list" class="drawer-list"></div>
+            </dialog>
             <dialog id="toc-dialog" class="panel-dialog">
                 <div class="dialog-heading">
                     <h2>(text(cx, "目录"))</h2>
@@ -570,12 +612,19 @@ async fn excerpts(cx: &Cx) -> Result<impl View> {
         shell(
             title: "摘录笔记",
             active: "reader",
-            <main id="main-content" class="page excerpts-page">
-                <a class="button quiet" href=(href!(resume_reader, BookId(&book.id)))>
-                    (text(cx, "← 返回阅读"))
-                </a>
-                <h1>(text(cx, "摘录笔记"))</h1>
-                <p class="muted">(book.title)</p>
+            <main id="main-content" class="page excerpts-page" data-notes-page="">
+                <div class="page-heading">
+                    <div>
+                        <a class="back-link" href=(href!(resume_reader, BookId(&book.id)))>
+                            (text(cx, "← 返回阅读"))
+                        </a>
+                        <h1>(text(cx, "摘录笔记"))</h1>
+                        <p class="muted">(book.title)</p>
+                    </div>
+                    <a class="button" href=(href!(notes_page))>
+                        (text(cx, "全部笔记 →"))
+                    </a>
+                </div>
                 if notes.is_empty() {
                     <p>
                         (text(
@@ -584,11 +633,104 @@ async fn excerpts(cx: &Cx) -> Result<impl View> {
                         ))
                     </p>
                 }
-                for note in notes {
-                    <article class="excerpt-entry" data-note-id=(note.id)>
-                        <pre class="excerpt-text">(note.content)</pre>
-                    </article>
+                <div class="notes-list">
+                    for note in notes {
+                        <article class="excerpt-entry" data-note-id=(&note.id)>
+                            <pre class="excerpt-text">(&note.content)</pre>
+                            <form class="note-edit-form" hidden=(true)>
+                                <textarea class="note-editor" rows="5" maxlength="36000">(&note.content)</textarea>
+                                <div class="note-entry-actions">
+                                    <button type="submit" class="button primary">
+                                        (text(cx, "保存修改"))
+                                    </button>
+                                    <button type="button" class="button quiet" data-cancel-note-edit="">
+                                        (text(cx, "取消"))
+                                    </button>
+                                </div>
+                            </form>
+                            <div class="note-entry-actions">
+                                <button type="button" class="button quiet" data-edit-note=(&note.id)>
+                                    (text(cx, "编辑"))
+                                </button>
+                                <button type="button" class="button quiet danger" data-delete-note=(&note.id)>
+                                    (text(cx, "删除"))
+                                </button>
+                            </div>
+                        </article>
+                    }
+                </div>
+            </main>
+        )
+    })
+}
+
+#[page("/notes")]
+async fn notes_page(cx: &Cx) -> Result<impl View> {
+    let notes = routes::state(cx)
+        .call(|library| library.db.get_all_notes())
+        .await?;
+    Ok(view! {
+        shell(
+            title: "全部笔记",
+            active: "settings",
+            <main id="main-content" class="page excerpts-page" data-notes-page="">
+                <a class="back-link" href=(href!(settings))>
+                    (text(cx, "← 返回我与设置"))
+                </a>
+                <section class="page-heading">
+                    <div>
+                        <p class="eyebrow">"YOUR NOTES"</p>
+                        <h1>(text(cx, "全部笔记"))</h1>
+                    </div>
+                </section>
+                if notes.is_empty() {
+                    <section class="empty-state">
+                        <h2>(text(cx, "暂无笔记"))</h2>
+                        <p>
+                            (text(
+                                cx,
+                                "选中正文后，使用悬浮工具栏保存摘录。",
+                            ))
+                        </p>
+                    </section>
                 }
+                <div class="notes-list">
+                    for note in notes {
+                        <article class="excerpt-entry" data-note-id=(&note.id)>
+                            if let Some(book_title) = note.book_title {
+                                <div class="note-meta">
+                                    if let Some(book_id) = note.book_id {
+                                        <a class="note-book-link" href=(href!(resume_reader, BookId(&book_id)))>
+                                            (book_title)
+                                        </a>
+                                    } else {
+                                        <span class="muted small">(book_title)</span>
+                                    }
+                                </div>
+                            }
+                            <pre class="excerpt-text">(&note.content)</pre>
+                            <form class="note-edit-form" hidden=(true)>
+                                <textarea class="note-editor" rows="5" maxlength="36000">(&note.content)</textarea>
+                                <div class="note-entry-actions">
+                                    <button type="submit" class="button primary">
+                                        (text(cx, "保存修改"))
+                                    </button>
+                                    <button type="button" class="button quiet" data-cancel-note-edit="">
+                                        (text(cx, "取消"))
+                                    </button>
+                                </div>
+                            </form>
+                            <div class="note-entry-actions">
+                                <button type="button" class="button quiet" data-edit-note=(&note.id)>
+                                    (text(cx, "编辑"))
+                                </button>
+                                <button type="button" class="button quiet danger" data-delete-note=(&note.id)>
+                                    (text(cx, "删除"))
+                                </button>
+                            </div>
+                        </article>
+                    }
+                </div>
             </main>
         )
     })
@@ -851,10 +993,21 @@ async fn settings(cx: &Cx) -> Result<impl View> {
                             (text(cx, "让文字呈现你喜欢的样子。"))
                         </p>
                     </div>
-                    <a class="button" href=(href!(statistics))>
-                        (text(cx, "阅读记录 →"))
-                    </a>
                 </section>
+                <nav class="profile-shortcuts" aria-label=(translate(cx, "我与设置"))>
+                    <a class="button" href=(href!(statistics))>
+                        (text(cx, "阅读记录"))
+                    </a>
+                    <a class="button" href=(href!(notes_page))>
+                        (text(cx, "全部笔记"))
+                    </a>
+                    <a class="button" href=(href!(chat_page))>
+                        (text(cx, "AI 对话"))
+                    </a>
+                    <a class="button" href=(href!(skills_page))>
+                        (text(cx, "AI 技能"))
+                    </a>
+                </nav>
                 <div class="settings-card">
                     appearance(preferences: &preferences, global: true)
                 </div>
@@ -956,11 +1109,44 @@ async fn vocabulary(cx: &Cx) -> Result<impl View> {
     })
 }
 
+fn format_reading_duration(seconds: i64, english: bool) -> String {
+    let seconds = seconds.max(0);
+    if seconds == 0 {
+        return if english { "0m".into() } else { "0 分钟".into() };
+    }
+    if seconds < 60 {
+        return if english { "<1m".into() } else { "< 1 分钟".into() };
+    }
+    let minutes = seconds / 60;
+    let hours = minutes / 60;
+    let rem = minutes % 60;
+    if hours > 0 {
+        if english {
+            format!("{hours}h {rem}m")
+        } else {
+            format!("{hours} 小时 {rem} 分")
+        }
+    } else if english {
+        format!("{minutes}m")
+    } else {
+        format!("{minutes} 分钟")
+    }
+}
+
 #[page("/statistics")]
 async fn statistics(cx: &Cx) -> Result<impl View> {
+    let preferences = request_context::<Preferences>(cx);
+    let english = preferences.language == "en";
     let snapshot = routes::state(cx)
         .call(|library| library.db.statistics_snapshot())
         .await?;
+    let max_daily = snapshot
+        .daily_reading
+        .iter()
+        .map(|d| d.duration_seconds)
+        .max()
+        .unwrap_or(0)
+        .max(1);
     Ok(view! {
         shell(
             title: "阅读记录",
@@ -977,8 +1163,23 @@ async fn statistics(cx: &Cx) -> Result<impl View> {
                             (text(cx, "来自当前 Web 数据库的真实统计。"))
                         </p>
                     </div>
+                    <a class="button" href=(href!(notes_page))>
+                        (text(cx, "全部笔记 →"))
+                    </a>
                 </section>
                 <div class="stats-grid">
+                    <article>
+                        <strong>(format_reading_duration(snapshot.total_reading_seconds, english))</strong>
+                        <span>(text(cx, "累计阅读时长"))</span>
+                    </article>
+                    <article>
+                        <strong>(format_reading_duration(snapshot.today_reading_seconds, english))</strong>
+                        <span>(text(cx, "今日阅读"))</span>
+                    </article>
+                    <article>
+                        <strong>(snapshot.active_days)</strong>
+                        <span>(text(cx, "活跃天数"))</span>
+                    </article>
                     <article>
                         <strong>(snapshot.total_books)</strong>
                         <span>(text(cx, "藏书"))</span>
@@ -986,6 +1187,10 @@ async fn statistics(cx: &Cx) -> Result<impl View> {
                     <article>
                         <strong>(snapshot.reading_books)</strong>
                         <span>(text(cx, "在读"))</span>
+                    </article>
+                    <article>
+                        <strong>(snapshot.completed_books)</strong>
+                        <span>(text(cx, "已读完"))</span>
                     </article>
                     <article>
                         <strong>(snapshot.vocab_total)</strong>
@@ -996,12 +1201,245 @@ async fn statistics(cx: &Cx) -> Result<impl View> {
                         <span>(text(cx, "笔记"))</span>
                     </article>
                 </div>
-                <p class="muted small">
-                    (text(
-                        cx,
-                        "本阶段尚未接入 Web 阅读计时及已有笔记编辑；不会用模拟数据代替。",
-                    ))
-                </p>
+                <section class="settings-card daily-chart-card">
+                    <h2>(text(cx, "近 7 日阅读"))</h2>
+                    <div class="daily-chart">
+                        for day in snapshot.daily_reading {
+                            <div class="daily-bar-item">
+                                <span class="daily-value small muted">
+                                    (format_reading_duration(day.duration_seconds, english))
+                                </span>
+                                <div class="daily-bar-track">
+                                    <div
+                                        class="daily-bar-fill"
+                                        style=(format!(
+                                            "height:{}%",
+                                            if day.duration_seconds == 0 {
+                                                4
+                                            } else {
+                                                ((day.duration_seconds * 100) / max_daily).clamp(8, 100)
+                                            }
+                                        ))
+                                    ></div>
+                                </div>
+                                <span class="daily-date small muted">
+                                    (day.date.get(5..).unwrap_or(&day.date))
+                                </span>
+                            </div>
+                        }
+                    </div>
+                </section>
+            </main>
+        )
+    })
+}
+
+#[page("/chat")]
+async fn chat_page(cx: &Cx) -> Result<impl View> {
+    let (threads, books, skills, configured) = routes::state(cx)
+        .call(|library| {
+            let threads = library.db.list_threads(None)?;
+            let books = library.db.get_shelf_items()?;
+            let skills = library.db.list_skills()?;
+            let ai = library.db.load_ai_settings()?;
+            Ok((threads, books, skills, !ai.model.trim().is_empty()))
+        })
+        .await?;
+    let active_skills: Vec<String> = skills
+        .into_iter()
+        .filter(|s| s.is_active)
+        .map(|s| s.name)
+        .collect();
+    Ok(view! {
+        shell(
+            title: "AI 对话",
+            active: "settings",
+            <main id="main-content" class="page chat-page" data-chat-page="">
+                <a class="back-link" href=(href!(settings))>
+                    (text(cx, "← 返回我与设置"))
+                </a>
+                <section class="page-heading">
+                    <div>
+                        <p class="eyebrow">"AI READING TUTOR"</p>
+                        <h1>(text(cx, "AI 对话"))</h1>
+                    </div>
+                    <a class="button" href=(href!(skills_page))>
+                        (text(cx, "AI 技能"))
+                    </a>
+                </section>
+                if !configured {
+                    <p class="muted small">
+                        (text(cx, "请先在全局设置中配置 AI 接口与模型"))
+                        " · "
+                        <a class="note-book-link" href=(href!(settings))>
+                            (text(cx, "设置"))
+                        </a>
+                    </p>
+                }
+                <div class="chat-layout">
+                    <aside class="chat-sidebar settings-card">
+                        <div class="chat-sidebar-controls">
+                            <select id="chat-book-select" aria-label=(translate(cx, "书架"))>
+                                <option value="">(text(cx, "不关联书籍"))</option>
+                                for book in books {
+                                    <option value=(book.id)>(book.title)</option>
+                                }
+                            </select>
+                            <button type="button" id="new-thread-btn" class="button primary">
+                                (text(cx, "新建对话"))
+                            </button>
+                        </div>
+                        <h2 class="small muted">(text(cx, "对话历史"))</h2>
+                        <div id="thread-list" class="thread-list">
+                            if threads.is_empty() {
+                                <p id="threads-empty" class="muted small">
+                                    (text(cx, "暂无对话，点击「新建对话」开始。"))
+                                </p>
+                            }
+                            for thread in threads {
+                                <div class="thread-item" data-thread-id=(&thread.id)>
+                                    <button type="button" class="thread-select" data-select-thread=(&thread.id)>
+                                        <span>(&thread.title)</span>
+                                    </button>
+                                    <button
+                                        type="button"
+                                        class="button quiet danger thread-delete"
+                                        data-delete-thread=(&thread.id)
+                                        aria-label=(translate(cx, "删除"))
+                                    >
+                                        "×"
+                                    </button>
+                                </div>
+                            }
+                        </div>
+                    </aside>
+                    <section class="chat-main settings-card">
+                        if !active_skills.is_empty() {
+                            <p class="small muted chat-active-skills">
+                                (text(cx, "AI 技能"))
+                                ": "
+                                (active_skills.join(" · "))
+                            </p>
+                        }
+                        <div id="chat-messages" class="chat-messages" aria-live="polite">
+                            <p class="muted small">(text(cx, "暂无对话，点击「新建对话」开始。"))</p>
+                        </div>
+                        <form id="chat-composer" class="chat-composer">
+                            <textarea
+                                id="chat-input"
+                                rows="3"
+                                maxlength="16000"
+                                placeholder=(translate(cx, "输入你想讨论的问题…"))
+                                data-i18n-placeholder="输入你想讨论的问题…"
+                            ></textarea>
+                            <div class="chat-composer-actions">
+                                <button type="button" id="chat-stop-btn" class="button quiet" hidden=(true)>
+                                    (text(cx, "停止"))
+                                </button>
+                                <button type="submit" id="chat-send-btn" class="button primary">
+                                    (text(cx, "发送"))
+                                </button>
+                            </div>
+                        </form>
+                    </section>
+                </div>
+            </main>
+        )
+    })
+}
+
+#[page("/skills")]
+async fn skills_page(cx: &Cx) -> Result<impl View> {
+    let skills = routes::state(cx)
+        .call(|library| library.db.list_skills())
+        .await?;
+    Ok(view! {
+        shell(
+            title: "AI 技能",
+            active: "settings",
+            <main id="main-content" class="page skills-page" data-skills-page="">
+                <a class="back-link" href=(href!(settings))>
+                    (text(cx, "← 返回我与设置"))
+                </a>
+                <section class="page-heading">
+                    <div>
+                        <p class="eyebrow">"PROMPT SKILLS"</p>
+                        <h1>(text(cx, "AI 技能"))</h1>
+                    </div>
+                    <a class="button" href=(href!(chat_page))>
+                        (text(cx, "AI 对话"))
+                    </a>
+                </section>
+                <section class="settings-card">
+                    <h2 id="skill-form-heading">(text(cx, "新建技能"))</h2>
+                    <form id="skill-form" class="skill-form">
+                        <input type="hidden" id="skill-id" name="id" value="">
+                        <label>
+                            (text(cx, "技能名称"))
+                            <input id="skill-name" name="name" required=(true) maxlength="200">
+                        </label>
+                        <label>
+                            (text(cx, "系统提示词内容"))
+                            <textarea id="skill-content" name="content" rows="4" required=(true) maxlength="16000"></textarea>
+                        </label>
+                        <label class="check-line">
+                            <input type="checkbox" id="skill-active" name="is_active" checked=(true)>
+                            (text(cx, "启用"))
+                        </label>
+                        <div class="note-entry-actions">
+                            <button type="submit" class="button primary">
+                                (text(cx, "保存技能"))
+                            </button>
+                            <button type="button" id="skill-cancel-btn" class="button quiet" hidden=(true)>
+                                (text(cx, "取消"))
+                            </button>
+                        </div>
+                    </form>
+                </section>
+                <div id="skills-list" class="skills-list">
+                    for skill in skills {
+                        <article
+                            class="settings-card skill-card"
+                            data-skill-id=(&skill.id)
+                            data-skill-name=(&skill.name)
+                            data-skill-content=(&skill.content)
+                            data-skill-active=(skill.is_active.to_string())
+                            data-skill-system=(skill.is_system.to_string())
+                        >
+                            <div class="skill-card-head">
+                                <div>
+                                    <h3>(&skill.name)</h3>
+                                    <span class="small muted">
+                                        if skill.is_system {
+                                            (text(cx, "系统内置"))
+                                        } else {
+                                            (text(cx, "自定义技能"))
+                                        }
+                                    </span>
+                                </div>
+                                <label class="check-line">
+                                    <input
+                                        type="checkbox"
+                                        data-toggle-skill=(&skill.id)
+                                        checked=(skill.is_active)
+                                    >
+                                    (text(cx, "启用"))
+                                </label>
+                            </div>
+                            <pre class="excerpt-text">(&skill.content)</pre>
+                            <div class="note-entry-actions">
+                                <button type="button" class="button quiet" data-edit-skill=(&skill.id)>
+                                    (text(cx, "编辑"))
+                                </button>
+                                if !skill.is_system {
+                                    <button type="button" class="button quiet danger" data-delete-skill=(&skill.id)>
+                                        (text(cx, "删除"))
+                                    </button>
+                                }
+                            </div>
+                        </article>
+                    }
+                </div>
             </main>
         )
     })

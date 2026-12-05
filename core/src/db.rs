@@ -736,6 +736,18 @@ impl Db {
         })
     }
 
+    pub fn list_threads(&self, book_id: Option<&str>) -> Result<Vec<Thread>, String> {
+        self.rt.block_on(threads::list_threads(&self.pool, book_id))
+    }
+
+    pub fn get_thread(&self, id: &str) -> Result<Option<Thread>, String> {
+        self.rt.block_on(threads::get_thread(&self.pool, id))
+    }
+
+    pub fn delete_thread(&self, id: &str) -> Result<(), String> {
+        self.rt.block_on(threads::delete_thread(&self.pool, id))
+    }
+
     pub fn latest_thread(&self, book_id: Option<&str>) -> Result<Option<Thread>, String> {
         self.rt
             .block_on(threads::latest_thread(&self.pool, book_id))

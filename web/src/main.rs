@@ -49,8 +49,10 @@ fn router(state: State, assets: AssetBundle) -> Router {
 /// Assets and mutation endpoints do not need a settings query or a stale snapshot.
 async fn interface_context(cx: &Cx, body: Body, next: Next<'_>) -> topcoat::Result<Response> {
     let path = request::uri(cx).path();
-    if matches!(path, "/" | "/settings" | "/vocabulary" | "/statistics")
-        || path.starts_with("/read/")
+    if matches!(
+        path,
+        "/" | "/settings" | "/vocabulary" | "/statistics" | "/notes" | "/chat" | "/skills"
+    ) || path.starts_with("/read/")
         || path.starts_with("/excerpts/")
     {
         let preferences = app_context::<State>(cx)

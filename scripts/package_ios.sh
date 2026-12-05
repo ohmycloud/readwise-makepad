@@ -54,6 +54,10 @@ import plistlib, sys
 path = sys.argv[1]
 with open(path, "rb") as f:
     plist = plistlib.load(f)
+plist["NSLocalNetworkUsageDescription"] = (
+    "ReadWise uses the local network only when you start Wi-Fi book transfer "
+    "to receive EPUB and PDF files from a browser on the same Wi-Fi."
+)
 plist["UIApplicationSceneManifest"] = {
     "UIApplicationSupportsMultipleScenes": False,
     "UISceneConfigurations": {

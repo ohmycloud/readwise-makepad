@@ -30,6 +30,54 @@ fn from_row(row: &sqlx::sqlite::SqliteRow) -> Result<Thread, String> {
     })
 }
 
+pub async fn list_threads(
+    pool: &SqlitePool,
+    book_id: Option<&str>,
+) -> Result<Vec<Thread>, String> {
+    let rows = if let Some(book_id) = book_id {
+        sqlx::query(
+            "SELECT id, book_id, metadata, title, messages, created_at, updated_at \
+             FROM threads WHERE book_id = ? ORDER BY updated_at DESC LIMIT 100",
+        )
+        .bind(book_id)
+        .fetch_all(pool)
+        .await
+    } else {
+        sqlx::query(
+            "SELECT id, book_id, metadata, title, messages, created_at, updated_at \
+             FROM threads ORDER BY updated_at DESC LIMIT 100",
+        )
+        .fetch_all(pool)
+        .await
+    }
+    .map_err(|e| format!("读取对话列表失败: {}", e))?;
+    rows.iter().map(from_row).collect()
+}
+
+pub async fn get_thread(pool: &SqlitePool, id: &str) -> Result<Option<Thread>, String> {
+    let row = sqlx::query(
+        "SELECT id, book_id, metadata, title, messages, created_at, updated_at \
+         FROM threads WHERE id = ?",
+    )
+    .bind(id)
+    .fetch_optional(pool)
+    .await
+    .map_err(|e| format!("读取对话失败: {}", e))?;
+    row.as_ref().map(from_row).transpose()
+}
+
+pub async fn delete_thread(pool: &SqlitePool, id: &str) -> Result<(), String> {
+    let result = sqlx::query("DELETE FROM threads WHERE id = ?")
+        .bind(id)
+        .execute(pool)
+        .await
+        .map_err(|e| format!("删除对话失败: {}", e))?;
+    if result.rows_affected() == 0 {
+        return Err("对话不存在".to_string());
+    }
+    Ok(())
+}
+
 pub async fn latest_thread(
     pool: &SqlitePool,
     book_id: Option<&str>,
@@ -140,6 +188,15 @@ mod tests {
             let loaded = latest_thread(&pool, None).await.unwrap().unwrap();
             assert_eq!(loaded.id, saved.id);
             assert_eq!(loaded.messages, second);
+
+            let fetched = get_thread(&pool, &saved.id).await.unwrap().unwrap();
+            assert_eq!(fetched.id, saved.id);
+            assert_eq!(list_threads(&pool, None).await.unwrap().len(), 1);
+            assert!(list_threads(&pool, Some("other-book")).await.unwrap().is_empty());
+
+            delete_thread(&pool, &saved.id).await.unwrap();
+            assert!(get_thread(&pool, &saved.id).await.unwrap().is_none());
+            assert!(delete_thread(&pool, &saved.id).await.is_err());
         });
     }
 }

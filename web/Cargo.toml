@@ -5,7 +5,8 @@ edition = "2024"
 rust-version = "1.99"
 
 [dependencies]
-topcoat = { version = "=0.11.0", default-features = false, features = ["asset", "router", "runtime", "serve", "view", "discover", "multipart", "l10n-fluent"] }
+topcoat = { version = "=0.11.0", default-features = false, features = ["asset", "router", "runtime", "serve", "view", "discover", "multipart", "l10n-fluent", "sse"] }
+futures-core = "0.3"
 tokio = { version = "1", features = ["rt-multi-thread", "macros", "fs", "io-util", "sync", "net", "signal"] }
 readwise-core = { path = "../core" }
 serde = { version = "1", features = ["derive"] }

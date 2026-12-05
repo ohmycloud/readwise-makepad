@@ -16,9 +16,61 @@ use makepad_widgets::makepad_platform::os::apple::ios::{
     ios_app::IosApp, ios_delegates::try_with_ios_app, ios_event::IosEvent,
 };
 use std::ffi::c_void;
+use std::sync::atomic::{AtomicBool, AtomicUsize, Ordering};
 use std::sync::OnceLock;
 
 static SCENE_DELEGATE_CLASS: OnceLock<usize> = OnceLock::new();
+static LAN_TRANSFER_ACTIVE: AtomicBool = AtomicBool::new(false);
+static LAN_BG_TASK_ID: AtomicUsize = AtomicUsize::new(0);
+
+/// Tracks whether a user-started LAN transfer session is active so iOS can
+/// request a brief background execution grace window when leaving the app.
+pub fn set_lan_transfer_active(active: bool) {
+    LAN_TRANSFER_ACTIVE.store(active, Ordering::Release);
+    if !active {
+        end_lan_background_task();
+    }
+}
+
+fn begin_lan_background_task() {
+    if !LAN_TRANSFER_ACTIVE.load(Ordering::Acquire) {
+        return;
+    }
+    if LAN_BG_TASK_ID.load(Ordering::Acquire) != 0 {
+        return;
+    }
+    unsafe {
+        let application: ObjcId = msg_send![class!(UIApplication), sharedApplication];
+        if application == nil {
+            return;
+        }
+        let name = str_to_nsstring("ReadWiseLanTransfer");
+        let expiration = makepad_widgets::makepad_platform::makepad_objc_sys::objc_block!(move || {
+            end_lan_background_task();
+        });
+        let task_id: usize = msg_send![
+            application,
+            beginBackgroundTaskWithName: name
+            expirationHandler: &expiration
+        ];
+        if task_id != 0 {
+            LAN_BG_TASK_ID.store(task_id, Ordering::Release);
+        }
+    }
+}
+
+fn end_lan_background_task() {
+    let task_id = LAN_BG_TASK_ID.swap(0, Ordering::AcqRel);
+    if task_id == 0 {
+        return;
+    }
+    unsafe {
+        let application: ObjcId = msg_send![class!(UIApplication), sharedApplication];
+        if application != nil {
+            let () = msg_send![application, endBackgroundTask: task_id];
+        }
+    }
+}
 
 /// Registers the `MakepadSceneDelegate` Objective-C class referenced by
 /// `Info.plist`'s `UIApplicationSceneManifest`. Must be called before
@@ -123,10 +175,12 @@ pub fn register_scene_delegate() {
         }
 
         extern "C" fn scene_will_enter_foreground(_: &Object, _: Sel, _: ObjcId) {
+            end_lan_background_task();
             IosApp::do_callback(IosEvent::Foreground);
         }
 
         extern "C" fn scene_did_enter_background(_: &Object, _: Sel, _: ObjcId) {
+            begin_lan_background_task();
             IosApp::do_callback(IosEvent::Background);
         }
 

@@ -198,7 +198,7 @@ pub fn remove_ruby_for_lemma(html: &str, lemma: &str) -> String {
         let word = content.split(RUBY_SEP).next().unwrap_or(content);
 
         out.push_str(&html[i..tag_start]);
-        if super::lemma::lemmatize(word) == lemma {
+        if normalize_token(word) == lemma || lemmatize(word) == lemma {
             out.push_str(word);
         } else {
             out.push_str(&html[tag_start..content_end + "</ruby>".len()]);
@@ -228,7 +228,7 @@ pub fn silence_ruby_for_lemma(html: &str, lemma: &str) -> String {
         let content = &html[content_start..content_end];
         out.push_str(&html[i..content_start]);
         if let Some((word, _gloss)) = content.split_once(RUBY_SEP) {
-            if lemmatize(word) == lemma {
+            if normalize_token(word) == lemma || lemmatize(word) == lemma {
                 out.push_str(word);
                 out.push(RUBY_SEP);
             } else {
@@ -300,14 +300,14 @@ fn lookup_word_gloss<'a>(
     if normalized.len() < 2 || known.contains(&normalized) {
         return None;
     }
+    let lemma = lemmatize(word);
+    if known.contains(&lemma) {
+        return None;
+    }
     if let Some(gloss) = glosses.get(&normalized) {
         return Some(gloss.as_str());
     }
-    let lemma = lemmatize(word);
     if lemma == normalized {
-        return None;
-    }
-    if known.contains(&lemma) {
         return None;
     }
     // 常见表层词（如 data=Band 1）若比其罕见词根（datum=Band 6）更常用且未入当前等级表，
@@ -770,6 +770,24 @@ mod tests {
             out,
             "<p>The <ruby>solitude\u{E000}孤独</ruby> and murmur.</p>"
         );
+    }
+
+    #[test]
+    fn known_lemma_suppresses_surface_form_gloss_entries() {
+        // reader-vocabulary.json contains inflected surface keys such as "is"
+        // whose lemma is "be". Marking "is" known persists its lemma ("be"),
+        // which must suppress "is" on all subsequent chapters/pages as well.
+        let glosses = HashMap::from([
+            ("is".to_string(), "be的现在式第三人称".to_string()),
+            ("are".to_string(), "be的现在时复数或第二人".to_string()),
+            ("solitude".to_string(), "孤独".to_string()),
+        ]);
+        let known = HashSet::from([lemmatize("is")]);
+        assert_eq!(lemmatize("is"), "be");
+        let out = annotate_html("<p>This is fine, they are solitude.</p>", &glosses, &known);
+        assert!(!out.contains("<ruby>is"), "is must stay unglossed: {out}");
+        assert!(!out.contains("<ruby>are"), "are must stay unglossed: {out}");
+        assert!(out.contains("<ruby>solitude\u{E000}孤独</ruby>"), "{out}");
     }
 
     #[test]
