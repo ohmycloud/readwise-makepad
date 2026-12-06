@@ -1,6 +1,6 @@
 //! Bounded CPU-only reader preparations. Never retain widgets, layout, Areas or
 //! page measurements here. Source/pin identity and Db's content epoch gate reuse.
-use super::*;
+use crate::app::*;
 use std::collections::VecDeque;
 #[cfg(test)]
 #[path = "reader_prepare_tests.rs"]
@@ -10,19 +10,19 @@ const MAX_BOOKS: usize = 2;
 const MAX_BYTES: usize = 32 * 1024 * 1024;
 
 #[derive(Clone, Debug, PartialEq, Eq)]
-pub(super) struct Key {
+pub(in crate::app) struct Key {
     source: String,
     epoch: u64,
     level: EnglishLevel,
     gloss: bool,
 }
 impl Key {
-    pub(super) fn current_data(&self) -> bool {
+    pub(in crate::app) fn current_data(&self) -> bool {
         DB.get().is_some_and(|db| db.reader_epoch() == self.epoch)
             && *ENGLISH_LEVEL.read().unwrap() == self.level
             && *GLOSS_ENABLED.read().unwrap() == self.gloss
     }
-    pub(super) fn capture(item: &ShelfItem) -> Option<Self> {
+    pub(in crate::app) fn capture(item: &ShelfItem) -> Option<Self> {
         let db = DB.get()?;
         let epoch = db.reader_epoch();
         let source = db.reader_identity(&item.id, std::path::Path::new(&item.file_path))?;
@@ -35,7 +35,7 @@ impl Key {
     }
 }
 
-pub(super) struct Prepared {
+pub(in crate::app) struct Prepared {
     pub book: OpenBook,
     pub resume: ReaderLocation,
     pub bookmarks: Vec<readwise_core::books::Bookmark>,
@@ -44,7 +44,7 @@ pub(super) struct Prepared {
     pub initial_gloss_ms: u128,
 }
 impl Prepared {
-    pub(super) fn into_action(self, request_id: u64) -> ReaderAction {
+    pub(in crate::app) fn into_action(self, request_id: u64) -> ReaderAction {
         let gloss_count = self.book.glosses.len();
         ReaderAction::Opened {
             request_id,
@@ -163,12 +163,12 @@ struct Job {
     request: AtomicU64,
 }
 
-pub(super) fn take(item: &ShelfItem, key: Option<&Key>) -> Option<Prepared> {
+pub(in crate::app) fn take(item: &ShelfItem, key: Option<&Key>) -> Option<Prepared> {
     let mut p = CACHE.lock().unwrap().take(&item.id, key?)?;
     p.book.title = item.title.clone();
     Some(p)
 }
-pub(super) fn remember(
+pub(in crate::app) fn remember(
     mut book: OpenBook,
     resume: ReaderLocation,
     bookmarks: Vec<readwise_core::books::Bookmark>,
@@ -188,7 +188,7 @@ pub(super) fn remember(
     }
 }
 
-pub(super) fn warm_recent() {
+pub(in crate::app) fn warm_recent() {
     if CURRENT_ITEM.read().unwrap().is_some() {
         return;
     }
@@ -198,7 +198,7 @@ pub(super) fn warm_recent() {
     }
 }
 
-pub(super) fn request(item: ShelfItem, request_id: u64) {
+pub(in crate::app) fn request(item: ShelfItem, request_id: u64) {
     let key = Key::capture(&item);
     let job = {
         let mut cache = CACHE.lock().unwrap();

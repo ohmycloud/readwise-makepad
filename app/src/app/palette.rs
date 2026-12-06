@@ -1,0 +1,865 @@
+//! Unified reader scene palette, widget tint helpers, and startup theme registration.
+
+use super::*;
+
+pub(in crate::app) fn reader_palette(
+    background: ReaderBackground,
+    theme: ReaderTheme,
+) -> (Vec4f, Vec4f) {
+    let (surface, text) = match background {
+        ReaderBackground::FollowTheme if theme == ReaderTheme::Light => (0xd9d9_d9ff, 0x3333_33ff),
+        ReaderBackground::FollowTheme => (0x4d4d_4dff, 0xd9d9_d9ff),
+        ReaderBackground::Original => (0xffffff_ff, 0x2020_20ff),
+        ReaderBackground::Paper => (0xf7f4_eaff, 0x2b29_25ff),
+        ReaderBackground::Quiet => (0xf2e3_c6ff, 0x3b30_25ff),
+        ReaderBackground::Sepia => (0xf1e6_cfff, 0x3327_1bff),
+        ReaderBackground::Sage => (0xe7ef_e3ff, 0x2734_2bff),
+        ReaderBackground::Snow => (0xffffff_ff, 0x1415_18ff),
+        ReaderBackground::Night => (0x2025_2bff, 0xd8d4_caff),
+    };
+    (Vec4f::from_u32(surface), Vec4f::from_u32(text))
+}
+
+pub(crate) fn current_reader_image_palette() -> (Vec4f, Vec4f) {
+    reader_palette(
+        *READER_BACKGROUND.read().unwrap(),
+        *READER_THEME.read().unwrap(),
+    )
+}
+
+pub(crate) fn current_reader_link_color(hovered: bool, pressed: bool) -> Vec4f {
+    let background = *READER_BACKGROUND.read().unwrap();
+    let theme = *READER_THEME.read().unwrap();
+    let dark = background == ReaderBackground::Night
+        || (background == ReaderBackground::FollowTheme && theme == ReaderTheme::Dark);
+    let rgba = if dark {
+        if pressed {
+            0xff91_91ff
+        } else if hovered {
+            0xffc0_c0ff
+        } else {
+            0xffaa_aaff
+        }
+    } else if pressed {
+        0x8e1c_27ff
+    } else if hovered {
+        0xc02a_35ff
+    } else {
+        0xa923_2eff
+    };
+    Vec4f::from_u32(rgba)
+}
+
+#[derive(Clone, Copy)]
+pub(in crate::app) struct ReaderScenePalette {
+    pub(in crate::app) surface: Vec4f,
+    pub(in crate::app) card: Vec4f,
+    pub(in crate::app) text: Vec4f,
+    pub(in crate::app) field: Vec4f,
+    pub(in crate::app) border: Vec4f,
+    pub(in crate::app) muted: Vec4f,
+    pub(in crate::app) accent: Vec4f,
+    pub(in crate::app) hover: Vec4f,
+    pub(in crate::app) pressed: Vec4f,
+}
+
+pub(in crate::app) fn reader_scene_palette(
+    background: ReaderBackground,
+    theme: ReaderTheme,
+) -> ReaderScenePalette {
+    let (surface, text) = reader_palette(background, theme);
+    let values = match background {
+        ReaderBackground::Original => (
+            0xfaf9_f7ff,
+            0xf3f3_f3ff,
+            0xd8d8_d8ff,
+            0x6666_66ff,
+            0x365f_8dff,
+            0x2222_2214,
+            0x2222_2228,
+        ),
+        ReaderBackground::Paper => (
+            0xfffd_f8ff,
+            0xe9e4_d7ff,
+            0xd5cd_bdff,
+            0x716a_60ff,
+            0x9c50_39ff,
+            0x2b29_2514,
+            0x2b29_2528,
+        ),
+        ReaderBackground::Quiet => (
+            0xf9ee_d8ff,
+            0xe2cf_acff,
+            0xccb9_95ff,
+            0x7562_4eff,
+            0x8556_2fff,
+            0x3b30_2514,
+            0x3b30_2528,
+        ),
+        ReaderBackground::Sage => (
+            0xf1f6_eeff,
+            0xd3df_cfff,
+            0xbecd_b8ff,
+            0x6070_65ff,
+            0x3e68_50ff,
+            0x2734_2b14,
+            0x2734_2b28,
+        ),
+        ReaderBackground::Sepia => (
+            0xf8f0_dfff,
+            0xe6d8_bcff,
+            0xcbbd_a2ff,
+            0x8c78_5bff,
+            0x3b7a_3dff,
+            0x3327_1b14,
+            0x3327_1b28,
+        ),
+        ReaderBackground::Snow => (
+            0xf8f9_f8ff,
+            0xf3f4_f3ff,
+            0xd8dc_d8ff,
+            0x6b70_6bff,
+            0x3b7a_3dff,
+            0x1415_1814,
+            0x1415_1828,
+        ),
+        ReaderBackground::Night => (
+            0x282e_36ff,
+            0x343b_43ff,
+            0x4650_5aff,
+            0x9a9b_99ff,
+            0xb7c9_a6ff,
+            0xffffff14,
+            0xffffff28,
+        ),
+        ReaderBackground::FollowTheme if theme == ReaderTheme::Light => (
+            0xeaea_eaff,
+            0xc7c7_c7ff,
+            0xb9b9_b9ff,
+            0x6868_68ff,
+            0x365f_8dff,
+            0x3333_3314,
+            0x3333_3328,
+        ),
+        ReaderBackground::FollowTheme => (
+            0x5858_58ff,
+            0x5959_59ff,
+            0x6868_68ff,
+            0xaaaa_aaff,
+            0xb8c8_dcff,
+            0xffffff14,
+            0xffffff28,
+        ),
+    };
+    ReaderScenePalette {
+        surface,
+        card: Vec4f::from_u32(values.0),
+        text,
+        field: Vec4f::from_u32(values.1),
+        border: Vec4f::from_u32(values.2),
+        muted: Vec4f::from_u32(values.3),
+        accent: Vec4f::from_u32(values.4),
+        hover: Vec4f::from_u32(values.5),
+        pressed: Vec4f::from_u32(values.6),
+    }
+}
+
+pub(in crate::app) fn navigation_palette_for_page(
+    _page: AppPage,
+    background: ReaderBackground,
+    theme: ReaderTheme,
+) -> ReaderScenePalette {
+    reader_scene_palette(background, theme)
+}
+
+pub(in crate::app) fn apply_reader_button_palette_with_focus(
+    cx: &mut Cx,
+    widget: WidgetRef,
+    palette: ReaderScenePalette,
+    focus_background: Vec4f,
+) {
+    let text = palette.text;
+    let field = palette.field;
+    let border = palette.border;
+    let hover = palette.hover;
+    let pressed = palette.pressed;
+    apply_widget_paint(
+        cx,
+        widget,
+        &[
+            (ids!(draw_text.color), text),
+            (ids!(draw_text.color_hover), text),
+            (ids!(draw_text.color_down), text),
+            (ids!(draw_text.color_focus), text),
+            (ids!(draw_bg.color), field),
+            (ids!(draw_bg.color_hover), hover),
+            (ids!(draw_bg.color_down), pressed),
+            (ids!(draw_bg.color_focus), focus_background),
+            (ids!(draw_bg.border_color), border),
+            (ids!(draw_bg.border_color_hover), border),
+            (ids!(draw_bg.border_color_down), border),
+            (ids!(draw_bg.border_color_focus), border),
+        ],
+        &[],
+    );
+}
+
+pub(in crate::app) fn apply_reader_button_palette(
+    cx: &mut Cx,
+    widget: WidgetRef,
+    palette: ReaderScenePalette,
+) {
+    apply_reader_button_palette_with_focus(cx, widget, palette, palette.hover);
+}
+
+pub(in crate::app) fn apply_primary_button_palette(
+    cx: &mut Cx,
+    widget: WidgetRef,
+    palette: ReaderScenePalette,
+) {
+    let accent = palette.accent;
+    let luma = 0.2126 * accent.x + 0.7152 * accent.y + 0.0722 * accent.z;
+    let fg = if luma > 0.58 {
+        Vec4f::from_u32(0x1b1e_22ff)
+    } else {
+        Vec4f::from_u32(0xfffd_f8ff)
+    };
+    let hover = vec4(
+        (accent.x * 0.90).clamp(0.0, 1.0),
+        (accent.y * 0.90).clamp(0.0, 1.0),
+        (accent.z * 0.90).clamp(0.0, 1.0),
+        1.0,
+    );
+    let pressed = vec4(
+        (accent.x * 0.80).clamp(0.0, 1.0),
+        (accent.y * 0.80).clamp(0.0, 1.0),
+        (accent.z * 0.80).clamp(0.0, 1.0),
+        1.0,
+    );
+    apply_widget_paint(
+        cx,
+        widget,
+        &[
+            (ids!(draw_text.color), fg),
+            (ids!(draw_text.color_hover), fg),
+            (ids!(draw_text.color_down), fg),
+            (ids!(draw_text.color_focus), fg),
+            (ids!(draw_bg.color), accent),
+            (ids!(draw_bg.color_hover), hover),
+            (ids!(draw_bg.color_down), pressed),
+            (ids!(draw_bg.color_focus), accent),
+            (ids!(draw_bg.border_color), accent),
+            (ids!(draw_bg.border_color_hover), hover),
+            (ids!(draw_bg.border_color_down), pressed),
+            (ids!(draw_bg.border_color_focus), accent),
+        ],
+        &[],
+    );
+}
+
+pub(in crate::app) fn apply_destructive_button_palette(cx: &mut Cx, widget: WidgetRef) {
+    let bg = Vec4f::from_u32(0xc93b_3bff);
+    let hover = Vec4f::from_u32(0xb130_30ff);
+    let down = Vec4f::from_u32(0x9626_26ff);
+    let fg = Vec4f::from_u32(0xffff_ffff);
+    apply_widget_paint(
+        cx,
+        widget,
+        &[
+            (ids!(draw_text.color), fg),
+            (ids!(draw_text.color_hover), fg),
+            (ids!(draw_text.color_down), fg),
+            (ids!(draw_text.color_focus), fg),
+            (ids!(draw_bg.color), bg),
+            (ids!(draw_bg.color_hover), hover),
+            (ids!(draw_bg.color_down), down),
+            (ids!(draw_bg.color_focus), bg),
+            (ids!(draw_bg.border_color), bg),
+            (ids!(draw_bg.border_color_hover), hover),
+            (ids!(draw_bg.border_color_down), down),
+            (ids!(draw_bg.border_color_focus), bg),
+        ],
+        &[],
+    );
+}
+
+pub(in crate::app) fn apply_reader_card_palette(
+    cx: &mut Cx,
+    widget: WidgetRef,
+    palette: ReaderScenePalette,
+) {
+    apply_widget_paint(
+        cx,
+        widget,
+        &[
+            (ids!(draw_bg.color), palette.card),
+            (ids!(draw_bg.border_color), palette.border),
+        ],
+        &[(ids!(draw_bg.border_size), 1.0)],
+    );
+}
+
+// Flat navigation/entry rows should not inherit the input-field border and fill.
+pub(in crate::app) fn apply_flat_entry_background(
+    cx: &mut Cx,
+    widget: WidgetRef,
+    palette: ReaderScenePalette,
+) {
+    let clear = vec4(0.0, 0.0, 0.0, 0.0);
+    let hover = palette.hover;
+    let pressed = palette.pressed;
+    apply_widget_paint(
+        cx,
+        widget,
+        &[
+            (ids!(draw_bg.color), clear),
+            (ids!(draw_bg.color_hover), hover),
+            (ids!(draw_bg.color_down), pressed),
+            (ids!(draw_bg.color_focus), clear),
+            (ids!(draw_bg.border_color), clear),
+            (ids!(draw_bg.border_color_hover), clear),
+            (ids!(draw_bg.border_color_down), clear),
+            (ids!(draw_bg.border_color_focus), clear),
+        ],
+        &[],
+    );
+}
+
+pub(in crate::app) fn apply_reader_icon_palette(cx: &mut Cx, widget: WidgetRef, color: Vec4f) {
+    apply_widget_paint(cx, widget, &[(ids!(draw_icon.color), color)], &[]);
+}
+
+pub(in crate::app) fn apply_reader_input_palette(
+    cx: &mut Cx,
+    widget: WidgetRef,
+    palette: ReaderScenePalette,
+) {
+    let text = palette.text;
+    let muted = palette.muted;
+    let field = palette.field;
+    let surface = palette.surface;
+    let border = palette.border;
+    apply_widget_paint(
+        cx,
+        widget,
+        &[
+            (ids!(draw_bg.color), field),
+            (ids!(draw_bg.color_hover), field),
+            (ids!(draw_bg.color_focus), surface),
+            (ids!(draw_bg.color_down), field),
+            (ids!(draw_bg.color_empty), field),
+            (ids!(draw_bg.border_color), border),
+            (ids!(draw_bg.border_color_hover), border),
+            (ids!(draw_bg.border_color_focus), border),
+            (ids!(draw_bg.border_color_down), border),
+            (ids!(draw_bg.border_color_empty), border),
+            (ids!(draw_text.color), text),
+            (ids!(draw_text.color_hover), text),
+            (ids!(draw_text.color_focus), text),
+            (ids!(draw_text.color_down), text),
+            (ids!(draw_text.color_empty), muted),
+            (ids!(draw_text.color_empty_hover), muted),
+            (ids!(draw_text.color_empty_focus), muted),
+        ],
+        &[],
+    );
+}
+
+pub(in crate::app) fn apply_library_control_palette(
+    cx: &mut Cx,
+    widget: WidgetRef,
+    palette: ReaderScenePalette,
+) {
+    let surface = palette.surface;
+    let text = palette.text;
+    let muted = palette.muted;
+    let border = palette.border;
+    let accent = palette.accent;
+    let hover = palette.hover;
+    let pressed = palette.pressed;
+    // All library header controls belong to the page, not the popup layer.
+    // Apply every state after settings load/reapply; the initial template can
+    // otherwise retain the startup paper palette instead of the saved one.
+    apply_widget_paint(
+        cx,
+        widget,
+        &[
+            (ids!(draw_bg.color), surface),
+            (ids!(draw_bg.color_active), surface),
+            (ids!(draw_bg.color_focus), surface),
+            (ids!(draw_bg.color_disabled), surface),
+            (ids!(draw_bg.color_hover), hover),
+            (ids!(draw_bg.color_down), pressed),
+            (ids!(draw_bg.border_color), border),
+            (ids!(draw_bg.border_color_active), accent),
+            (ids!(draw_bg.border_color_2), border),
+            (ids!(draw_bg.border_color_hover), accent),
+            (ids!(draw_bg.border_color_2_hover), accent),
+            (ids!(draw_bg.border_color_focus), accent),
+            (ids!(draw_bg.border_color_2_focus), accent),
+            (ids!(draw_bg.border_color_down), accent),
+            (ids!(draw_bg.border_color_2_down), accent),
+            (ids!(draw_bg.border_color_disabled), border),
+            (ids!(draw_bg.border_color_2_disabled), border),
+            (ids!(draw_bg.arrow_color), text),
+            (ids!(draw_bg.arrow_color_hover), text),
+            (ids!(draw_bg.arrow_color_focus), text),
+            (ids!(draw_bg.arrow_color_down), text),
+            (ids!(draw_bg.arrow_color_disabled), muted),
+            (ids!(draw_text.color), text),
+            (ids!(draw_text.color_active), accent),
+            (ids!(draw_text.color_hover), text),
+            (ids!(draw_text.color_focus), text),
+            (ids!(draw_text.color_down), text),
+            (ids!(draw_text.color_disabled), muted),
+        ],
+        &[],
+    );
+}
+
+pub(in crate::app) fn apply_reader_surface_palette(
+    cx: &mut Cx,
+    widget: WidgetRef,
+    color: Vec4f,
+    border: Vec4f,
+) {
+    apply_widget_paint(
+        cx,
+        widget,
+        &[
+            (ids!(draw_bg.color), color),
+            (ids!(draw_bg.border_color), border),
+        ],
+        &[],
+    );
+}
+
+pub(in crate::app) fn apply_reader_label_palette(cx: &mut Cx, widget: WidgetRef, color: Vec4f) {
+    apply_widget_paint(cx, widget, &[(ids!(draw_text.color), color)], &[]);
+}
+
+// DropDown caches its detached popup by template identity. Reuse templates
+// by scene and item geometry so reopening never retains an old palette,
+// mixes font/column menu layouts, or creates unbounded popup instances.
+#[derive(Clone, Default)]
+pub(in crate::app) struct ReaderDropdownPopupPalettes(
+    Rc<RefCell<HashMap<Vec<u32>, ScriptObjectRef>>>,
+);
+
+pub(in crate::app) fn apply_reader_dropdown_popup_palette(
+    cx: &mut Cx,
+    mut widget: WidgetRef,
+    palette: ReaderScenePalette,
+    width: f64,
+    item_height: f64,
+    item_padding: Inset,
+) {
+    if widget.is_empty() {
+        return;
+    }
+    let ReaderScenePalette {
+        surface,
+        text,
+        field,
+        border,
+        accent,
+        hover,
+        ..
+    } = palette;
+    let mut key = [surface, text, field, border, accent, hover]
+        .into_iter()
+        .flat_map(|c| [c.x.to_bits(), c.y.to_bits(), c.z.to_bits(), c.w.to_bits()])
+        .collect::<Vec<_>>();
+    key.extend(
+        [
+            width as f32,
+            item_height as f32,
+            item_padding.left as f32,
+            item_padding.right as f32,
+            item_padding.top as f32,
+            item_padding.bottom as f32,
+        ]
+        .map(f32::to_bits),
+    );
+    let cache = cx.global::<ReaderDropdownPopupPalettes>().0.clone();
+    let cached = cache.borrow().get(&key).cloned();
+    let template = if let Some(template) = cached {
+        template
+    } else {
+        let value = script_eval!(cx, {
+            mod.widgets.PopupMenuFlat{
+                width: #(width)
+                draw_bg +: {color: #(surface) border_color: #(border)}
+                menu_item: mod.widgets.PopupMenuItem{
+                    height: #(item_height)
+                    padding: #(item_padding)
+                    draw_bg +: {
+                        color: #(surface) color_hover: #(hover) color_active: #(field)
+                        mark_color_active: #(accent)
+                    }
+                    draw_text +: {color: #(text) color_hover: #(text) color_active: #(text)}
+                }
+            }
+        });
+        let Some(object) = value.as_object() else {
+            return;
+        };
+        let template = cx.with_vm(|vm| vm.bx.heap.new_object_ref(object));
+        cache.borrow_mut().insert(key, template.clone());
+        template
+    };
+    cx.with_vm(|vm| {
+        let packet = vm.bx.heap.new_object();
+        vm.bx
+            .heap
+            .set_value_def(packet, id!(popup_menu).into(), template.as_object().into());
+        widget.script_apply(vm, &Apply::Animate, &mut Scope::empty(), packet.into());
+    });
+}
+
+/// Registers ReadWise theme fonts and scene color tokens into the Splash VM.
+pub(in crate::app) fn register_theme_mod(vm: &mut ScriptVm) {
+    makepad_widgets::theme_mod(vm);
+    script_eval!(vm, {
+        use mod.text.*
+        use mod.res.*
+        // Share a single CJK fallback font across weights and omit NotoColorEmoji
+        // (~29 MiB raw saved in mobile packages) while keeping genuine Latin weights.
+        let font_regular = TextStyle{
+            font_family: FontFamily{
+                latin := FontMember{res: crate_resource("makepad_widgets:resources/IBMPlexSans-Text.ttf") asc: -0.1 desc: 0.0}
+                chinese := FontMember{res: crate_resource("makepad_widgets:resources/LXGWWenKaiRegular.ttf") asc: 0.0 desc: 0.0}
+            }
+            line_spacing: 1.2
+        }
+        let font_bold = TextStyle{
+            font_family: FontFamily{
+                latin := FontMember{res: crate_resource("makepad_widgets:resources/IBMPlexSans-SemiBold.ttf") asc: -0.1 desc: 0.0}
+                chinese := FontMember{res: crate_resource("makepad_widgets:resources/LXGWWenKaiRegular.ttf") asc: 0.0 desc: 0.0}
+            }
+            line_spacing: 1.2
+        }
+        let font_italic = TextStyle{
+            font_family: FontFamily{
+                latin := FontMember{res: crate_resource("makepad_widgets:resources/IBMPlexSans-Italic.ttf") asc: -0.1 desc: 0.0}
+                chinese := FontMember{res: crate_resource("makepad_widgets:resources/LXGWWenKaiRegular.ttf") asc: 0.0 desc: 0.0}
+            }
+            line_spacing: 1.2
+        }
+        let font_bold_italic = TextStyle{
+            font_family: FontFamily{
+                latin := FontMember{res: crate_resource("makepad_widgets:resources/IBMPlexSans-BoldItalic.ttf") asc: -0.1 desc: 0.0}
+                chinese := FontMember{res: crate_resource("makepad_widgets:resources/LXGWWenKaiRegular.ttf") asc: 0.0 desc: 0.0}
+            }
+            line_spacing: 1.2
+        }
+        mod.themes.dark = mod.themes.dark{
+            font_label: font_regular
+            font_regular: font_regular
+            font_bold: font_bold
+            font_italic: font_italic
+            font_bold_italic: font_bold_italic
+            color_chart_grid: #xFFFFFF18
+            color_chart_reading: #x62B6FF
+            color_chart_vocab: #x7FB2A6
+        }
+        mod.themes.light = mod.themes.light{
+            font_label: font_regular
+            font_regular: font_regular
+            font_bold: font_bold
+            font_italic: font_italic
+            font_bold_italic: font_bold_italic
+            color_chart_grid: #x00000018
+            color_chart_reading: #x236EAD
+            color_chart_vocab: #x397F70
+        }
+    });
+    let background = *READER_BACKGROUND.read().unwrap();
+    let theme = *READER_THEME.read().unwrap();
+    let palette = reader_scene_palette(background, theme);
+    let surface = palette.surface;
+    let text = palette.text;
+    let field = palette.field;
+    let border = palette.border;
+    let muted = palette.muted;
+    let accent = palette.accent;
+    let hover = palette.hover;
+    let pressed = palette.pressed;
+    let uses_dark_controls = background == ReaderBackground::Night
+        || (background == ReaderBackground::FollowTheme && theme == ReaderTheme::Dark);
+    let chart_vocab = if uses_dark_controls {
+        Vec4f::from_u32(0x7fb2_a6ff)
+    } else {
+        Vec4f::from_u32(0x397f_70ff)
+    };
+
+    script_eval!(vm, {
+        mod.readwise_theme_dark = mod.themes.dark{}
+        mod.readwise_theme_light = mod.themes.light{}
+    });
+    if uses_dark_controls {
+        script_eval!(vm, {
+            mod.readwise_theme_scene = mod.readwise_theme_dark{}
+        });
+    } else {
+        script_eval!(vm, {
+            mod.readwise_theme_scene = mod.readwise_theme_light{}
+        });
+    }
+    script_eval!(vm, {
+        // 阅读背景是整个应用场景的单一颜色来源。这里覆盖组件模板实际
+        // 消费的启动 token；运行时换色与重载恢复由阅读场景投影负责。
+        // ScriptReapply 只重放已有模板，不会重新执行本函数。
+        mod.readwise_theme_scene = mod.readwise_theme_scene{
+            color_bg_app: #(surface)
+            color_fg_app: #(surface)
+            color_app_caption_bar: #(surface)
+            color_bg_container: #(surface)
+            color_bg_even: #(surface)
+            color_bg_odd: #(surface)
+            color_bg_highlight: #(hover)
+            color_bg_unfocussed: #(hover)
+            color_bg_highlight_inline: #(field)
+            color_highlight: #(accent)
+
+            color_text: #(text)
+            color_text_val: #(muted)
+            color_text_hl: #(text)
+            color_text_hover: #(text)
+            color_text_focus: #(text)
+            color_text_down: #(text)
+            color_text_disabled: #(muted)
+            color_text_placeholder: #(muted)
+            color_text_placeholder_hover: #(muted)
+            color_text_meta: #(muted)
+            color_text_cursor: #(accent)
+
+            color_label_inner: #(text)
+            color_label_inner_down: #(text)
+            color_label_inner_drag: #(text)
+            color_label_inner_hover: #(text)
+            color_label_inner_focus: #(text)
+            color_label_inner_active: #(text)
+            color_label_inner_inactive: #(muted)
+            color_label_inner_disabled: #(muted)
+            color_label_outer: #(text)
+            color_label_outer_off: #(muted)
+            color_label_outer_down: #(text)
+            color_label_outer_drag: #(text)
+            color_label_outer_hover: #(text)
+            color_label_outer_focus: #(text)
+            color_label_outer_active: #(text)
+            color_label_outer_active_focus: #(text)
+            color_label_outer_disabled: #(muted)
+
+            color_bevel: #(border)
+            color_bevel_hover: #(border)
+            color_bevel_focus: #(accent)
+            color_bevel_active: #(border)
+            color_bevel_empty: #(border)
+            color_bevel_down: #(border)
+            color_bevel_drag: #(border)
+            color_bevel_disabled: #(border)
+            color_bevel_inset_1: #(border)
+            color_bevel_inset_1_hover: #(border)
+            color_bevel_inset_1_focus: #(accent)
+            color_bevel_inset_1_active: #(border)
+            color_bevel_inset_1_empty: #(border)
+            color_bevel_inset_1_down: #(border)
+            color_bevel_inset_1_drag: #(border)
+            color_bevel_inset_1_disabled: #(border)
+            color_bevel_inset_2: #(border)
+            color_bevel_inset_2_hover: #(border)
+            color_bevel_inset_2_focus: #(accent)
+            color_bevel_inset_2_active: #(border)
+            color_bevel_inset_2_empty: #(border)
+            color_bevel_inset_2_down: #(border)
+            color_bevel_inset_2_drag: #(border)
+            color_bevel_inset_2_disabled: #(border)
+            color_bevel_outset_1: #(border)
+            color_bevel_outset_1_hover: #(border)
+            color_bevel_outset_1_focus: #(accent)
+            color_bevel_outset_1_active: #(border)
+            color_bevel_outset_1_down: #(border)
+            color_bevel_outset_1_drag: #(border)
+            color_bevel_outset_1_disabled: #(border)
+            color_bevel_outset_2: #(border)
+            color_bevel_outset_2_hover: #(border)
+            color_bevel_outset_2_focus: #(accent)
+            color_bevel_outset_2_active: #(border)
+            color_bevel_outset_2_down: #(border)
+            color_bevel_outset_2_drag: #(border)
+            color_bevel_outset_2_disabled: #(border)
+
+            color_inset: #(surface)
+            color_inset_hover: #(surface)
+            color_inset_down: #(pressed)
+            color_inset_active: #(field)
+            color_inset_focus: #(surface)
+            color_inset_drag: #(surface)
+            color_inset_disabled: #(surface)
+            color_inset_empty: #(surface)
+            color_inset_1: #(surface)
+            color_inset_1_hover: #(surface)
+            color_inset_1_down: #(pressed)
+            color_inset_1_active: #(field)
+            color_inset_1_focus: #(surface)
+            color_inset_1_drag: #(surface)
+            color_inset_1_disabled: #(surface)
+            color_inset_1_empty: #(surface)
+            color_inset_2: #(surface)
+            color_inset_2_hover: #(surface)
+            color_inset_2_down: #(pressed)
+            color_inset_2_active: #(field)
+            color_inset_2_focus: #(surface)
+            color_inset_2_drag: #(surface)
+            color_inset_2_disabled: #(surface)
+            color_inset_2_empty: #(surface)
+
+            color_outset: #(surface)
+            color_outset_hover: #(hover)
+            color_outset_down: #(pressed)
+            color_outset_active: #(surface)
+            color_outset_focus: #(surface)
+            color_outset_drag: #(hover)
+            color_outset_disabled: #(surface)
+            color_outset_inactive: #(surface)
+            color_outset_1: #(surface)
+            color_outset_1_hover: #(hover)
+            color_outset_1_down: #(pressed)
+            color_outset_1_active: #(surface)
+            color_outset_1_focus: #(surface)
+            color_outset_1_drag: #(hover)
+            color_outset_1_disabled: #(surface)
+            color_outset_2: #(surface)
+            color_outset_2_hover: #(hover)
+            color_outset_2_down: #(pressed)
+            color_outset_2_active: #(surface)
+            color_outset_2_focus: #(surface)
+            color_outset_2_drag: #(hover)
+            color_outset_2_disabled: #(surface)
+
+            color_icon: #(muted)
+            color_icon_inactive: #(muted)
+            color_icon_active: #(text)
+            color_icon_disabled: #(muted)
+            color_mark: #(accent)
+            color_mark_empty: #(field)
+            color_mark_off: #(muted)
+            color_mark_hover: #(accent)
+            color_mark_active: #(accent)
+            color_mark_active_hover: #(accent)
+            color_mark_focus: #(accent)
+            color_mark_down: #(accent)
+            color_mark_disabled: #(muted)
+            color_selection: #(hover)
+            color_selection_hover: #(hover)
+            color_selection_down: #(pressed)
+            color_selection_focus: #(pressed)
+
+            color_chart_grid: #(border)
+            color_chart_reading: #(accent)
+            color_chart_vocab: #(chart_vocab)
+        }
+        mod.theme = mod.readwise_theme_scene
+    });
+}
+
+#[cfg(test)]
+mod reader_scene_palette_tests {
+    use super::*;
+
+    #[test]
+    fn centered_search_excerpt_keeps_late_matches_visible() {
+        let plain = format!("{} targetword {}", "alpha ".repeat(40), "omega ".repeat(20));
+        let excerpt = centered_search_excerpt(&plain, "targetword", 120);
+        assert!(excerpt.contains("targetword"), "{excerpt}");
+        assert!(excerpt.starts_with('…'), "{excerpt}");
+    }
+
+    #[test]
+    fn reader_paged_tap_zones_divide_left_center_and_right() {
+        let rect = Rect {
+            pos: dvec2(10.0, 20.0),
+            size: dvec2(400.0, 700.0),
+        };
+        assert_eq!(reader_paged_tap_turn(rect, dvec2(50.0, 200.0)), Some(false));
+        assert_eq!(reader_paged_tap_turn(rect, dvec2(210.0, 200.0)), None);
+        assert_eq!(reader_paged_tap_turn(rect, dvec2(380.0, 200.0)), Some(true));
+    }
+
+    #[test]
+    fn scene_surface_and_text_share_the_canonical_reader_palette() {
+        for theme in [ReaderTheme::Dark, ReaderTheme::Light] {
+            for background in [
+                ReaderBackground::FollowTheme,
+                ReaderBackground::Paper,
+                ReaderBackground::Sepia,
+                ReaderBackground::Sage,
+                ReaderBackground::Night,
+            ] {
+                let (surface, text) = reader_palette(background, theme);
+                let scene = reader_scene_palette(background, theme);
+                assert_eq!(scene.surface, surface);
+                assert_eq!(scene.text, text);
+            }
+        }
+    }
+
+    #[test]
+    fn floating_field_surface_is_distinct_from_reader_page() {
+        for theme in [ReaderTheme::Dark, ReaderTheme::Light] {
+            for background in [
+                ReaderBackground::FollowTheme,
+                ReaderBackground::Paper,
+                ReaderBackground::Sepia,
+                ReaderBackground::Sage,
+                ReaderBackground::Night,
+            ] {
+                let scene = reader_scene_palette(background, theme);
+                assert_ne!(scene.field, scene.surface);
+                assert_ne!(scene.border, scene.surface);
+            }
+        }
+    }
+
+    #[test]
+    fn sepia_and_snow_match_the_reference_and_share_scene_paints() {
+        for theme in [ReaderTheme::Dark, ReaderTheme::Light] {
+            for (background, surface, text) in [
+                (ReaderBackground::Sepia, 0xf1e6_cfff, 0x3327_1bff),
+                (ReaderBackground::Snow, 0xffffff_ff, 0x1415_18ff),
+            ] {
+                let expected = (Vec4f::from_u32(surface), Vec4f::from_u32(text));
+                assert_eq!(reader_palette(background, theme), expected);
+                let scene = reader_scene_palette(background, theme);
+                assert_eq!((scene.surface, scene.text), expected);
+                assert_ne!(scene.field, scene.surface);
+                assert_eq!(scene.accent, Vec4f::from_u32(0x3b7a_3dff));
+            }
+        }
+    }
+
+    #[test]
+    fn every_page_uses_the_same_scene_palette() {
+        let expected = reader_palette(ReaderBackground::Sepia, ReaderTheme::Dark).0;
+        for page in [
+            AppPage::Library,
+            AppPage::Reader,
+            AppPage::Chat,
+            AppPage::Skills,
+            AppPage::Vocab,
+            AppPage::Statistics,
+            AppPage::Settings,
+            AppPage::ReadingHome,
+            AppPage::Profile,
+            AppPage::Notes,
+        ] {
+            assert_eq!(
+                navigation_palette_for_page(page, ReaderBackground::Sepia, ReaderTheme::Dark)
+                    .surface,
+                expected
+            );
+        }
+    }
+}

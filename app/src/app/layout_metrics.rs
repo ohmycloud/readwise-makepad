@@ -1,0 +1,955 @@
+//! Pure responsive layout geometry, safe-area sizing, overlay anchoring, and swipe tracking.
+
+use super::*;
+
+pub(in crate::app) const PARA_COUNT: usize = 200;
+pub(in crate::app) const COMPACT_LAYOUT_BREAKPOINT: f64 = 720.0;
+#[cfg(any(target_os = "macos", test))]
+pub(in crate::app) const DESKTOP_MIN_WINDOW_WIDTH: f64 = COMPACT_LAYOUT_BREAKPOINT;
+pub(in crate::app) const MOBILE_LANDSCAPE_COMPACT_HEIGHT: f64 = 600.0;
+pub(in crate::app) const READER_SWIPE_MIN_DISTANCE: f64 = 64.0;
+pub(in crate::app) const READER_SWIPE_MAX_DURATION: f64 = 0.9;
+pub(in crate::app) const READER_SWIPE_AXIS_RATIO: f64 = 1.35;
+pub(in crate::app) const READER_SWIPE_VERTICAL_CANCEL: f64 = 28.0;
+
+pub(in crate::app) fn current_clipped_rect(cx: &Cx, area: Area) -> Rect {
+    if !area.is_valid(cx) {
+        return Rect::default();
+    }
+    // A ScriptReapply can clear a draw list before its widgets receive fresh
+    // Areas. Makepad's Area::is_valid checks the redraw ID, but not rect_id.
+    if let Area::Rect(rect) = area {
+        let Some(draw_list) = cx.draw_lists.checked_index(rect.draw_list_id) else {
+            return Rect::default();
+        };
+        if rect.rect_id >= draw_list.rect_areas.len() {
+            return Rect::default();
+        }
+    }
+    area.clipped_rect(cx)
+}
+
+pub(in crate::app) fn is_touch_platform() -> bool {
+    cfg!(any(target_os = "android", target_os = "ios"))
+}
+
+pub(in crate::app) fn uses_compact_layout_for_platform(size: DVec2, is_mobile: bool) -> bool {
+    is_mobile
+        && size.x > 0.0
+        && size.y > 0.0
+        && (size.x < COMPACT_LAYOUT_BREAKPOINT || size.y < MOBILE_LANDSCAPE_COMPACT_HEIGHT)
+}
+
+pub(in crate::app) fn uses_compact_layout(size: DVec2) -> bool {
+    uses_compact_layout_for_platform(size, is_touch_platform())
+}
+
+/// Paged touch reading divides the viewport into left 22% (previous),
+/// center 56% (toggle toolbar), and right 22% (next) tap zones.
+pub(in crate::app) fn reader_paged_tap_turn(rect: Rect, tap: DVec2) -> Option<bool> {
+    if rect.size.x <= 0.0 {
+        return None;
+    }
+    let ratio = (tap.x - rect.pos.x) / rect.size.x;
+    if ratio < 0.22 {
+        Some(false)
+    } else if ratio > 0.78 {
+        Some(true)
+    } else {
+        None
+    }
+}
+
+pub(in crate::app) fn screen_orientation_changed(old_size: DVec2, new_size: DVec2) -> bool {
+    if old_size.x <= 0.0 || old_size.y <= 0.0 || new_size.x <= 0.0 || new_size.y <= 0.0 {
+        return false;
+    }
+    (old_size.x > old_size.y) != (new_size.x > new_size.y)
+}
+
+pub(in crate::app) fn should_show_mobile_nav(
+    compact_layout: bool,
+    virtual_keyboard_open: bool,
+) -> bool {
+    compact_layout && !virtual_keyboard_open
+}
+
+pub(in crate::app) fn reader_body_top_inset(compact: bool, in_caption: bool) -> f64 {
+    if compact || in_caption {
+        0.0
+    } else {
+        54.0
+    }
+}
+
+pub(in crate::app) fn mobile_reader_button_size(width: f64, insets: SafeAreaInsets) -> f64 {
+    // Seven actions, five intra-group gaps, and 8px of padding at each edge.
+    ((width - insets.left - insets.right - 26.0) / 7.0).clamp(24.0, 44.0)
+}
+
+pub(in crate::app) fn reader_customise_rect(size: DVec2, insets: SafeAreaInsets) -> Rect {
+    crate::reader_settings_panel::popover_layout(size, insets, None, ReaderSettingsTab::Theme).0
+}
+
+pub(in crate::app) fn library_surface_visibility(visible_count: usize) -> (bool, bool) {
+    // Keep the data-owning PortalList mounted even when it is empty. If it is
+    // hidden, a responsive rebuild can leave it uninstantiated and later
+    // set_visible calls become no-ops until another user action finds it.
+    (visible_count == 0, true)
+}
+
+pub(in crate::app) fn shelf_grid_columns_for_width(width: f64) -> usize {
+    // Match the number of columns to the space available for roughly 200px cards.
+    // The row templates have six cells; narrow screens always keep two columns.
+    ((width - 48.0 + 8.0) / 208.0).floor().clamp(2.0, 6.0) as usize
+}
+
+pub(in crate::app) fn shelf_grid_cover_height(width: f64, columns: usize) -> f64 {
+    let columns = columns.max(1) as f64;
+    // PortalList padding, row gaps, scrollbar, and the card's own padding.
+    let cell_width = (width - 48.0 - 8.0 * (columns - 1.0) - 12.0) / columns;
+    ((cell_width - 20.0).max(1.0) * 116.0 / 86.0).round()
+}
+
+pub(in crate::app) fn shelf_grid_row_count(book_count: usize, columns: usize) -> usize {
+    book_count.div_ceil(columns.max(1))
+}
+
+pub(in crate::app) fn shelf_grid_book_index(
+    row: usize,
+    column: usize,
+    columns: usize,
+    book_count: usize,
+) -> Option<usize> {
+    let index = row.checked_mul(columns)?.checked_add(column)?;
+    (index < book_count).then_some(index)
+}
+
+pub(in crate::app) fn shelf_cover_needs_load(
+    loaded_covers: &HashMap<WidgetUid, Option<String>>,
+    card_uid: WidgetUid,
+    cover_path: &Option<String>,
+) -> bool {
+    // An empty ref cannot be cached safely. A real UID identifies the actual
+    // PortalList card instance that owns the image texture, not merely the
+    // book currently projected into that card.
+    card_uid == WidgetUid(0) || loaded_covers.get(&card_uid) != Some(cover_path)
+}
+
+pub(in crate::app) const LIST_COVER_WIDTH_TO_HEIGHT: f64 = 44.0 / 56.0;
+
+pub(in crate::app) fn shelf_list_cover_size(info_height: f64, shelf_width: f64) -> DVec2 {
+    // Reserve the list's 48px padding, the card's 24px padding, two
+    // 14px gaps, a 40px menu and at least 80px for text. Cover growth
+    // must not narrow the text and recursively inflate the next measurement.
+    let max_width = (shelf_width - 48.0 - 24.0 - 28.0 - 40.0 - 80.0).clamp(32.0, 128.0);
+    let width = (info_height.max(0.0) * LIST_COVER_WIDTH_TO_HEIGHT).min(max_width);
+    dvec2(width, width / LIST_COVER_WIDTH_TO_HEIGHT)
+}
+
+pub(in crate::app) fn reader_last_page_start(block_count: usize, blocks_per_page: usize) -> usize {
+    let last = block_count.saturating_sub(1);
+    let span = blocks_per_page.max(1);
+    (last / span) * span
+}
+
+pub(in crate::app) fn reader_tap_opens_inline(action: &Action) -> bool {
+    reader_tap_selectable_inline(action)
+        || action.as_widget_action().is_some_and(|action| {
+            matches!(
+                action.cast(),
+                crate::chapter_image::ChapterImageAction::Open(_)
+                    | crate::chapter_image::ChapterImageAction::OpenData(_)
+            )
+        })
+}
+
+pub(in crate::app) fn reader_tap_selectable_inline(action: &Action) -> bool {
+    let Some(action) = action.as_widget_action() else {
+        return false;
+    };
+    matches!(action.cast(), RubyWordAction::Clicked { .. })
+        || matches!(
+            action.cast(),
+            makepad_widgets::html::HtmlLinkAction::Clicked { .. }
+        )
+}
+
+pub(in crate::app) fn should_keep_started_reading_session(
+    invalidated: bool,
+    app_in_foreground: bool,
+    on_reader_page: bool,
+    is_current_book: bool,
+) -> bool {
+    !invalidated && app_in_foreground && on_reader_page && is_current_book
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(in crate::app) enum ReaderSwipeDirection {
+    Previous,
+    Next,
+}
+
+pub(in crate::app) fn restored_page_after_rebuild(value: usize, has_current_book: bool) -> AppPage {
+    let page = AppPage::from_persisted(value);
+    if page == AppPage::Reader && !has_current_book {
+        AppPage::Library
+    } else {
+        page
+    }
+}
+
+pub(in crate::app) fn reader_swipe_direction(
+    start: DVec2,
+    end: DVec2,
+    elapsed: f64,
+) -> Option<ReaderSwipeDirection> {
+    let delta = end - start;
+    if !(0.0..=READER_SWIPE_MAX_DURATION).contains(&elapsed)
+        || delta.x.abs() < READER_SWIPE_MIN_DISTANCE
+        || delta.x.abs() < delta.y.abs() * READER_SWIPE_AXIS_RATIO
+    {
+        return None;
+    }
+    Some(if delta.x < 0.0 {
+        ReaderSwipeDirection::Next
+    } else {
+        ReaderSwipeDirection::Previous
+    })
+}
+
+#[derive(Default)]
+pub(in crate::app) struct ReaderSwipeGesture {
+    pub(in crate::app) origin: Option<(u64, DVec2, f64)>,
+    pub(in crate::app) cancelled: bool,
+    pub(in crate::app) vertical: bool,
+    pub(in crate::app) allow_previous: bool,
+    pub(in crate::app) allow_next: bool,
+}
+
+impl ReaderSwipeGesture {
+    pub(in crate::app) fn begin(&mut self, uid: u64, abs: DVec2, time: f64) {
+        self.origin = Some((uid, abs, time));
+        self.cancelled = false;
+        self.vertical = false;
+        self.allow_previous = true;
+        self.allow_next = true;
+    }
+
+    pub(in crate::app) fn cancel(&mut self) {
+        self.origin = None;
+        self.cancelled = true;
+    }
+
+    pub(in crate::app) fn update(
+        &mut self,
+        touch: &TouchPoint,
+        event_time: f64,
+    ) -> Option<ReaderSwipeDirection> {
+        let Some((uid, start, start_time)) = self.origin else {
+            return None;
+        };
+        if touch.uid != uid {
+            self.cancel();
+            return None;
+        }
+        let project = |pos: DVec2| {
+            if self.vertical {
+                dvec2(pos.y, pos.x)
+            } else {
+                pos
+            }
+        };
+        let start = project(start);
+        let end = project(touch.abs);
+        let delta = end - start;
+        if touch.state == TouchState::Move
+            && delta.y.abs() > READER_SWIPE_VERTICAL_CANCEL
+            && delta.y.abs() > delta.x.abs()
+        {
+            self.cancelled = true;
+        }
+        if touch.state != TouchState::Stop {
+            return None;
+        }
+        self.origin = None;
+        if self.cancelled {
+            return None;
+        }
+        reader_swipe_direction(start, end, event_time - start_time).filter(|direction| {
+            match direction {
+                ReaderSwipeDirection::Previous => self.allow_previous,
+                ReaderSwipeDirection::Next => self.allow_next,
+            }
+        })
+    }
+}
+
+pub(in crate::app) const SELECTION_POPUP_MAX_WIDTH: f64 = 560.0;
+pub(in crate::app) const SELECTION_POPUP_SIDE_INSET: f64 = 12.0;
+pub(in crate::app) const SELECTION_POPUP_GAP: f64 = 10.0;
+pub(in crate::app) const SELECTION_POPUP_ESTIMATED_HEIGHT: f64 = 44.0;
+
+pub(in crate::app) fn selection_popup_height(viewport: Rect, content_height: f64) -> f64 {
+    content_height
+        .max(1.0)
+        .min((viewport.size.y - SELECTION_POPUP_SIDE_INSET * 2.0).max(1.0))
+}
+
+pub(in crate::app) const WORD_CARD_MAX_WIDTH: f64 = 540.0;
+pub(in crate::app) const WORD_CARD_SIDE_INSET: f64 = 12.0;
+pub(in crate::app) const WORD_CARD_GAP: f64 = 24.0;
+pub(in crate::app) const WORD_CARD_ESTIMATED_HEIGHT: f64 = 340.0;
+
+pub(in crate::app) fn word_card_height(viewport: Rect) -> f64 {
+    WORD_CARD_ESTIMATED_HEIGHT.min((viewport.size.y - WORD_CARD_SIDE_INSET * 2.0).max(1.0))
+}
+pub(in crate::app) const LIBRARY_ACTION_MENU_MAX_WIDTH: f64 = 238.0;
+pub(in crate::app) const LIBRARY_ACTION_MENU_ESTIMATED_HEIGHT: f64 = 238.0;
+
+pub(in crate::app) fn selection_popup_captures_pointer(
+    popup_open: bool,
+    selection_exists: bool,
+    popup_rect: impl FnOnce() -> Rect,
+    abs: DVec2,
+) -> bool {
+    popup_open && selection_exists && popup_rect().contains(abs)
+}
+
+pub(in crate::app) fn selection_popup_geometry(
+    viewport: Rect,
+    anchor: DVec2,
+    popup_height: f64,
+    max_width: f64,
+) -> (DVec2, f64) {
+    let horizontal_inset = SELECTION_POPUP_SIDE_INSET.min(viewport.size.x.max(0.0) * 0.25);
+    let vertical_inset = SELECTION_POPUP_SIDE_INSET.min(viewport.size.y.max(0.0) * 0.25);
+    let popup_width = max_width.min((viewport.size.x - horizontal_inset * 2.0).max(1.0));
+    let min_x = viewport.pos.x + horizontal_inset;
+    let max_x = (viewport.pos.x + viewport.size.x - horizontal_inset - popup_width).max(min_x);
+    let x = (anchor.x - popup_width * 0.5).clamp(min_x, max_x);
+
+    let popup_height = popup_height.max(1.0);
+    let min_y = viewport.pos.y + vertical_inset;
+    let max_y = (viewport.pos.y + viewport.size.y - vertical_inset - popup_height).max(min_y);
+    let above = anchor.y - popup_height - SELECTION_POPUP_GAP;
+    let below = anchor.y + SELECTION_POPUP_GAP;
+    let y = if above >= min_y {
+        above
+    } else if below <= max_y {
+        below
+    } else {
+        above.clamp(min_y, max_y)
+    };
+    (dvec2(x, y.clamp(min_y, max_y)), popup_width)
+}
+
+pub(in crate::app) fn reader_overlay_viewport(
+    viewport: Rect,
+    size: DVec2,
+    safe: SafeAreaInsets,
+) -> Rect {
+    let left = viewport.pos.x.max(safe.left);
+    let top = viewport.pos.y.max(safe.top);
+    let right = (viewport.pos.x + viewport.size.x).min(size.x - safe.right);
+    let bottom = (viewport.pos.y + viewport.size.y).min(size.y - safe.bottom);
+    Rect {
+        pos: dvec2(left, top),
+        size: dvec2((right - left).max(0.0), (bottom - top).max(0.0)),
+    }
+}
+
+pub(in crate::app) fn word_card_geometry(
+    viewport: Rect,
+    anchor: DVec2,
+    card_height: f64,
+) -> (DVec2, f64) {
+    let horizontal_inset = WORD_CARD_SIDE_INSET.min(viewport.size.x.max(0.0) * 0.25);
+    let vertical_inset = WORD_CARD_SIDE_INSET.min(viewport.size.y.max(0.0) * 0.25);
+    let card_width = WORD_CARD_MAX_WIDTH.min((viewport.size.x - horizontal_inset * 2.0).max(1.0));
+    let min_x = viewport.pos.x + horizontal_inset;
+    let max_x = (viewport.pos.x + viewport.size.x - horizontal_inset - card_width).max(min_x);
+    let x = (anchor.x - card_width * 0.5).clamp(min_x, max_x);
+
+    let card_height = card_height.max(1.0);
+    let min_y = viewport.pos.y + vertical_inset;
+    let max_y = (viewport.pos.y + viewport.size.y - vertical_inset - card_height).max(min_y);
+    let above = anchor.y - card_height - WORD_CARD_GAP;
+    let below = anchor.y + WORD_CARD_GAP;
+    let y = if below <= max_y {
+        below
+    } else if above >= min_y {
+        above
+    } else {
+        below.clamp(min_y, max_y)
+    };
+    (dvec2(x, y), card_width)
+}
+
+pub(in crate::app) fn library_action_menu_geometry(
+    viewport: Rect,
+    anchor: Rect,
+    menu_height: f64,
+) -> (DVec2, f64) {
+    let inset = 8.0_f64.min(viewport.size.x.max(0.0) * 0.2);
+    let width = LIBRARY_ACTION_MENU_MAX_WIDTH.min((viewport.size.x - inset * 2.0).max(1.0));
+    let min_x = viewport.pos.x + inset;
+    let max_x = (viewport.pos.x + viewport.size.x - inset - width).max(min_x);
+    let x = (anchor.pos.x + anchor.size.x - width).clamp(min_x, max_x);
+    let min_y = viewport.pos.y + inset;
+    let max_y = (viewport.pos.y + viewport.size.y - inset - menu_height).max(min_y);
+    let below = anchor.pos.y + anchor.size.y + 6.0;
+    let above = anchor.pos.y - menu_height - 6.0;
+    let y = if below <= max_y {
+        below
+    } else if above >= min_y {
+        above
+    } else {
+        below.clamp(min_y, max_y)
+    };
+    (dvec2(x, y), width)
+}
+
+pub(in crate::app) fn library_card_release_opens_reader(
+    menu_was_open: bool,
+    release_is_over: bool,
+    release_was_tap: bool,
+) -> bool {
+    !menu_was_open && release_is_over && release_was_tap
+}
+
+#[cfg(test)]
+mod reader_icon_tests {
+    #[test]
+    fn toolbar_icons_have_renderable_svg_geometry() {
+        let icons = [
+            include_str!("../../resources/icons/reader_back.svg"),
+            include_str!("../../resources/icons/reader_contents.svg"),
+            include_str!("../../resources/icons/reader_bookmarks.svg"),
+            include_str!("../../resources/icons/reader_notes.svg"),
+            include_str!("../../resources/icons/reader_search.svg"),
+            include_str!("../../resources/icons/reader_bookmark.svg"),
+            include_str!("../../resources/icons/reader_bookmark_filled.svg"),
+            include_str!("../../resources/icons/reader_settings.svg"),
+            include_str!("../../resources/icons/nav_reading.svg"),
+            include_str!("../../resources/icons/nav_shelf.svg"),
+            include_str!("../../resources/icons/nav_vocab.svg"),
+            include_str!("../../resources/icons/nav_profile.svg"),
+            include_str!("../../resources/icons/nav_time.svg"),
+            include_str!("../../resources/icons/nav_completed.svg"),
+            include_str!("../../resources/icons/nav_chat.svg"),
+            include_str!("../../resources/icons/nav_skills.svg"),
+        ];
+        for svg in icons {
+            let document = makepad_widgets::makepad_draw::svg::parse_svg(svg);
+            let (left, top, right, bottom) = document.compute_bounds().expect("icon geometry");
+            assert!(right > left && bottom > top);
+        }
+    }
+}
+
+#[cfg(test)]
+mod responsive_layout_tests {
+    use super::*;
+
+    #[test]
+    fn compact_layout_keeps_mobile_phones_compact_in_both_orientations() {
+        assert!(uses_compact_layout_for_platform(dvec2(390.0, 844.0), true));
+        assert!(uses_compact_layout_for_platform(dvec2(844.0, 390.0), true));
+        assert!(uses_compact_layout_for_platform(dvec2(719.0, 900.0), true));
+        assert!(!uses_compact_layout_for_platform(
+            dvec2(768.0, 1024.0),
+            true
+        ));
+        assert!(!uses_compact_layout_for_platform(
+            dvec2(1133.0, 744.0),
+            true
+        ));
+        assert!(!uses_compact_layout_for_platform(
+            dvec2(844.0, 390.0),
+            false
+        ));
+        assert!(!uses_compact_layout_for_platform(
+            dvec2(600.0, 900.0),
+            false
+        ));
+        assert!(!uses_compact_layout_for_platform(dvec2(0.0, 0.0), true));
+    }
+
+    #[test]
+    fn mobile_toolbar_actions_fit_phone_widths_and_cutout_insets() {
+        for (width, insets) in [
+            (320.0, SafeAreaInsets::default()),
+            (360.0, SafeAreaInsets::default()),
+            (390.0, SafeAreaInsets::default()),
+            (
+                844.0,
+                SafeAreaInsets {
+                    left: 44.0,
+                    right: 44.0,
+                    ..Default::default()
+                },
+            ),
+        ] {
+            let button = mobile_reader_button_size(width, insets);
+            assert!(button >= 40.0);
+            assert!(button <= 44.0);
+            assert!(7.0 * button + 26.0 + insets.left + insets.right <= width + 0.001);
+        }
+        // The mobile bar is an overlay, so showing it never reduces the body.
+        assert_eq!(reader_body_top_inset(true, false), 0.0);
+        assert_eq!(reader_body_top_inset(true, true), 0.0);
+        assert_eq!(reader_body_top_inset(false, true), 0.0);
+        assert_eq!(reader_body_top_inset(false, false), 54.0);
+    }
+
+    #[test]
+    fn customise_dialog_fits_the_safe_area_in_both_phone_orientations() {
+        for (size, insets) in [
+            (dvec2(320.0, 568.0), SafeAreaInsets::default()),
+            (
+                dvec2(390.0, 844.0),
+                SafeAreaInsets {
+                    top: 47.0,
+                    bottom: 34.0,
+                    ..Default::default()
+                },
+            ),
+            (
+                dvec2(844.0, 390.0),
+                SafeAreaInsets {
+                    left: 44.0,
+                    right: 44.0,
+                    bottom: 21.0,
+                    ..Default::default()
+                },
+            ),
+            (dvec2(1080.0, 720.0), SafeAreaInsets::default()),
+        ] {
+            let rect = reader_customise_rect(size, insets);
+            assert!(rect.pos.x >= insets.left + 12.0);
+            assert!(rect.pos.y >= insets.top + 12.0);
+            assert!(rect.pos.x + rect.size.x <= size.x - insets.right - 12.0);
+            assert!(rect.pos.y + rect.size.y <= size.y - insets.bottom - 12.0);
+            assert!(rect.size.x >= 296.0);
+            assert!(
+                rect.size.y <= crate::reader_settings_panel::POPOVER_HEIGHT && rect.size.y >= 200.0
+            );
+        }
+    }
+
+    #[test]
+    fn mobile_rotation_is_distinct_from_same_orientation_resize() {
+        assert!(screen_orientation_changed(
+            dvec2(390.0, 844.0),
+            dvec2(844.0, 390.0)
+        ));
+        assert!(!screen_orientation_changed(
+            dvec2(390.0, 844.0),
+            dvec2(430.0, 932.0)
+        ));
+        assert!(!screen_orientation_changed(
+            dvec2(0.0, 0.0),
+            dvec2(844.0, 390.0)
+        ));
+    }
+
+    #[test]
+    fn library_portal_list_stays_mounted_behind_the_empty_state() {
+        assert_eq!(library_surface_visibility(0), (true, true));
+        assert_eq!(library_surface_visibility(3), (false, true));
+    }
+
+    #[test]
+    fn mobile_navigation_stays_hidden_while_the_virtual_keyboard_is_open() {
+        assert!(should_show_mobile_nav(true, false));
+        assert!(!should_show_mobile_nav(true, true));
+        assert!(!should_show_mobile_nav(false, false));
+        assert!(!should_show_mobile_nav(false, true));
+    }
+
+    #[test]
+    fn same_process_rebuild_restores_navigation_without_showing_sample_reader() {
+        assert_eq!(
+            restored_page_after_rebuild(AppPage::Reader.persisted(), true),
+            AppPage::Reader
+        );
+        assert_eq!(
+            restored_page_after_rebuild(AppPage::Reader.persisted(), false),
+            AppPage::Library
+        );
+        assert_eq!(
+            restored_page_after_rebuild(AppPage::Vocab.persisted(), false),
+            AppPage::Vocab
+        );
+        for page in [AppPage::ReadingHome, AppPage::Profile, AppPage::Notes] {
+            assert_eq!(AppPage::from_persisted(page.persisted()), page);
+            assert_eq!(restored_page_after_rebuild(page.persisted(), false), page);
+        }
+        assert_eq!(AppPage::Settings.persisted(), 6);
+        assert_eq!(
+            restored_page_after_rebuild(usize::MAX, true),
+            AppPage::Library
+        );
+    }
+
+    #[test]
+    fn long_press_and_double_click_share_word_boundaries() {
+        assert_eq!(word_range_at("read wise", 2), Some((0, 4)));
+        assert_eq!(word_range_at("can't stop", 3), Some((0, 5)));
+        assert_eq!(word_range_at("阅读", 3), Some((0, 6)));
+        assert_eq!(word_range_at("A—can’t", 7), Some((4, 11)));
+        assert_eq!(word_range_at("read wise", 4), None);
+        assert_eq!(word_range_at("阅读。", 6), Some((6, 9)));
+        assert_eq!(word_range_at("é—word", 2), Some((2, 5)));
+    }
+
+    #[test]
+    fn invalidated_or_background_session_is_finished_instead_of_kept() {
+        assert!(should_keep_started_reading_session(false, true, true, true));
+        assert!(!should_keep_started_reading_session(true, true, true, true));
+        assert!(!should_keep_started_reading_session(
+            false, false, true, true
+        ));
+        assert!(!should_keep_started_reading_session(
+            false, true, false, true
+        ));
+        assert!(!should_keep_started_reading_session(
+            false, true, true, false
+        ));
+    }
+
+    #[test]
+    fn horizontal_reader_swipes_have_direction_and_reject_scrolls() {
+        assert_eq!(
+            reader_swipe_direction(dvec2(300.0, 400.0), dvec2(210.0, 410.0), 0.4),
+            Some(ReaderSwipeDirection::Next)
+        );
+        assert_eq!(
+            reader_swipe_direction(dvec2(100.0, 400.0), dvec2(180.0, 390.0), 0.4),
+            Some(ReaderSwipeDirection::Previous)
+        );
+        assert_eq!(
+            reader_swipe_direction(dvec2(300.0, 400.0), dvec2(260.0, 300.0), 0.4),
+            None
+        );
+        assert_eq!(
+            reader_swipe_direction(dvec2(300.0, 400.0), dvec2(220.0, 400.0), 1.2),
+            None
+        );
+    }
+
+    #[test]
+    fn vertical_swipes_cross_only_the_edge_where_the_gesture_started() {
+        let stop = |x, y| TouchPoint {
+            state: TouchState::Stop,
+            abs: dvec2(x, y),
+            time: 1.4,
+            uid: 1,
+            rotation_angle: 0.0,
+            force: 1.0,
+            radius: dvec2(1.0, 1.0),
+            handled: Default::default(),
+            sweep_lock: Default::default(),
+        };
+        for (previous, next, end, expected) in [
+            (false, false, stop(200.0, 300.0), None),
+            (
+                false,
+                true,
+                stop(200.0, 300.0),
+                Some(ReaderSwipeDirection::Next),
+            ),
+            (false, true, stop(200.0, 500.0), None),
+            (
+                true,
+                false,
+                stop(200.0, 500.0),
+                Some(ReaderSwipeDirection::Previous),
+            ),
+            (true, true, stop(100.0, 400.0), None),
+        ] {
+            let mut gesture = ReaderSwipeGesture::default();
+            gesture.begin(1, dvec2(200.0, 400.0), 1.0);
+            gesture.vertical = true;
+            gesture.allow_previous = previous;
+            gesture.allow_next = next;
+            assert_eq!(gesture.update(&end, 1.4), expected);
+            assert_eq!(gesture.update(&end, 1.5), None);
+        }
+    }
+
+    #[test]
+    fn long_press_cancel_prevents_both_horizontal_and_vertical_page_turns() {
+        for vertical in [false, true] {
+            let mut gesture = ReaderSwipeGesture::default();
+            gesture.begin(1, dvec2(200.0, 400.0), 1.0);
+            gesture.vertical = vertical;
+            gesture.cancel();
+            let end = TouchPoint {
+                state: TouchState::Stop,
+                abs: dvec2(100.0, 300.0),
+                time: 1.4,
+                uid: 1,
+                rotation_angle: 0.0,
+                force: 1.0,
+                radius: dvec2(1.0, 1.0),
+                handled: Default::default(),
+                sweep_lock: Default::default(),
+            };
+            assert_eq!(gesture.update(&end, 1.4), None);
+        }
+    }
+}
+
+#[cfg(test)]
+mod selection_popup_tests {
+    use super::*;
+
+    #[test]
+    fn hidden_popup_never_reads_its_stale_draw_rect() {
+        use std::cell::Cell;
+
+        let stale_rect = Rect {
+            pos: dvec2(100.0, 100.0),
+            size: dvec2(520.0, 56.0),
+        };
+        let pointer = dvec2(200.0, 120.0);
+        let area_read = Cell::new(false);
+        assert!(!selection_popup_captures_pointer(
+            false,
+            true,
+            || {
+                area_read.set(true);
+                stale_rect
+            },
+            pointer,
+        ));
+        assert!(!area_read.get());
+        assert!(selection_popup_captures_pointer(
+            true,
+            true,
+            || stale_rect,
+            pointer,
+        ));
+        assert!(!selection_popup_captures_pointer(
+            true,
+            false,
+            || stale_rect,
+            pointer,
+        ));
+    }
+
+    #[test]
+    fn popup_prefers_above_selection_and_stays_inside_viewport() {
+        let viewport = Rect {
+            pos: dvec2(100.0, 80.0),
+            size: dvec2(800.0, 600.0),
+        };
+        let (position, width) = selection_popup_geometry(
+            viewport,
+            dvec2(500.0, 400.0),
+            76.0,
+            SELECTION_POPUP_MAX_WIDTH,
+        );
+        assert_eq!(width, 560.0);
+        assert_eq!(position, dvec2(220.0, 314.0));
+    }
+
+    #[test]
+    fn popup_flips_below_and_shrinks_for_a_narrow_viewport() {
+        let viewport = Rect {
+            pos: dvec2(20.0, 40.0),
+            size: dvec2(320.0, 500.0),
+        };
+        let (position, width) =
+            selection_popup_geometry(viewport, dvec2(28.0, 55.0), 76.0, SELECTION_POPUP_MAX_WIDTH);
+        assert_eq!(width, 296.0);
+        assert_eq!(position, dvec2(32.0, 65.0));
+    }
+
+    #[test]
+    fn popup_clamps_to_bottom_when_neither_side_has_enough_space() {
+        let viewport = Rect {
+            pos: dvec2(0.0, 0.0),
+            size: dvec2(260.0, 100.0),
+        };
+        let (position, _) = selection_popup_geometry(
+            viewport,
+            dvec2(130.0, 50.0),
+            90.0,
+            SELECTION_POPUP_MAX_WIDTH,
+        );
+        assert_eq!(position.y, 12.0);
+    }
+
+    #[test]
+    fn wrapped_selection_actions_stay_inside_mobile_safe_areas() {
+        for (size, safe) in [
+            (
+                dvec2(320.0, 568.0),
+                SafeAreaInsets {
+                    top: 24.0,
+                    bottom: 34.0,
+                    ..SafeAreaInsets::default()
+                },
+            ),
+            (
+                dvec2(844.0, 390.0),
+                SafeAreaInsets {
+                    left: 44.0,
+                    right: 44.0,
+                    bottom: 21.0,
+                    ..SafeAreaInsets::default()
+                },
+            ),
+        ] {
+            let viewport = reader_overlay_viewport(
+                Rect {
+                    pos: dvec2(0.0, 0.0),
+                    size,
+                },
+                size,
+                safe,
+            );
+            for anchor in [dvec2(0.0, 0.0), size * 0.5, size, size + dvec2(20.0, 20.0)] {
+                for height in [88.0, 126.0] {
+                    let (position, width) = selection_popup_geometry(
+                        viewport,
+                        anchor,
+                        height,
+                        SELECTION_POPUP_MAX_WIDTH,
+                    );
+                    assert!(position.x >= safe.left);
+                    assert!(position.y >= safe.top);
+                    assert!(position.x + width <= size.x - safe.right);
+                    assert!(position.y + height <= size.y - safe.bottom);
+                }
+            }
+        }
+    }
+
+    #[test]
+    fn tall_selection_content_scrolls_inside_short_safe_viewport() {
+        let viewport = reader_overlay_viewport(
+            Rect {
+                pos: dvec2(0.0, 0.0),
+                size: dvec2(568.0, 240.0),
+            },
+            dvec2(568.0, 240.0),
+            SafeAreaInsets {
+                top: 24.0,
+                bottom: 21.0,
+                ..Default::default()
+            },
+        );
+        let height = selection_popup_height(viewport, 400.0);
+        let (pos, width) = selection_popup_geometry(
+            viewport,
+            dvec2(280.0, 210.0),
+            height,
+            SELECTION_POPUP_MAX_WIDTH,
+        );
+        assert_eq!(height, viewport.size.y - 24.0);
+        assert!(pos.y >= 24.0);
+        assert!(pos.y + height <= 219.0);
+        assert!(pos.x + width <= 568.0);
+    }
+
+    #[test]
+    fn word_card_stays_near_the_clicked_word() {
+        let viewport = Rect {
+            pos: dvec2(100.0, 80.0),
+            size: dvec2(800.0, 600.0),
+        };
+        let (position, width) = word_card_geometry(viewport, dvec2(500.0, 400.0), 116.0);
+        assert_eq!(width, 540.0);
+        assert_eq!(position, dvec2(230.0, 424.0));
+    }
+
+    #[test]
+    fn word_card_flips_below_and_shrinks_on_mobile() {
+        let viewport = Rect {
+            pos: dvec2(20.0, 40.0),
+            size: dvec2(320.0, 500.0),
+        };
+        let (position, width) = word_card_geometry(viewport, dvec2(28.0, 55.0), 116.0);
+        assert_eq!(width, 296.0);
+        assert_eq!(position, dvec2(32.0, 79.0));
+    }
+
+    #[test]
+    fn word_card_flips_above_the_last_line() {
+        let viewport = Rect {
+            pos: dvec2(0.0, 0.0),
+            size: dvec2(800.0, 700.0),
+        };
+        let (position, _) = word_card_geometry(viewport, dvec2(400.0, 650.0), 340.0);
+        assert_eq!(position.y, 286.0);
+    }
+
+    #[test]
+    fn word_card_bounds_respect_safe_areas_in_narrow_and_short_viewports() {
+        for size in [dvec2(320.0, 568.0), dvec2(844.0, 260.0)] {
+            let safe = SafeAreaInsets {
+                top: 24.0,
+                bottom: 18.0,
+                left: 12.0,
+                right: 16.0,
+            };
+            let viewport = reader_overlay_viewport(
+                Rect {
+                    pos: dvec2(0.0, 0.0),
+                    size,
+                },
+                size,
+                safe,
+            );
+            let height = word_card_height(viewport);
+            for anchor in [dvec2(0.0, 0.0), size * 0.5, size] {
+                let (pos, width) = word_card_geometry(viewport, anchor, height);
+                assert!(pos.x >= safe.left && pos.y >= safe.top);
+                assert!(pos.x + width <= size.x - safe.right);
+                assert!(pos.y + height <= size.y - safe.bottom);
+            }
+        }
+    }
+
+    #[test]
+    fn library_menu_aligns_to_more_button_and_flips_above_near_bottom() {
+        let viewport = Rect {
+            pos: dvec2(100.0, 80.0),
+            size: dvec2(700.0, 560.0),
+        };
+        let anchor = Rect {
+            pos: dvec2(720.0, 590.0),
+            size: dvec2(36.0, 30.0),
+        };
+        let (position, width) = library_action_menu_geometry(viewport, anchor, 238.0);
+        assert_eq!(width, 238.0);
+        assert_eq!(position, dvec2(518.0, 346.0));
+    }
+
+    #[test]
+    fn library_menu_shrinks_and_stays_inside_narrow_viewport() {
+        let viewport = Rect {
+            pos: dvec2(20.0, 40.0),
+            size: dvec2(220.0, 500.0),
+        };
+        let anchor = Rect {
+            pos: dvec2(190.0, 100.0),
+            size: dvec2(34.0, 30.0),
+        };
+        let (position, width) = library_action_menu_geometry(viewport, anchor, 238.0);
+        assert_eq!(width, 204.0);
+        assert_eq!(position, dvec2(28.0, 136.0));
+    }
+
+    #[test]
+    fn an_open_library_menu_blocks_card_release_from_opening_the_reader() {
+        assert!(!library_card_release_opens_reader(true, true, true));
+        assert!(!library_card_release_opens_reader(false, false, true));
+        assert!(!library_card_release_opens_reader(false, true, false));
+        assert!(library_card_release_opens_reader(false, true, true));
+    }
+}

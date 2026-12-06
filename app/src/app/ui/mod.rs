@@ -1,0 +1,373 @@
+//! Declarative Makepad 2.0 UI composition for ReadWise.
+//!
+//! Registers shared templates, page prototypes, and modals in topological order
+//! before assembling the root `Window` inside `startup()`.
+
+mod modals;
+mod page_settings;
+mod pages_library;
+mod pages_reader;
+mod pages_study;
+mod templates;
+
+use crate::app::App;
+use makepad_widgets::*;
+
+script_mod! {
+    use mod.prelude.widgets.*
+    use mod.widgets.*
+
+    let MobileTab = ButtonFlatter{
+        width: Fill height: 58
+        margin: 0 padding: 0
+        flow: Down spacing: 4 align: Center
+        icon_walk: Walk{width: 22 height: 22}
+        label_walk: Walk{width: Fit height: Fit}
+        draw_text.text_style.font_size: 10
+    }
+
+    startup() do #(App::script_component(vm)){
+        ui: Root{
+            main_window := Window{
+                window.title: "ReadWise"
+                window.inner_size: vec2(1080, 720)
+                caption_bar +: {
+                    new_batch: true
+                    caption_label +: {
+                        flow: Overlay
+                        label +: {visible: false}
+                        reader_titlebar := View{
+                            visible: false
+                            width: Fill height: Fill
+                            flow: Right
+                            align: Align{y: 0.5}
+                            padding: Inset{left: 92 right: 18 top: 0 bottom: 4}
+                            reader_titlebar_left := View{
+                                width: 160 height: Fit
+                                flow: Right spacing: 4
+                                reader_titlebar_left_buttons := View{
+                                    visible: false
+                                    width: Fit height: Fit
+                                    flow: Right spacing: 4
+                                    titlebar_back_btn := ButtonFlatterIcon{
+                                        width: 28 height: 28 icon_walk: Walk{width: 14 height: 14}
+                                        draw_icon +: {svg: crate_resource("self:resources/icons/reader_back.svg")}
+                                    }
+                                    titlebar_toc_btn := ButtonFlatterIcon{
+                                        width: 28 height: 28 icon_walk: Walk{width: 14 height: 14}
+                                        draw_icon +: {svg: crate_resource("self:resources/icons/reader_contents.svg")}
+                                    }
+                                    titlebar_bookmarks_btn := ButtonFlatterIcon{
+                                        width: 28 height: 28 icon_walk: Walk{width: 14 height: 14}
+                                        draw_icon +: {svg: crate_resource("self:resources/icons/reader_bookmarks.svg")}
+                                    }
+                                    titlebar_notes_btn := ButtonFlatterIcon{
+                                        width: 28 height: 28 icon_walk: Walk{width: 14 height: 14}
+                                        draw_icon +: {svg: crate_resource("self:resources/icons/reader_notes.svg")}
+                                    }
+                                }
+                            }
+                            reader_titlebar_title_slot := View{
+                                width: Fill height: Fit
+                                align: Center
+                                titlebar_reader_title := Label{
+                                    text: "阅读"
+                                    draw_text.text_style.font_size: 14
+                                }
+                            }
+                            reader_titlebar_right := View{
+                                width: 234 height: Fit
+                                flow: Right spacing: 4
+                                align: Align{x: 1.0 y: 0.5}
+                                reader_titlebar_right_buttons := View{
+                                    visible: false
+                                    width: Fit height: Fit
+                                    flow: Right spacing: 4
+                                    titlebar_appearance_btn := ButtonFlatter{
+                                        width: 28 height: 28 text: "aA"
+                                        draw_text.text_style.font_size: 11
+                                    }
+                                    titlebar_search_btn := ButtonFlatterIcon{
+                                        width: 28 height: 28 icon_walk: Walk{width: 14 height: 14}
+                                        draw_icon +: {svg: crate_resource("self:resources/icons/reader_search.svg")}
+                                    }
+                                    titlebar_bookmark_btn := ButtonFlatterIcon{
+                                        width: 28 height: 28 icon_walk: Walk{width: 14 height: 14}
+                                        draw_icon +: {svg: crate_resource("self:resources/icons/reader_bookmark.svg")}
+                                    }
+                                    titlebar_bookmark_filled_btn := ButtonFlatterIcon{
+                                        visible: false
+                                        width: 28 height: 28 icon_walk: Walk{width: 14 height: 14}
+                                        draw_icon +: {svg: crate_resource("self:resources/icons/reader_bookmark_filled.svg")}
+                                    }
+                                }
+                            }
+                        }
+                    }
+                }
+                body +: {
+                    flow: Overlay
+                    app_content := View{
+                        width: Fill height: Fill
+                        flow: Right
+                        sidebar := SolidView{
+                        width: 176 height: Fill
+                        flow: Down padding: Inset{left: 12 right: 12 top: 16 bottom: 12} spacing: 4
+                        draw_bg.color: theme.color_bg_app
+                        app_title := Label{
+                            padding: Inset{left: 10 bottom: 10}
+                            text: "ReadWise"
+                            draw_text.text_style: theme.font_bold{font_size: 17}
+                        }
+                        nav_library := ButtonFlatter{
+                            width: Fill height: 38 margin: 0 spacing: 10
+                            padding: Inset{left: 10 right: 10}
+                            align: Align{x: 0.0 y: 0.5}
+                            icon_walk: Walk{width: 18 height: 18}
+                            draw_icon +: {svg: crate_resource("self:resources/icons/nav_shelf.svg")}
+                            draw_bg.border_radius: 8.0
+                            text: "书库"
+                        }
+                        nav_reader := ButtonFlatter{
+                            width: Fill height: 38 margin: 0 spacing: 10
+                            padding: Inset{left: 10 right: 10}
+                            align: Align{x: 0.0 y: 0.5}
+                            icon_walk: Walk{width: 18 height: 18}
+                            draw_icon +: {svg: crate_resource("self:resources/icons/nav_reading.svg")}
+                            draw_bg.border_radius: 8.0
+                            text: "阅读"
+                        }
+                        nav_chat := ButtonFlatter{
+                            width: Fill height: 38 margin: 0 spacing: 10
+                            padding: Inset{left: 10 right: 10}
+                            align: Align{x: 0.0 y: 0.5}
+                            icon_walk: Walk{width: 18 height: 18}
+                            draw_icon +: {svg: crate_resource("self:resources/icons/nav_chat.svg")}
+                            draw_bg.border_radius: 8.0
+                            text: "AI 对话"
+                        }
+                        nav_skills := ButtonFlatter{
+                            width: Fill height: 38 margin: 0 spacing: 10
+                            padding: Inset{left: 10 right: 10}
+                            align: Align{x: 0.0 y: 0.5}
+                            icon_walk: Walk{width: 18 height: 18}
+                            draw_icon +: {svg: crate_resource("self:resources/icons/nav_skills.svg")}
+                            draw_bg.border_radius: 8.0
+                            text: "AI 技能"
+                        }
+                        nav_vocab := ButtonFlatter{
+                            width: Fill height: 38 margin: 0 spacing: 10
+                            padding: Inset{left: 10 right: 10}
+                            align: Align{x: 0.0 y: 0.5}
+                            icon_walk: Walk{width: 18 height: 18}
+                            draw_icon +: {svg: crate_resource("self:resources/icons/nav_vocab.svg")}
+                            draw_bg.border_radius: 8.0
+                            text: "生词本"
+                        }
+                        nav_statistics := ButtonFlatter{
+                            width: Fill height: 38 margin: 0 spacing: 10
+                            padding: Inset{left: 10 right: 10}
+                            align: Align{x: 0.0 y: 0.5}
+                            icon_walk: Walk{width: 18 height: 18}
+                            draw_icon +: {svg: crate_resource("self:resources/icons/nav_time.svg")}
+                            draw_bg.border_radius: 8.0
+                            text: "统计"
+                        }
+                        nav_settings := ButtonFlatter{
+                            width: Fill height: 38 margin: 0 spacing: 10
+                            padding: Inset{left: 10 right: 10}
+                            align: Align{x: 0.0 y: 0.5}
+                            icon_walk: Walk{width: 18 height: 18}
+                            draw_icon +: {svg: crate_resource("self:resources/icons/reader_settings.svg")}
+                            draw_bg.border_radius: 8.0
+                            text: "设置"
+                        }
+                        sidebar_fill := View{ width: Fill height: Fill }
+                        db_status := Label{
+                            visible: false
+                            width: Fill
+                            padding: Inset{left: 10 right: 6}
+                            text: ""
+                            draw_text.text_style.font_size: 9.5
+                        }
+                    }
+                    sidebar_divider := SolidView{
+                        width: 1 height: Fill
+                        draw_bg.color: theme.color_bevel
+                    }
+                    main_column := SolidView{
+                        width: Fill height: Fill
+                        new_batch: true
+                        flow: Down
+                        draw_bg.color: theme.color_bg_app
+                        mobile_safe_top := SolidView{
+                            visible: false
+                            width: Fill height: 0
+                            draw_bg.color: theme.color_bg_app
+                        }
+                        profile_back_bar := View{
+                            visible: false width: Fill height: 48
+                            flow: Right spacing: 8 padding: Inset{left: 12 right: 16 top: 4 bottom: 4}
+                            align: Align{y: 0.5}
+                            profile_back := ButtonFlatter{
+                                text: "我" height: 40 margin: 0 spacing: 6
+                                icon_walk: Walk{width: 16 height: 16}
+                                draw_icon +: {svg: crate_resource("self:resources/icons/reader_back.svg")}
+                            }
+                            profile_detail_title := Label{width: Fill text: "" draw_text.text_style.font_size: 13}
+                        }
+                        pages := PageFlip{
+                            width: Fill height: Fill
+                            active_page: @page_library
+
+                            page_library := PageLibrary{}
+                            page_reader := PageReader{}
+                            page_vocab := PageVocab{}
+                            page_reading_home := PageReadingHome{}
+                            page_profile := PageProfile{}
+                            page_notes := PageNotes{}
+                            page_statistics := PageStatistics{}
+                            page_chat := PageChat{}
+                            page_skills := PageSkills{}
+                            page_settings := PageSettings{}
+                        }
+                        mobile_nav := SolidView{
+                            visible: false
+                            width: Fill height: Fit
+                            new_batch: true
+                            flow: Down
+                            padding: Inset{left: 4 right: 4 top: 5 bottom: 5}
+                            draw_bg.color: theme.color_bg_app
+                            mobile_nav_tabs := View{
+                                width: Fill height: 58 flow: Right spacing: 0
+                                mobile_nav_reader := MobileTab{text: "阅读" draw_icon +: {svg: crate_resource("self:resources/icons/nav_reading.svg")}}
+                                mobile_nav_library := MobileTab{text: "书架" draw_icon +: {svg: crate_resource("self:resources/icons/nav_shelf.svg")}}
+                                mobile_nav_vocab := MobileTab{text: "词汇" draw_icon +: {svg: crate_resource("self:resources/icons/nav_vocab.svg")}}
+                                mobile_nav_profile := MobileTab{text: "我" draw_icon +: {svg: crate_resource("self:resources/icons/nav_profile.svg")}}
+                            }
+                        }
+                        keyboard_spacer := View{
+                            visible: false
+                            width: Fill height: 0
+                        }
+                    }
+                    }
+                    reader_image_modal := ReaderImageModal{}
+                    library_import_modal := LibraryImportModal{}
+                    reader_customise_modal := ReaderCustomiseModal{}
+                    library_tag_modal := LibraryTagModal{}
+                    library_delete_modal := LibraryDeleteModal{}
+                    library_rename_modal := LibraryRenameModal{}
+                }
+            }
+        }
+    }
+}
+
+/// Registers all UI templates, pages, modals, and evaluates the root `App` tree.
+pub fn register_and_build(vm: &mut ScriptVm) -> ScriptValue {
+    templates::script_mod(vm);
+    pages_library::script_mod(vm);
+    pages_reader::script_mod(vm);
+    pages_study::script_mod(vm);
+    page_settings::script_mod(vm);
+    modals::script_mod(vm);
+    self::script_mod(vm)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::app_ui_index::AppUiIndex;
+
+    #[test]
+    fn modular_script_mod_evaluates_cleanly_and_mounts_all_pages_and_modals() {
+        let mut cx = Cx::new(Box::new(|_, _| {}));
+        let (mut app, script_value, errors) = cx.with_vm(|vm| {
+            vm.bx.captured_errors = Some(Vec::new());
+            let value = <App as AppMain>::script_mod(vm);
+            let mut app = <App as ScriptNew>::script_from_value(vm, value);
+            <App as AppMain>::after_new_from_script(vm, &mut app);
+            let errors = vm.take_errors();
+            (app, value, errors)
+        });
+        assert!(
+            errors.is_empty(),
+            "modular script_mod! emitted Splash VM errors:\n{}",
+            errors.join("\n")
+        );
+        assert!(
+            script_value.as_object().is_some(),
+            "App::script_mod must return the root App script object"
+        );
+
+        let mut index = AppUiIndex::default();
+        index.begin_projection(&app.ui);
+        for control in [
+            id!(main_window),
+            id!(sidebar),
+            id!(pages),
+            id!(mobile_nav),
+            id!(reader_image_modal),
+            id!(library_import_modal),
+            id!(reader_customise_modal),
+            id!(reader_customise_card),
+            id!(library_tag_modal),
+            id!(library_delete_modal),
+            id!(library_rename_modal),
+        ] {
+            assert!(
+                !index.widget(&cx, &[control]).is_empty(),
+                "expected top-level control `{control}` to be mounted"
+            );
+        }
+
+        let pages = app.ui.page_flip(&cx, ids!(pages));
+        for (page_id, probe) in [
+            (id!(page_library), id!(book_shelf)),
+            (id!(page_reader), id!(chapter_list)),
+            (id!(page_vocab), id!(vocab_list)),
+            (id!(page_reading_home), id!(reading_continue)),
+            (id!(page_profile), id!(profile_tools)),
+            (id!(page_notes), id!(all_notes_list)),
+            (id!(page_statistics), id!(reading_chart_card)),
+            (id!(page_chat), id!(chat_list)),
+            (id!(page_skills), id!(skill_list)),
+            (id!(page_settings), id!(english_level_choice)),
+        ] {
+            let page = pages
+                .set_active_page(&mut cx, page_id)
+                .unwrap_or_else(|| panic!("PageFlip missing page `{page_id}`"));
+            assert!(
+                !page.widget(&cx, &[probe]).is_empty(),
+                "page `{page_id}` missing expected widget `{probe}`"
+            );
+        }
+
+        // Verify both LiveEdit (Apply::Reload) and ScriptReapply run cleanly with zero VM errors.
+        let reload_errors = cx.with_vm(|vm| {
+            vm.bx.captured_errors = Some(Vec::new());
+            let reloaded = vm.with_reload(|vm| <App as AppMain>::script_mod(vm));
+            <App as ScriptApply>::script_apply(
+                &mut app,
+                vm,
+                &Apply::Reload,
+                &mut Scope::empty(),
+                reloaded,
+            );
+            <App as ScriptApply>::script_apply(
+                &mut app,
+                vm,
+                &Apply::ScriptReapply,
+                &mut Scope::empty(),
+                reloaded,
+            );
+            vm.take_errors()
+        });
+        assert!(
+            reload_errors.is_empty(),
+            "LiveEdit / ScriptReapply emitted Splash VM errors:\n{}",
+            reload_errors.join("\n")
+        );
+    }
+}

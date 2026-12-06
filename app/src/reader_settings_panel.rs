@@ -738,7 +738,7 @@ mod tests {
                 "reader_annotations_reset"
             );
         }
-        let source = include_str!("app.rs");
+        let source = include_str!("app/ui/modals.rs");
         let background = source.find("reader_customise_word_bg_row :=").unwrap();
         let reset = source
             .find("reader_customise_annotations_reset :=")
@@ -749,7 +749,7 @@ mod tests {
 
     #[test]
     fn runtime_popover_layout_uses_rust_values_not_unbound_dsl_symbols() {
-        let source = include_str!("app.rs");
+        let source = include_str!("app/controllers/reader_customise.rs");
         let layout = source
             .split("fn configure_reader_customise_layout(")
             .nth(1)
@@ -942,7 +942,15 @@ mod tests {
 
     #[test]
     fn every_native_dropdown_unfolds_below_input_not_selected_item() {
-        let source = include_str!("app.rs");
+        let source = [
+            include_str!("app/ui/mod.rs"),
+            include_str!("app/ui/pages_library.rs"),
+            include_str!("app/ui/pages_reader.rs"),
+            include_str!("app/ui/pages_study.rs"),
+            include_str!("app/ui/page_settings.rs"),
+            include_str!("app/ui/modals.rs"),
+        ]
+        .join("\n");
         let mut controls = Vec::new();
         for block in source.split(" := DropDown{").skip(1) {
             let properties = block.split("labels:").next().unwrap();
@@ -964,11 +972,14 @@ mod tests {
 
     #[test]
     fn live_settings_have_no_commit_buttons_and_apply_control_actions() {
-        let source = include_str!("app.rs");
-        assert!(!source.contains("reader_customise_cancel"));
-        assert!(!source.contains("reader_customise_save"));
-        assert!(!source.contains("reader_customise_actions"));
-        let card = source
+        let modal_source = include_str!("app/ui/modals.rs");
+        let controller_source = include_str!("app/controllers/reader_customise.rs");
+        for source in [modal_source, controller_source] {
+            assert!(!source.contains("reader_customise_cancel"));
+            assert!(!source.contains("reader_customise_save"));
+            assert!(!source.contains("reader_customise_actions"));
+        }
+        let card = modal_source
             .split("reader_customise_card := RoundedShadowView{")
             .nth(1)
             .unwrap();
@@ -977,7 +988,7 @@ mod tests {
             header.contains("event_order: #(EventOrder::Down)"),
             "scrolled-out content must not capture the fixed segment header"
         );
-        assert!(source.contains("self.apply_reader_customise_live(cx);"));
+        assert!(controller_source.contains("self.apply_reader_customise_live(cx);"));
     }
 
     #[test]
@@ -1068,7 +1079,7 @@ mod tests {
         ] {
             assert!(sections.contains(&(id, ReaderSettingsTab::Text)));
         }
-        let source = include_str!("app.rs");
+        let source = include_str!("app/ui/modals.rs");
         for removed in [
             "reader_customise_bold",
             "reader_customise_page_margin",
@@ -1086,7 +1097,7 @@ mod tests {
 
     #[test]
     fn columns_follow_paragraphs_as_matching_capsules_before_reset() {
-        let source = include_str!("app.rs");
+        let source = include_str!("app/ui/modals.rs");
         let paragraph = source.find("reader_customise_paragraph_row :=").unwrap();
         let columns = source.find("reader_customise_columns_row :=").unwrap();
         let reset = source.find("reader_customise_text_reset :=").unwrap();

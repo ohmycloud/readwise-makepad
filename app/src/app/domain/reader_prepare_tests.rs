@@ -113,11 +113,11 @@ fn a_tap_adopts_matching_prewarm_but_changed_or_unverifiable_sources_do_not_join
 }
 #[test]
 fn returning_to_current_reader_bypasses_destructive_reset_and_prewarm_has_no_ui_side_effects() {
-    let s = include_str!("app.rs")
-        .split("    fn open_book_for_reading(")
+    let s = include_str!("../controllers/reader_session.rs")
+        .split("    pub(in crate::app) fn open_book_for_reading(")
         .nth(1)
         .unwrap()
-        .split("    fn open_library_rename_editor(")
+        .split("    pub(in crate::app) fn track_reader_swipe(")
         .next()
         .unwrap();
     let fast = s
@@ -136,17 +136,17 @@ fn returning_to_current_reader_bypasses_destructive_reset_and_prewarm_has_no_ui_
     ] {
         assert!(!fast.contains(forbidden));
     }
-    let notice = include_str!("app.rs")
-        .split("    fn handle_reader_open_notice(")
+    let notice = include_str!("../controllers/reader_session.rs")
+        .split("    pub(in crate::app) fn handle_reader_open_notice(")
         .nth(1)
         .unwrap()
-        .split("    fn open_book_for_reading(")
+        .split("    pub(in crate::app) fn open_book_for_reading(")
         .next()
         .unwrap();
     assert!(
         notice.find("!key.current_data()").unwrap() < notice.find("*CURRENT_BOOK.write()").unwrap()
     );
-    let prepare = include_str!("app.rs")
+    let prepare = include_str!("reader_workers.rs")
         .split("fn prepare_open_book(")
         .nth(1)
         .unwrap()
@@ -169,7 +169,7 @@ fn returning_to_current_reader_bypasses_destructive_reset_and_prewarm_has_no_ui_
     ] {
         assert!(!source.contains(forbidden));
     }
-    let list = include_str!("reader_list.rs")
+    let list = include_str!("../../reader_list.rs")
         .split("pub fn stop_scrolling(")
         .nth(1)
         .unwrap()

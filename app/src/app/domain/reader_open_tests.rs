@@ -1,4 +1,4 @@
-use super::*;
+use crate::app::*;
 
 pub(super) fn opened(request_id: u64, id: &str) -> ReaderAction {
     ReaderAction::Opened {
@@ -81,12 +81,12 @@ fn wrong_book_missing_request_and_failed_open_cannot_publish_a_document() {
 
 #[test]
 fn book_open_saves_old_location_before_reset_and_only_ui_publishes_results() {
-    let source = include_str!("app.rs");
+    let source = include_str!("../controllers/reader_session.rs");
     let open = source
-        .split("    fn open_book_for_reading(")
+        .split("    pub(in crate::app) fn open_book_for_reading(")
         .nth(1)
         .unwrap()
-        .split("    fn open_library_rename_editor(")
+        .split("    pub(in crate::app) fn track_reader_swipe(")
         .next()
         .unwrap();
     assert!(
@@ -95,7 +95,8 @@ fn book_open_saves_old_location_before_reset_and_only_ui_publishes_results() {
     );
     assert!(open.contains("reader.reset_for_book_open(cx)"));
     assert!(open.contains("self.sync_reader_open_state(cx)"));
-    let worker = source
+    let workers = include_str!("reader_workers.rs");
+    let worker = workers
         .split("fn spawn_open_book(")
         .nth(1)
         .unwrap()
@@ -109,7 +110,7 @@ fn book_open_saves_old_location_before_reset_and_only_ui_publishes_results() {
     assert!(preparation.contains("book: Mutex::new(Some(self.book))"));
     assert!(!preparation.contains("CURRENT_BOOK.write()"));
     assert!(!preparation.contains("replace_paragraphs("));
-    let reset = source
+    let reset = workers
         .split("fn begin_open_book_request(")
         .nth(1)
         .unwrap()
@@ -132,12 +133,12 @@ fn book_open_saves_old_location_before_reset_and_only_ui_publishes_results() {
 
 #[test]
 fn loading_and_failure_surfaces_survive_both_reload_paths_without_old_pages() {
-    let source = include_str!("app.rs");
+    let source = include_str!("../controllers/reader_session.rs");
     let sync = source
-        .split("    fn sync_reader_open_state(")
+        .split("    pub(in crate::app) fn sync_reader_open_state(")
         .nth(1)
         .unwrap()
-        .split("    fn open_book_for_reading(")
+        .split("    pub(in crate::app) fn open_book_for_reading(")
         .next()
         .unwrap();
     assert!(sync.contains("requested_book_is_ready()"));
@@ -154,19 +155,19 @@ fn loading_and_failure_surfaces_survive_both_reload_paths_without_old_pages() {
     assert!(!sync.contains("加载中"));
     assert!(sync.contains("message.as_deref().unwrap_or_default()"));
     assert!(!sync.contains("self.set_reader_title_text(cx, &message)"));
-    let reload = source
-        .rsplit_once("    fn restore_after_script_reload(")
+    let reload = include_str!("../controllers/navigation.rs")
+        .rsplit_once("    pub(in crate::app) fn restore_after_script_reload(")
         .unwrap()
         .1
-        .split("    fn ")
+        .split("    pub(in crate::app) fn ")
         .next()
         .unwrap();
     assert!(reload.contains("self.sync_reader_open_state(cx)"));
-    let reset = source
-        .split("    fn reset_for_book_open(")
+    let reset = include_str!("../widgets/chapter_list/draw.rs")
+        .split("    pub fn reset_for_book_open(")
         .nth(1)
         .unwrap()
-        .split("    fn redraw_visible_code_views(")
+        .split("    pub fn redraw_visible_code_views(")
         .next()
         .unwrap();
     for required in [

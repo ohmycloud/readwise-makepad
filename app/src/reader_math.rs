@@ -653,14 +653,16 @@ mod tests {
 
     #[test]
     fn both_import_workers_prepare_the_initial_pdf_presentation_before_publishing() {
-        let source = include_str!("app.rs");
-        assert_eq!(
-            source
+        let workers = include_str!("app/domain/library_workers.rs");
+        let controller = include_str!("app/controllers/library_import.rs");
+        let calls = workers
+            .matches("crate::reader_math::prepare_import(db, &book.id, &book.file_path)")
+            .count()
+            + controller
                 .matches("crate::reader_math::prepare_import(db, &book.id, &book.file_path)")
-                .count(),
-            2
-        );
-        let worker = include_str!("reader_prepare.rs");
+                .count();
+        assert_eq!(calls, 2);
+        let worker = include_str!("app/domain/reader_prepare.rs");
         assert!(worker.contains("wanted != OPEN_BOOK_REQUEST_ID.load(Ordering::Acquire)"));
         assert!(
             worker

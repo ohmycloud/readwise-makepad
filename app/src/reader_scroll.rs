@@ -456,8 +456,9 @@ mod tests {
 
     #[test]
     fn one_native_scrollbar_tracks_the_body_and_same_count_chapters_reset_its_heights() {
-        let app = include_str!("app.rs");
-        let template = app
+        let cl_mod = include_str!("app/widgets/chapter_list/mod.rs");
+        let cl_draw = include_str!("app/widgets/chapter_list/draw.rs");
+        let template = cl_mod
             .split("mod.widgets.ChapterList =")
             .nth(1)
             .unwrap()
@@ -470,8 +471,8 @@ mod tests {
         assert!(template.contains("min_handle_size: 24.0"));
         assert!(template.contains("size: 4.0"));
         assert!(template.contains("list := mod.widgets.ReaderList{"));
-        let drawing = app
-            .split("    fn draw_scrolling(")
+        let drawing = cl_draw
+            .split("    pub fn draw_scrolling(")
             .nth(1)
             .unwrap()
             .split("    fn draw_pages(")
