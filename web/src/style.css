@@ -158,29 +158,39 @@ h2 { font-size: 20px; font-weight: 550; line-height: 1.4; }
 .word-card h2 { font-family: Georgia, serif; font-size: 25px; overflow-wrap: anywhere; }
 .word-card #card-gloss { margin-top: 12px; color: var(--muted); overflow-wrap: anywhere; }
 .card-actions { display: flex; gap: 10px; flex-wrap: wrap; }
-.selection-toolbar { --safe-top: env(safe-area-inset-top, 0px); --safe-right: env(safe-area-inset-right, 0px); --safe-bottom: env(safe-area-inset-bottom, 0px); --safe-left: env(safe-area-inset-left, 0px); position: fixed; z-index: 40; width: max-content; max-width: calc(100vw - 24px); border-radius: 20px; background: #302617; color: #f3ead8; box-shadow: 0 6px 24px #30250f44; }
-.selection-toolbar::after { content: ""; position: absolute; top: 100%; left: var(--pointer-x, 50%); transform: translateX(-50%); border: 9px solid transparent; border-top-color: #302617; border-bottom: 0; }
-.selection-toolbar[data-placement="below"]::after { top: auto; bottom: 100%; border-top: 0; border-bottom: 9px solid #302617; }
+.selection-toolbar { --safe-top: env(safe-area-inset-top, 0px); --safe-right: env(safe-area-inset-right, 0px); --safe-bottom: env(safe-area-inset-bottom, 0px); --safe-left: env(safe-area-inset-left, 0px); position: fixed; z-index: 40; width: max-content; max-width: calc(100vw - 24px); border: 1px solid #ddd5c7; border-radius: 20px; background: #fffdf8; color: #2b2925; box-shadow: 0 6px 22px #0000001f; }
+.selection-toolbar::before, .selection-toolbar::after { content: ""; position: absolute; left: var(--pointer-x, 50%); transform: translateX(-50%); pointer-events: none; }
+.selection-toolbar::before { top: 100%; border: 9px solid transparent; border-top-color: #ddd5c7; border-bottom: 0; }
+.selection-toolbar::after { top: calc(100% - 1px); border: 8px solid transparent; border-top-color: #fffdf8; border-bottom: 0; }
+.selection-toolbar[data-placement="below"]::before { top: auto; bottom: 100%; border-top: 0; border-bottom: 9px solid #ddd5c7; }
+.selection-toolbar[data-placement="below"]::after { top: auto; bottom: calc(100% - 1px); border-top: 0; border-bottom: 8px solid #fffdf8; }
 .selection-scroll { max-height: inherit; overflow: auto; overscroll-behavior: contain; padding: 6px; border-radius: inherit; }
 .selection-actions, .selection-utilities, .selection-suggestions { display: flex; flex-wrap: wrap; align-items: center; gap: 2px; }
 .selection-toolbar button { display: inline-flex; align-items: center; justify-content: center; gap: 6px; min-width: 32px; min-height: 36px; padding: 6px 8px; border: 0; border-radius: 8px; background: transparent; color: inherit; font: 15px/1.3 system-ui, sans-serif; white-space: nowrap; }
-.selection-toolbar button:hover { background: #493b29; }
-.selection-toolbar button:focus-visible { outline-color: #f3ead8; outline-offset: -2px; }
-.selection-toolbar svg { width: 19px; height: 19px; flex: none; color: #b3a184; }
+.selection-toolbar button:hover { background: #f0e9dc; color: #1d1b18; }
+.selection-toolbar button:active, #more-selection[aria-expanded="true"] { background: #e6ddcd; color: #1d1b18; }
+.selection-toolbar button:focus-visible { outline-color: #9c5039; outline-offset: -2px; }
+.selection-toolbar svg { width: 19px; height: 19px; flex: none; color: #6b6358; }
+.selection-toolbar button:hover svg { color: #2b2925; }
 .selection-toolbar [stroke="#000"] { stroke: currentColor; }
 .selection-toolbar [fill="#000"] { fill: currentColor; }
-.selection-divider { width: 1px; height: 20px; margin: 0 5px; background: #574936; }
+.selection-divider { width: 1px; height: 20px; margin: 0 5px; background: #e5ddd0; }
 .selection-toolbar .selection-colour { padding: 4px; width: 32px; border-radius: 50%; }
 .selection-colour i { display: block; width: 19px; height: 19px; border-radius: 50%; background: var(--marker); }
-.selection-colour[aria-pressed="true"] { outline: 1.5px solid #f3ead8; outline-offset: -2px; }
-#selection-more, #selection-ai { border-top: 1px solid #574936; margin-top: 6px; padding: 6px 4px 0; }
+.selection-colour[aria-pressed="true"] { outline: 1.5px solid #6b6358; outline-offset: -2px; }
+#selection-more, #selection-ai { border-top: 1px solid #e5ddd0; margin-top: 6px; padding: 6px 4px 0; }
 #selection-more > button { display: flex; width: 100%; justify-content: flex-start; }
-.selection-utilities { border-top: 1px solid #574936; margin-top: 6px; padding-top: 6px; }
-.selection-disclaimer, #selection-hint { color: #b3a184; font: 12px/1.5 system-ui, sans-serif; margin: 5px 8px; overflow-wrap: anywhere; }
-#selection-question-form { display: flex; gap: 4px; }
-#selection-question { width: 0; flex: 1; min-width: 80px; color: #f3ead8; background: transparent; border: 0; padding: 8px; }
-#selection-question::placeholder { color: #b3a184; }
-.selection-suggestions button { font-size: 12px; }
+.selection-utilities { border-top: 1px solid #e5ddd0; margin-top: 6px; padding-top: 6px; }
+.selection-disclaimer, #selection-hint { color: #7a7165; font: 12px/1.5 system-ui, sans-serif; margin: 5px 8px; overflow-wrap: anywhere; }
+#selection-question-form { display: flex; gap: 4px; align-items: center; }
+#selection-question { width: 0; flex: 1; min-width: 80px; color: #2b2925; caret-color: #2b2925; background: transparent; border: 0; padding: 8px; }
+#selection-question::placeholder { color: #9c9386; }
+#selection-question-form button[data-selection-utility="web"] { background: #f0e9dc; color: #2b2925; }
+#selection-question-form button[data-selection-utility="web"]:hover { background: #e6ddcd; }
+#selection-question-form button[type="submit"] { background: #9c5039; color: #fffdf8; }
+#selection-question-form button[type="submit"]:hover { background: #86422d; color: #fffdf8; }
+#selection-question-form button[type="submit"] svg { color: #fffdf8; }
+.selection-suggestions button { font-size: 12px; color: #2b2925; }
 .note-label { display: block; margin: 20px 0; }
 .note-label textarea { display: block; width: 100%; margin-top: 8px; padding: 12px; border: 1px solid var(--line); border-radius: 8px; background: var(--paper); color: var(--ink); font: inherit; resize: vertical; }
 #ai-quote { margin: 10px 0; max-height: 140px; overflow-y: auto; white-space: pre-wrap; padding-left: 14px; border-left: 3px solid var(--line); }
