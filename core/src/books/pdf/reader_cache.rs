@@ -13,7 +13,7 @@ use std::{
 pub(super) const FILE: &str = "pdf-reader-v1.json";
 const PROOF: &str = "pdf_reader_checkpoint_v1";
 // Bump this and update dependencies/markers whenever the reader pipeline changes.
-const VERSION: u32 = 1;
+const VERSION: u32 = 2;
 const MAX_BYTES: usize = 16 * 1024 * 1024;
 
 #[derive(Clone, Debug, Serialize, Deserialize, PartialEq, Eq)]
@@ -64,6 +64,7 @@ impl Dependencies {
             TOC_FILE,
             reflow_migration::REFLOW_FILE,
             reflow_v8_migration::REFLOW_FILE,
+            polish_v9_migration::POLISH_FILE,
         ] {
             let p = root.join(name);
             // Missing files are part of the identity too: adding a previously
@@ -216,6 +217,7 @@ fn markers(value: &serde_json::Value) -> BTreeMap<String, serde_json::Value> {
         TOC_MARKER,
         reflow_migration::REFLOW_MARKER,
         reflow_v8_migration::REFLOW_MARKER,
+        polish_v9_migration::POLISH_MARKER,
     ]
     .into_iter()
     .filter_map(|key| value.get(key).map(|v| (key.into(), v.clone())))
@@ -249,7 +251,7 @@ pub(super) async fn load(
         || &record.dependencies != dependencies
         || record.markers != markers(&metadata)
         || record.snapshot.version != super::super::SNAPSHOT_VERSION
-        || record.snapshot.extractor != super::super::EXTENDED_REFLOW_EXTRACTOR
+        || record.snapshot.extractor != super::super::POLISH_V9_EXTRACTOR
         || record.snapshot.pages.is_empty()
         || record
             .snapshot
@@ -333,7 +335,7 @@ pub(super) async fn save(
         snapshot: Snapshot {
             version: original.version,
             fingerprint: original.fingerprint.clone(),
-            extractor: super::super::EXTENDED_REFLOW_EXTRACTOR.into(),
+            extractor: super::super::POLISH_V9_EXTRACTOR.into(),
             pages: loaded
                 .chapters
                 .iter()

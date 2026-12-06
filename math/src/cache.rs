@@ -9,7 +9,7 @@ use std::{
     time::SystemTime,
 };
 
-const VERSION: u32 = 1;
+const VERSION: u32 = 2;
 const MAX_RECORD: usize = 16 * 1024 * 1024;
 const MAX_PAGE: usize = 8 * 1024 * 1024;
 const MAX_FILES: usize = 32;

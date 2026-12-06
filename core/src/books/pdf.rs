@@ -24,6 +24,7 @@ pub(crate) mod cover;
 mod headings;
 mod lists;
 mod migration;
+mod polish_v9;
 mod reflow;
 mod reflow_v8;
 mod structure;
@@ -38,6 +39,7 @@ const LIST_EXTRACTOR: &str = "pdf_oxide-0.3.78/semantic-v5";
 const TOC_EXTRACTOR: &str = "pdf_oxide-0.3.78/semantic-v6";
 const REFLOW_EXTRACTOR: &str = "pdf_oxide-0.3.78/semantic-v7";
 const EXTENDED_REFLOW_EXTRACTOR: &str = "pdf_oxide-0.3.78/semantic-v8";
+const POLISH_V9_EXTRACTOR: &str = "pdf_oxide-0.3.78/semantic-v9";
 const NO_TEXT: &str = "PDF 没有可提取的文本层（可能是扫描件），请先进行 OCR 后重新导入";
 
 fn open(bytes: Vec<u8>) -> Result<PdfDocument, String> {
@@ -71,6 +73,41 @@ fn dictionary_text(doc: &PdfDocument, object: &Object, key: &str) -> Option<Stri
     (!text.is_empty()).then(|| text.to_owned())
 }
 
+fn xmp_metadata_author(doc: &PdfDocument) -> Option<String> {
+    let catalog = doc.catalog().ok()?;
+    let meta_ref = catalog.as_dict()?.get("Metadata")?;
+    let meta_obj = doc.resolve_object(meta_ref).ok()?;
+    let raw = meta_obj.decode_stream_data().ok()?;
+    let xml = String::from_utf8_lossy(&raw);
+    let creator_start = xml.find("<dc:creator")?;
+    let creator_end = xml[creator_start..].find("</dc:creator>")?;
+    let section = &xml[creator_start..creator_start + creator_end];
+    let mut authors = Vec::new();
+    let mut rest = section;
+    while let Some(li_start) = rest.find("<rdf:li") {
+        let after = &rest[li_start..];
+        let Some(gt) = after.find('>') else {
+            break;
+        };
+        let body = &after[gt + 1..];
+        let Some(li_end) = body.find("</rdf:li>") else {
+            break;
+        };
+        let item = body[..li_end]
+            .replace("&amp;", "&")
+            .replace("&lt;", "<")
+            .replace("&gt;", ">")
+            .replace("&quot;", "\"")
+            .replace("&apos;", "'");
+        let item = item.trim();
+        if !item.is_empty() {
+            authors.push(item.to_owned());
+        }
+        rest = &body[li_end + 9..];
+    }
+    (!authors.is_empty()).then(|| authors.join(", "))
+}
+
 pub fn parse_meta(path: &Path) -> Result<EpubMeta, String> {
     let doc = open(read_pdf(path)?)?;
     let info = doc.trailer().as_dict().and_then(|dict| dict.get("Info"));
@@ -82,11 +119,13 @@ pub fn parse_meta(path: &Path) -> Result<EpubMeta, String> {
                 .to_string_lossy()
                 .into_owned()
         });
+    let author = info
+        .and_then(|info| dictionary_text(&doc, info, "Author"))
+        .or_else(|| xmp_metadata_author(&doc))
+        .unwrap_or_default();
     Ok(EpubMeta {
         title,
-        author: info
-            .and_then(|info| dictionary_text(&doc, info, "Author"))
-            .unwrap_or_default(),
+        author,
         language: doc
             .catalog()
             .ok()
@@ -202,6 +241,7 @@ fn extract_with_assets(
         expand_ligatures: true,
         ..Default::default()
     };
+    let stats = polish_v9::DocumentStats::collect(&doc);
     let mut pages = Vec::with_capacity(count);
     let mut has_text = false;
     for page in 0..count {
@@ -220,7 +260,8 @@ fn extract_with_assets(
             let (html, _) = structure::repair(&doc, page, &html)?;
             let (html, _) = lists::repair(&doc, page, &html)?;
             let html = reflow::repair(&doc, page, &html)?.map_or(html, |fixed| fixed.html);
-            reflow_v8::repair(&doc, page, &html)?.map_or(html, |fixed| fixed.html)
+            let html = reflow_v8::repair(&doc, page, &html)?.map_or(html, |fixed| fixed.html);
+            polish_v9::repair(&doc, page, &html, &stats)?.map_or(html, |fixed| fixed.html)
         };
         let text = crate::vocab::annotate::rendered_text(&html);
         if text.chars().any(|c| !c.is_whitespace()) {
@@ -257,7 +298,7 @@ fn extract_with_assets(
     Ok(Snapshot {
         version: SNAPSHOT_VERSION,
         fingerprint,
-        extractor: EXTENDED_REFLOW_EXTRACTOR.into(),
+        extractor: POLISH_V9_EXTRACTOR.into(),
         pages,
         toc,
     })

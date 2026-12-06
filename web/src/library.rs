@@ -73,6 +73,8 @@ pub struct ReaderPage {
     pub book: BookShelfItem,
     pub title: String,
     pub chapter: usize,
+    pub prev_chapter: Option<usize>,
+    pub next_chapter: Option<usize>,
     pub total: usize,
     pub blocks: Vec<String>,
     pub toc: Vec<(String, usize, usize, Option<String>)>,
@@ -308,7 +310,10 @@ impl Library {
         };
         let (lexicon, known) = self.db.gloss_context(Some(id))?;
         let glosses = lexicon
-            .select(EnglishLevel::from_str(&preferences.english_level))
+            .select_for_domain(
+                EnglishLevel::from_str(&preferences.english_level),
+                content.domain,
+            )
             .into_iter()
             .map(|(lemma, gloss)| (lemma, content::escape(&gloss)))
             .collect();
@@ -333,10 +338,24 @@ impl Library {
                 ..Default::default()
             };
         }
+        let is_pdf = Path::new(&book.file_abs_path)
+            .extension()
+            .is_some_and(|e| e.eq_ignore_ascii_case("pdf"));
+        let is_blank = |idx: usize| -> bool {
+            is_pdf
+                && content.chapters.get(idx).is_some_and(|ch| {
+                    ch.text.iter().all(|t| t.trim().is_empty())
+                        && ch.blocks.iter().all(|b| !b.contains("<img"))
+                })
+        };
+        let prev_chapter = (0..chapter).rev().find(|&i| !is_blank(i));
+        let next_chapter = ((chapter + 1)..content.chapters.len()).find(|&i| !is_blank(i));
         Ok(Some(ReaderPage {
             book,
             title: selected.title.clone(),
             chapter,
+            prev_chapter,
+            next_chapter,
             total: content.chapters.len(),
             blocks,
             toc: content

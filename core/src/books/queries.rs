@@ -422,6 +422,57 @@ pub async fn mark_book_completed(pool: &SqlitePool, book_id: &str) -> Result<(),
     Ok(())
 }
 
+/// 清理孤立的书籍目录（例如导入过程中崩溃/强杀残留的 UUID 子目录）。
+/// 只删除合法 UUID 目录名、不在 `books` 表中、且修改时间早于 `min_age` 的目录，
+/// 避免误删用户文件或正在并发导入中的新目录。
+pub async fn cleanup_orphan_book_dirs_older_than(
+    pool: &SqlitePool,
+    data_dir: &Path,
+    min_age: std::time::Duration,
+) -> Result<usize, String> {
+    let books_dir = data_dir.join("books");
+    if !books_dir.is_dir() {
+        return Ok(0);
+    }
+    let rows: Vec<String> = sqlx::query_scalar("SELECT id FROM books")
+        .fetch_all(pool)
+        .await
+        .map_err(|e| format!("查询已有书籍 ID 失败: {e}"))?;
+    let known: std::collections::HashSet<String> = rows.into_iter().collect();
+    let entries = fs::read_dir(&books_dir).map_err(|e| format!("扫描 books 目录失败: {e}"))?;
+    let now = std::time::SystemTime::now();
+    let mut removed = 0usize;
+    for entry in entries.flatten() {
+        let path = entry.path();
+        if !path.is_dir() {
+            continue;
+        }
+        let Some(name) = path.file_name().and_then(|s| s.to_str()) else {
+            continue;
+        };
+        if uuid::Uuid::parse_str(name).is_err() || known.contains(name) {
+            continue;
+        }
+        if !min_age.is_zero() {
+            if let Ok(meta) = fs::metadata(&path) {
+                if let Ok(modified) = meta.modified() {
+                    if now.duration_since(modified).unwrap_or_default() < min_age {
+                        continue;
+                    }
+                }
+            }
+        }
+        if fs::remove_dir_all(&path).is_ok() {
+            removed += 1;
+        }
+    }
+    Ok(removed)
+}
+
+pub async fn cleanup_orphan_book_dirs(pool: &SqlitePool, data_dir: &Path) -> Result<usize, String> {
+    cleanup_orphan_book_dirs_older_than(pool, data_dir, std::time::Duration::from_secs(60)).await
+}
+
 /// 删除书籍：先删磁盘目录，再删 DB（外键级联清 status 等）。
 pub async fn delete_book(pool: &SqlitePool, data_dir: &Path, id: &str) -> Result<(), String> {
     let book_dir = data_dir.join("books").join(id);
@@ -1285,5 +1336,43 @@ mod library_mutation_tests {
     fn rename_rejects_blank_and_control_characters() {
         assert!(normalize_book_title("   ").is_err());
         assert!(normalize_book_title("bad\ntitle").is_err());
+    }
+
+    #[test]
+    fn cleanup_orphan_book_dirs_removes_only_untracked_uuid_directories() {
+        let (runtime, pool) = pool();
+        let tracked = uuid::Uuid::new_v4().to_string();
+        let orphan = uuid::Uuid::new_v4().to_string();
+        runtime
+            .block_on(
+                sqlx::query(
+                    "INSERT INTO books (id, title, author, file_path, created_at, updated_at)
+                     VALUES (?, 'Tracked', 'Author', 'book.pdf', 1, 1)",
+                )
+                .bind(&tracked)
+                .execute(&pool),
+            )
+            .unwrap();
+        let dir = std::env::temp_dir().join(format!("readwise-orphan-{}", uuid::Uuid::new_v4()));
+        let tracked_dir = dir.join("books").join(&tracked);
+        let orphan_dir = dir.join("books").join(&orphan);
+        let non_uuid_dir = dir.join("books").join("custom-notes");
+        fs::create_dir_all(&tracked_dir).unwrap();
+        fs::create_dir_all(&orphan_dir).unwrap();
+        fs::create_dir_all(&non_uuid_dir).unwrap();
+        fs::write(orphan_dir.join("book.pdf"), b"partial").unwrap();
+
+        let removed = runtime
+            .block_on(cleanup_orphan_book_dirs_older_than(
+                &pool,
+                &dir,
+                std::time::Duration::ZERO,
+            ))
+            .unwrap();
+        assert_eq!(removed, 1);
+        assert!(tracked_dir.is_dir());
+        assert!(!orphan_dir.exists());
+        assert!(non_uuid_dir.is_dir());
+        let _ = fs::remove_dir_all(&dir);
     }
 }

@@ -15,6 +15,7 @@ pub(super) fn opened(request_id: u64, id: &str) -> ReaderAction {
             glosses: HashMap::new(),
             lexicon: Default::default(),
             english_level: EnglishLevel::A1,
+            domain: None,
             known_words: HashSet::new(),
             toc: Vec::new(),
             highlights: HashMap::new(),

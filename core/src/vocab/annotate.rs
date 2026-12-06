@@ -32,10 +32,12 @@ pub fn annotate_html(
     // A caption is drawn as one centered text run. Ruby widgets would split
     // that run and center each fragment independently.
     let mut centered_caption = false;
+    let mut preceded_by_amp = false;
     let mut i = 0;
     while i < html.len() {
         let rest = &html[i..];
         if rest.starts_with('<') {
+            preceded_by_amp = false;
             let Some(gt_rel) = rest.find('>') else {
                 out.push_str(rest);
                 break;
@@ -70,7 +72,9 @@ pub fn annotate_html(
                 .filter(|p| *p <= 10)
                 .map(|p| p + 1)
                 .unwrap_or(1);
-            out.push_str(&rest[..end]);
+            let entity = &rest[..end];
+            preceded_by_amp = entity.eq_ignore_ascii_case("&amp;");
+            out.push_str(entity);
             i += end;
             continue;
         }
@@ -79,8 +83,9 @@ pub fn annotate_html(
         if code_depth > 0 || centered_caption {
             out.push_str(text);
         } else {
-            annotate_text(text, glosses, known, &mut out);
+            annotate_text(text, preceded_by_amp, glosses, known, &mut out);
         }
+        preceded_by_amp = false;
         i += text_end;
     }
     out
@@ -288,12 +293,58 @@ fn is_dot_abbreviation(word: &str, followed_by_dot: bool) -> bool {
     ABBREVS.iter().any(|abbr| word.eq_ignore_ascii_case(abbr))
 }
 
+fn is_camel_case_identifier(word: &str) -> bool {
+    let mut seen_lower = false;
+    for b in word.bytes() {
+        if b.is_ascii_lowercase() {
+            seen_lower = true;
+        } else if b.is_ascii_uppercase() && seen_lower {
+            return true;
+        }
+    }
+    false
+}
+
+fn is_code_like_context(text: &str, start: usize, end: usize) -> bool {
+    let bytes = text.as_bytes();
+    let prev = start.checked_sub(1).and_then(|i| bytes.get(i).copied());
+    let next = bytes.get(end).copied();
+    if matches!(
+        prev,
+        Some(b'_' | b'/' | b'@' | b'$' | b'&' | b'0'..=b'9')
+    ) || matches!(next, Some(b'_' | b'/' | b'(' | b'0'..=b'9'))
+    {
+        return true;
+    }
+    // Rust path `foo::bar` or macro `vec!(...)` / `vec![...]`
+    if prev == Some(b':') && start >= 2 && bytes[start - 2] == b':' {
+        return true;
+    }
+    if next == Some(b':') && bytes.get(end + 1) == Some(&b':') {
+        return true;
+    }
+    if next == Some(b'!') && matches!(bytes.get(end + 1), Some(b'(' | b'[' | b'{')) {
+        return true;
+    }
+    // File extension or member access without spaces: `foo.rs`, `self.iter`, `Cargo.toml`
+    if prev == Some(b'.') && start >= 2 && bytes[start - 2].is_ascii_alphanumeric() {
+        return true;
+    }
+    if next == Some(b'.') && bytes.get(end + 1).is_some_and(u8::is_ascii_lowercase) {
+        return true;
+    }
+    false
+}
+
 fn lookup_word_gloss<'a>(
     word: &str,
     glosses: &'a HashMap<String, String>,
     known: &HashSet<String>,
 ) -> Option<&'a str> {
-    if word.len() < 2 || is_short_all_caps_acronym(word) {
+    if word.len() < 2
+        || is_short_all_caps_acronym(word)
+        || is_camel_case_identifier(word)
+    {
         return None;
     }
     let normalized = normalize_token(word);
@@ -329,6 +380,7 @@ fn push_ruby(out: &mut String, word: &str, gloss: &str) {
 /// 纯文本段分词与注音（词形：字母开头，可含 '’-）。
 fn annotate_text(
     text: &str,
+    preceded_by_amp: bool,
     glosses: &HashMap<String, String>,
     known: &HashSet<String>,
     out: &mut String,
@@ -354,7 +406,10 @@ fn annotate_text(
         }
         let word_end = start + word.len();
         let followed_by_dot = text.as_bytes().get(word_end) == Some(&b'.');
-        if is_dot_abbreviation(word, followed_by_dot) {
+        if is_dot_abbreviation(word, followed_by_dot)
+            || (start == 0 && preceded_by_amp)
+            || is_code_like_context(text, start, word_end)
+        {
             continue;
         }
         if let Some(gloss) = lookup_word_gloss(word, glosses, known) {
@@ -949,5 +1004,26 @@ mod tests {
             annotated.contains("<a href=\"ch01.xhtml#mutexes\">Locking: Mutexes and RwLocks</a>")
         );
         assert!(annotated.contains("then <ruby>mutexes\u{e000}互斥体</ruby>"));
+    }
+
+    #[test]
+    fn skips_code_identifiers_paths_and_camel_case_outside_code_tags() {
+        let glosses = HashMap::from([
+            ("str".to_string(), "弦".to_string()),
+            ("vec".to_string(), "向量".to_string()),
+            ("eval".to_string(), "评估".to_string()),
+            ("react".to_string(), "反应".to_string()),
+            ("solitude".to_string(), "孤独".to_string()),
+        ]);
+        let out = annotate_html(
+            "<p>Use &amp;str, std::vec, eval(), my_eval, ReAct, Cargo.eval and solitude.</p>",
+            &glosses,
+            &HashSet::new(),
+        );
+        assert!(!out.contains("<ruby>str"), "{out}");
+        assert!(!out.contains("<ruby>vec"), "{out}");
+        assert!(!out.contains("<ruby>eval"), "{out}");
+        assert!(!out.contains("<ruby>ReAct"), "{out}");
+        assert!(out.contains("<ruby>solitude\u{E000}孤独</ruby>"), "{out}");
     }
 }

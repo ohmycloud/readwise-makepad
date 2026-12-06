@@ -14,6 +14,8 @@ const FILE: &str = "pdf-headings-v2.json";
 const MARKER: &str = "pdf_heading_projection_v2";
 const PACK: i64 = 1_000_000;
 
+#[path = "polish_v9_migration.rs"]
+mod polish_v9_migration;
 #[path = "reader_cache.rs"]
 mod reader_cache;
 pub(crate) use reader_cache::reader_identity;
@@ -78,7 +80,7 @@ pub(crate) async fn load_reader_pages(
     }
     let source = ReaderSource::new(path);
     reader_cache::validate_original(pool, book_id, path, &source).await?;
-    let loaded = reflow_v8_migration::load_reader_pages(pool, book_id, path, &source).await?;
+    let loaded = polish_v9_migration::load_reader_pages(pool, book_id, path, &source).await?;
     if let (Some(dependencies), Ok((_, original))) = (dependencies.as_ref(), source.original()) {
         if let Err(error) =
             reader_cache::save(pool, book_id, path, dependencies, original, &loaded).await
@@ -130,6 +132,10 @@ impl Projection {
             let new = super::super::epub_meta::split_blocks(new);
             if old.len() != map.len() {
                 return Err(invalid());
+            }
+            if self.snapshot.extractor == super::POLISH_V9_EXTRACTOR {
+                self.validate_polish_page(page, &old, &new, &original.pages[page], &self.snapshot.pages[page])?;
+                continue;
             }
             if matches!(
                 self.snapshot.extractor.as_str(),
@@ -338,6 +344,88 @@ impl Projection {
         Ok(())
     }
 
+    /// v9 may drop running footers/empty blocks, clean soft/hard hyphens, split
+    /// multi-paragraph blobs, and reconstruct monospace code blocks. Offsets
+    /// are monotonic packed `(new_block, new_byte)` char boundaries.
+    fn validate_polish_page(
+        &self,
+        page: usize,
+        old: &[String],
+        new: &[String],
+        old_raw: &str,
+        new_raw: &str,
+    ) -> Result<(), String> {
+        let invalid = || "PDF 排版修复字形坐标不一致，原标注保持不变".to_string();
+        let map = &self.maps[page];
+        let has_packed = map.iter().any(|t| t.offsets.is_some());
+        if !has_packed {
+            if old_raw != new_raw
+                || map.iter().zip(old).enumerate().any(|(block, (target, html))| {
+                    target.block != block
+                        || target.prefix != 0
+                        || target.layout_changed
+                        || target.offsets.is_some()
+                        || target.old_len != crate::vocab::annotate::rendered_text(html).len()
+                })
+            {
+                return Err(invalid());
+            }
+            return Ok(());
+        }
+        let target: Vec<_> = new
+            .iter()
+            .map(|b| crate::vocab::annotate::rendered_text(b))
+            .collect();
+        if target.is_empty() {
+            return Err(invalid());
+        }
+        for (block, html) in old.iter().enumerate() {
+            let text = crate::vocab::annotate::rendered_text(html);
+            let m = &map[block];
+            let offsets = m.offsets.as_ref().ok_or_else(invalid)?;
+            if m.old_len != text.len()
+                || offsets.len() != text.len() + 1
+                || offsets.windows(2).any(|w| w[0] > w[1])
+                || self.point(page, block, 0)? != (m.block, m.prefix)
+            {
+                return Err(invalid());
+            }
+            for (byte, _) in text.char_indices() {
+                let (nb, np) = self.point(page, block, byte)?;
+                let out = target.get(nb).ok_or_else(invalid)?;
+                if !out.is_char_boundary(np) {
+                    return Err(invalid());
+                }
+            }
+            let (nb, np) = self.point(page, block, text.len())?;
+            if !target.get(nb).is_some_and(|s| s.is_char_boundary(np)) {
+                return Err(invalid());
+            }
+        }
+        Ok(())
+    }
+
+    fn polish_range(&self, chapter: usize, start: i64, end: i64) -> Result<(i64, i64), String> {
+        let s_block = (start / PACK) as usize;
+        let s_byte = (start % PACK) as usize;
+        let e_block = (end / PACK) as usize;
+        let e_byte = (end % PACK) as usize;
+        let (nb_s, np_s) = self.point(chapter, s_block, s_byte)?;
+        let (nb_e, np_e) = self.point(chapter, e_block, e_byte)?;
+        let (from, to) = if (nb_s, np_s) <= (nb_e, np_e) {
+            ((nb_s, np_s), (nb_e, np_e))
+        } else {
+            ((nb_e, np_e), (nb_s, np_s))
+        };
+        if from.1 >= PACK as usize || to.1 >= PACK as usize {
+            return Err("PDF 排版修复超出高亮坐标范围，原标注保持不变".into());
+        }
+        Ok((
+            from.0 as i64 * PACK + from.1 as i64,
+            to.0 as i64 * PACK + to.1 as i64,
+        ))
+    }
+
     fn reordered_range(&self, chapter: usize, start: i64, end: i64) -> Result<(i64, i64), String> {
         let invalid = || "PDF 文本重排无法保持此高亮的连续范围，原标注保持不变".to_string();
         let source = self
@@ -417,7 +505,9 @@ impl Projection {
             .map_or(target.prefix + byte, |map| map[byte]);
         if matches!(
             self.snapshot.extractor.as_str(),
-            super::REFLOW_EXTRACTOR | super::EXTENDED_REFLOW_EXTRACTOR
+            super::REFLOW_EXTRACTOR
+                | super::EXTENDED_REFLOW_EXTRACTOR
+                | super::POLISH_V9_EXTRACTOR
         ) && target.offsets.is_some()
         {
             return Ok((
@@ -620,6 +710,12 @@ async fn apply_projection(
                             if end
                                 && old_byte > 0
                                 && projection.maps[chapter][old_block].old_len > 0
+                                && !matches!(
+                                    projection.snapshot.extractor.as_str(),
+                                    super::REFLOW_EXTRACTOR
+                                        | super::EXTENDED_REFLOW_EXTRACTOR
+                                        | super::POLISH_V9_EXTRACTOR
+                                )
                             {
                                 if let Some(offsets) =
                                     projection.maps[chapter][old_block].offsets.as_ref()
@@ -643,6 +739,12 @@ async fn apply_projection(
                     (chapter, raw_start, raw_end)
                 {
                     if start >= 0
+                        && end >= 0
+                        && projection.snapshot.extractor == super::POLISH_V9_EXTRACTOR
+                    {
+                        let (start, end) = projection.polish_range(chapter, start, end)?;
+                        (Some(start), Some(end))
+                    } else if start >= 0
                         && end >= 0
                         && projection
                             .source_texts

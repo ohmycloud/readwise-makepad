@@ -3683,6 +3683,7 @@ struct OpenBook {
     glosses: HashMap<String, String>,
     lexicon: readwise_core::vocab::reader_lexicon::ReaderLexicon,
     english_level: EnglishLevel,
+    domain: Option<&'static str>,
     known_words: HashSet<String>,
     /// EPUB navigation entries, including anchors within a spine document.
     toc: Vec<readwise_core::books::epub_meta::TocEntry>,
@@ -3705,7 +3706,7 @@ impl OpenBook {
             return false;
         }
         self.english_level = level;
-        self.glosses = self.lexicon.select(level);
+        self.glosses = self.lexicon.select_for_domain(level, self.domain);
         // A deliberate level switch changes annotation geometry. This is NOT
         // the mark-known path, which retains every visited chapter's ruby slots.
         self.glossed_chapter_chunks.fill(None);
@@ -3936,6 +3937,7 @@ mod lazy_gloss_tests {
             ]),
             lexicon: Default::default(),
             english_level: EnglishLevel::A1,
+            domain: None,
             known_words: HashSet::new(),
             toc: Vec::new(),
             highlights: HashMap::new(),
@@ -5232,7 +5234,10 @@ fn prepare_open_book(item: ShelfItem, request_id: u64) -> Result<reader_prepare:
         return Err("Open request superseded".into());
     }
     let english_level = *ENGLISH_LEVEL.read().unwrap();
-    let glosses = lexicon.select(english_level);
+    let domain = readwise_core::vocab::dictionary::detect_dominant_domain(
+        chapters.iter().map(String::as_str),
+    );
+    let glosses = lexicon.select_for_domain(english_level, domain);
     let mut math = crate::reader_math::BookMath::new(&item.file_path, &item.id, request_id);
     if let Some(raw) = chapters.get(resume.chapter) {
         math.prepare_initial(resume.chapter, raw);
@@ -5250,6 +5255,7 @@ fn prepare_open_book(item: ShelfItem, request_id: u64) -> Result<reader_prepare:
         glosses,
         lexicon,
         english_level,
+        domain,
         known_words,
         highlights,
     };
@@ -5346,6 +5352,7 @@ mod highlight_overlap_tests {
             glosses: HashMap::new(),
             lexicon: Default::default(),
             english_level: EnglishLevel::A1,
+            domain: None,
             known_words: HashSet::new(),
             toc: Vec::new(),
             highlights: HashMap::from([(
@@ -7281,7 +7288,7 @@ script_mod! {
         editor +: {
             width: Fill
             height: Fit
-            word_wrap: false
+            word_wrap: true
             show_gutter: false
             // Keep horizontal scrolling active without painting its handle.
             scroll_bars +: {scroll_bar_x +: {bar_size: 0.0}}
@@ -12343,6 +12350,10 @@ impl ChapterList {
         } else {
             current_range
         };
+        let narrow_viewport = {
+            let w = cx.turtle().inner_rect().size.x;
+            w > 0.0 && w < 520.0
+        };
         let mut code_cache_changed = false;
         if let Some(code_text) = code_text {
             let code_view = item.widget(cx, ids!(code_view));
@@ -12384,7 +12395,11 @@ impl ChapterList {
                     bottom: gap,
                     ..Inset::default()
                 };
-                inner.text_flow.font_size = reader_font_size;
+                inner.text_flow.font_size = if is_table && narrow_viewport {
+                    (reader_font_size * 0.85).max(10.5)
+                } else {
+                    reader_font_size
+                };
                 inner.text_flow.font_color = reader_text_color;
                 inner.text_flow.draw_text.color = reader_text_color;
                 // TextFlow still computes the authoritative rich-text
@@ -12410,7 +12425,7 @@ impl ChapterList {
                 inner.text_flow.text_style_fixed.line_spacing = line_spacing;
                 let letter_spacing = *READER_CHARACTER_SPACING.read().unwrap();
                 let word_spacing = *READER_WORD_SPACING.read().unwrap();
-                let justify = *READER_JUSTIFY_TEXT.read().unwrap();
+                let justify = !is_table && *READER_JUSTIFY_TEXT.read().unwrap();
                 let flow = &mut inner.text_flow;
                 for style in [
                     &mut flow.text_style_normal,
@@ -20006,6 +20021,9 @@ impl App {
         ) else {
             return;
         };
+        let target = self
+            .adjacent_nonblank_chapter(self.chapter_idx, turn.forward)
+            .unwrap_or(target);
         self.set_chapter_at(
             cx,
             target,
@@ -20156,6 +20174,24 @@ impl App {
         chapter_list.redraw(cx);
     }
 
+    fn adjacent_nonblank_chapter(&self, from: usize, forward: bool) -> Option<usize> {
+        let guard = CURRENT_BOOK.read().unwrap();
+        let book = guard.as_ref()?;
+        let is_blank = |i: usize| {
+            let path = book
+                .chapter_paths
+                .get(i)
+                .map(String::as_str)
+                .unwrap_or_default();
+            readwise_core::books::epub_meta::is_blank_pdf_page_html(path, &book.chapters[i])
+        };
+        if forward {
+            ((from + 1)..book.chapters.len()).find(|&i| !is_blank(i))
+        } else {
+            (0..from).rev().find(|&i| !is_blank(i))
+        }
+    }
+
     fn set_chapter(&mut self, cx: &mut Cx, idx: usize) {
         self.set_chapter_at(cx, idx, 0, 0.0, true);
     }
@@ -20279,9 +20315,11 @@ impl App {
             if !turned && CURRENT_BOOK.read().unwrap().is_some() {
                 let previous_chapter = self.chapter_idx;
                 if down {
-                    self.set_chapter(cx, self.chapter_idx + 1);
-                } else if self.chapter_idx > 0 {
-                    self.set_chapter_at(cx, self.chapter_idx - 1, usize::MAX, 0.0, true);
+                    if let Some(idx) = self.adjacent_nonblank_chapter(self.chapter_idx, true) {
+                        self.set_chapter(cx, idx);
+                    }
+                } else if let Some(idx) = self.adjacent_nonblank_chapter(self.chapter_idx, false) {
+                    self.set_chapter_at(cx, idx, usize::MAX, 0.0, true);
                 }
                 if self.chapter_idx != previous_chapter && !selecting {
                     if let Some(mut reader) = chapter_widget.borrow_mut::<ChapterList>() {
@@ -20302,15 +20340,15 @@ impl App {
         let distance = (list.area().rect(cx).size.y * 0.85).max(1.0);
         if down {
             if list.is_at_end() {
-                let idx = self.chapter_idx + 1;
-                self.set_chapter(cx, idx);
+                if let Some(idx) = self.adjacent_nonblank_chapter(self.chapter_idx, true) {
+                    self.set_chapter(cx, idx);
+                }
             } else {
                 list.set_first_id_and_scroll(first, scroll - distance);
                 self.ui.redraw(cx);
             }
         } else if first == 0 && scroll >= -0.5 {
-            if self.chapter_idx > 0 {
-                let idx = self.chapter_idx - 1;
+            if let Some(idx) = self.adjacent_nonblank_chapter(self.chapter_idx, false) {
                 self.set_chapter_at(cx, idx, usize::MAX, 0.0, true);
             }
         } else {
@@ -20348,12 +20386,12 @@ impl App {
             KeyCode::Space | KeyCode::PageDown => self.page_scroll(cx, true),
             KeyCode::PageUp => self.page_scroll(cx, false),
             KeyCode::ArrowRight if shift => {
-                let idx = self.chapter_idx + 1;
-                self.set_chapter(cx, idx);
+                if let Some(idx) = self.adjacent_nonblank_chapter(self.chapter_idx, true) {
+                    self.set_chapter(cx, idx);
+                }
             }
             KeyCode::ArrowLeft if shift => {
-                if self.chapter_idx > 0 {
-                    let idx = self.chapter_idx - 1;
+                if let Some(idx) = self.adjacent_nonblank_chapter(self.chapter_idx, false) {
                     self.set_chapter(cx, idx);
                 }
             }

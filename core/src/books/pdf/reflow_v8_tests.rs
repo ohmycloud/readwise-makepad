@@ -270,7 +270,7 @@ fn fresh_v8_imports_keep_file_boundaries_and_use_original_character_positions() 
         "Courier",
     );
     let snapshot = super::super::extract(bytes, "test".into()).unwrap();
-    assert_eq!(snapshot.extractor, super::super::EXTENDED_REFLOW_EXTRACTOR);
+    assert_eq!(snapshot.extractor, super::super::POLISH_V9_EXTRACTOR);
     let blocks = split_blocks(&snapshot.pages[0]);
     assert_eq!(blocks.len(), 2, "{}", snapshot.pages[0]);
     assert_eq!(

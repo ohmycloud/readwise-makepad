@@ -53,15 +53,27 @@ impl Bounds {
     }
 }
 #[derive(Debug)]
+enum RegionKind {
+    Rotated,
+    Horizontal { label_spans: Vec<String> },
+}
+
+#[derive(Debug)]
 struct Region {
     bounds: Bounds,
     media: (f32, f32),
+    kind: RegionKind,
 }
 
 fn rotated(c: &TextChar) -> bool {
     (c.rotation_degrees.abs() - 90.).abs() < 1.
 }
+
 fn figure_region(doc: &PdfDocument, page: usize) -> Option<Region> {
+    rotated_figure_region(doc, page).or_else(|| horizontal_figure_region(doc, page))
+}
+
+fn rotated_figure_region(doc: &PdfDocument, page: usize) -> Option<Region> {
     // Unsupported transforms must not silently fall back to a whole-page image.
     if doc.get_page_rotation(page).ok()? != 0 {
         return None;
@@ -193,7 +205,320 @@ fn figure_region(doc: &PdfDocument, page: usize) -> Option<Region> {
     Some(Region {
         bounds,
         media: (w, h),
+        kind: RegionKind::Rotated,
     })
+}
+
+fn starts_figure_caption(line: &str) -> bool {
+    let t = line.trim().replace('\u{a0}', " ");
+    // CJK captions: "图 1.2", "图1-3", "圖 2", "図 3"
+    for cjk in ["图", "圖", "図"] {
+        if let Some(rest) = t.strip_prefix(cjk) {
+            if rest.trim_start().chars().next().is_some_and(|c| c.is_ascii_digit()) {
+                return true;
+            }
+        }
+    }
+    let lower = t.to_ascii_lowercase();
+    for prefix in [
+        "figure ",
+        "fig. ",
+        "fig ",
+        "diagram ",
+        "chart ",
+        "abb. ",
+        "abbildung ",
+        "figura ",
+        "schéma ",
+        "schema ",
+    ] {
+        if let Some(rest) = lower.strip_prefix(prefix) {
+            if rest.trim_start().chars().next().is_some_and(|c| c.is_ascii_digit()) {
+                return true;
+            }
+        }
+    }
+    false
+}
+
+/// Detect horizontal vector diagrams (flowcharts, architecture boxes, loops)
+/// either paired with a multilingual caption (below or above) or as a standalone
+/// 2D vector graphic cluster with clear whitespace separation from prose.
+/// Ordinary prose pages exit quickly without parsing vector paths.
+fn horizontal_figure_region(doc: &PdfDocument, page: usize) -> Option<Region> {
+    if doc.get_page_rotation(page).ok()? != 0 {
+        return None;
+    }
+    let (x, y, w, h) = doc.get_page_media_box(page).ok()?;
+    if x != 0. || y != 0. || !w.is_finite() || !h.is_finite() || w <= 0. || h <= 0. {
+        return None;
+    }
+    let spans = doc.extract_spans(page).ok()?;
+    if spans.is_empty() || spans.len() > 5000 {
+        return None;
+    }
+    let mut h_spans: Vec<usize> = (0..spans.len())
+        .filter(|&i| {
+            let s = &spans[i];
+            s.rotation_degrees.abs() < 0.1
+                && !s.text.trim().is_empty()
+                && [s.bbox.x, s.bbox.y, s.bbox.width, s.font_size]
+                    .iter()
+                    .all(|v| v.is_finite())
+                && s.font_size > 0.5
+        })
+        .collect();
+    if h_spans.is_empty() {
+        return None;
+    }
+    h_spans.sort_by(|&a, &b| {
+        spans[b]
+            .bbox
+            .y
+            .total_cmp(&spans[a].bbox.y)
+            .then_with(|| spans[a].bbox.x.total_cmp(&spans[b].bbox.x))
+    });
+    let mut lines: Vec<(f32, f32, String)> = Vec::new(); // (y, max_sz, text)
+    for &idx in &h_spans {
+        let s = &spans[idx];
+        let joined = if let Some(last) = lines.last_mut() {
+            if (last.0 - s.bbox.y).abs() <= last.1.max(s.font_size) * 0.45 {
+                if !last.2.ends_with(' ') && !s.text.starts_with(' ') {
+                    last.2.push(' ');
+                }
+                last.2.push_str(&s.text);
+                last.1 = last.1.max(s.font_size);
+                true
+            } else {
+                false
+            }
+        } else {
+            false
+        };
+        if !joined {
+            lines.push((s.bbox.y, s.font_size, s.text.clone()));
+        }
+    }
+    let captions: Vec<(f32, f32)> = lines
+        .iter()
+        .filter(|(_, _, text)| starts_figure_caption(text))
+        .map(|(ly, sz, _)| (*ly - sz * 0.35, *ly + sz * 1.05))
+        .collect();
+    let short_span_count = h_spans
+        .iter()
+        .filter(|&&i| spans[i].bbox.width < w * 0.45 && spans[i].text.trim().len() >= 2)
+        .count();
+    if captions.is_empty() && short_span_count < 3 {
+        return None;
+    }
+
+    let paths = doc.extract_paths(page).ok()?;
+    if !(5..=20_000).contains(&paths.len()) {
+        return None;
+    }
+    let mut valid: Vec<(Bounds, bool)> = paths
+        .iter()
+        .filter(|p| {
+            [
+                p.bbox.x,
+                p.bbox.y,
+                p.bbox.width,
+                p.bbox.height,
+                p.stroke_width,
+            ]
+            .iter()
+            .all(|n| n.is_finite())
+                && (p.fill_color.is_some() || p.stroke_color.is_some())
+                && (p.bbox.width.abs() > 2. || p.bbox.height.abs() > 2.)
+                && !(p.bbox.width.abs() > w * 0.92 && p.bbox.height.abs() > h * 0.85)
+        })
+        .map(|p| {
+            let pad = if p.stroke_color.is_some() {
+                p.stroke_width.abs() * 0.5
+            } else {
+                0.
+            };
+            let is_2d = p.bbox.width.abs() > 4.0 && p.bbox.height.abs() > 4.0;
+            let bounds = Bounds {
+                left: p.bbox.x.min(p.bbox.x + p.bbox.width),
+                bottom: p.bbox.y.min(p.bbox.y + p.bbox.height),
+                right: p.bbox.x.max(p.bbox.x + p.bbox.width),
+                top: p.bbox.y.max(p.bbox.y + p.bbox.height),
+            }
+            .padded(pad);
+            (bounds, is_2d || p.fill_color.is_some())
+        })
+        .collect();
+    if valid.len() < 5 {
+        return None;
+    }
+
+    let mut size_hist: HashMap<i32, usize> = HashMap::new();
+    for &idx in &h_spans {
+        let s = &spans[idx];
+        let chars = s.text.trim().chars().count();
+        if chars >= 16 {
+            *size_hist
+                .entry((s.font_size * 2.0).round() as i32)
+                .or_default() += chars;
+        }
+    }
+    let body_font_size = size_hist
+        .into_iter()
+        .max_by_key(|&(_, weight)| weight)
+        .map(|(b, _)| b as f32 / 2.0)
+        .unwrap_or(11.0);
+
+    // Cluster vector paths vertically (within 28pt gap).
+    valid.sort_by(|a, b| a.0.bottom.total_cmp(&b.0.bottom));
+    let mut clusters: Vec<(Bounds, usize, usize)> = Vec::new(); // (bounds, count, shapes_2d)
+    for (b, is_shape) in valid {
+        if let Some((cb, count, shapes)) = clusters.last_mut() {
+            if b.bottom <= cb.top + 28.0 {
+                cb.include(b);
+                *count += 1;
+                *shapes += usize::from(is_shape);
+                continue;
+            }
+        }
+        clusters.push((b, 1, usize::from(is_shape)));
+    }
+
+    // Build ordered candidate (cluster, floor_y, ceiling_y):
+    // 1) Clusters directly above a caption; 2) clusters directly below a caption;
+    // 3) standalone 2D vector diagram clusters without captions.
+    let mut candidates: Vec<(Bounds, f32, f32)> = Vec::new();
+    for &(cap_bottom, cap_top) in &captions {
+        if let Some((cb, _, _)) = clusters
+            .iter()
+            .filter(|(cb, count, _)| {
+                *count >= 5
+                    && cb.bottom >= cap_top - 6.0
+                    && cb.bottom - cap_top <= 80.0
+                    && (cb.right - cb.left) >= 50.0
+                    && (cb.top - cb.bottom) >= 30.0
+            })
+            .min_by(|a, b| a.0.bottom.total_cmp(&b.0.bottom))
+        {
+            candidates.push((*cb, cap_top + 1.0, h));
+        }
+        if let Some((cb, _, _)) = clusters
+            .iter()
+            .filter(|(cb, count, _)| {
+                *count >= 5
+                    && cb.top <= cap_bottom + 6.0
+                    && cap_bottom - cb.top <= 80.0
+                    && (cb.right - cb.left) >= 50.0
+                    && (cb.top - cb.bottom) >= 30.0
+            })
+            .max_by(|a, b| a.0.top.total_cmp(&b.0.top))
+        {
+            candidates.push((*cb, 0.0, cap_bottom - 1.0));
+        }
+    }
+    if candidates.is_empty() {
+        for &(cb, count, shapes_2d) in &clusters {
+            if count >= 8
+                && shapes_2d >= 2
+                && (cb.right - cb.left) >= 80.0
+                && (cb.top - cb.bottom) >= 45.0
+            {
+                candidates.push((cb, 0.0, h));
+            }
+        }
+    }
+
+    for (cluster, floor_y, ceil_y) in candidates {
+        let mut seed = cluster;
+        let mut inside_indices = Vec::new();
+        for &idx in &h_spans {
+            let s = &spans[idx];
+            let sb = Bounds {
+                left: s.bbox.x,
+                right: s.bbox.x + s.bbox.width.max(0.0),
+                bottom: s.bbox.y - s.font_size * 0.3,
+                top: s.bbox.y + s.font_size * 1.05,
+            };
+            if sb.top <= floor_y || sb.bottom >= ceil_y {
+                continue;
+            }
+            let in_y = sb.bottom >= cluster.bottom - 10.0 && sb.top <= cluster.top + 10.0;
+            let near_x = sb.left >= cluster.left - 65.0 && sb.right <= cluster.right + 65.0;
+            let near_y_small = sb.bottom >= floor_y + 1.0
+                && sb.top <= ceil_y - 1.0
+                && sb.bottom >= cluster.bottom - 16.0
+                && sb.top <= cluster.top + 18.0
+                && s.font_size < body_font_size * 0.85
+                && s.bbox.width < w * 0.72;
+            if ((in_y && near_x) || near_y_small) && s.bbox.width < w * 0.72 {
+                inside_indices.push(idx);
+                seed.include(sb);
+            }
+        }
+        if inside_indices.len() < 2 {
+            continue;
+        }
+        let inside_set: std::collections::HashSet<usize> = inside_indices.iter().copied().collect();
+        let mut corridor = Bounds {
+            left: 0.,
+            bottom: floor_y,
+            right: w,
+            top: ceil_y,
+        };
+        let mut overlap = false;
+        for &idx in &h_spans {
+            if inside_set.contains(&idx) {
+                continue;
+            }
+            let s = &spans[idx];
+            let b = Bounds {
+                left: s.bbox.x,
+                right: s.bbox.x + s.bbox.width.max(0.0),
+                bottom: s.bbox.y - s.font_size * 0.3,
+                top: s.bbox.y + s.font_size * 1.05,
+            };
+            if b.bottom > seed.top {
+                corridor.top = corridor.top.min(b.bottom - 1.5);
+            } else if b.top < seed.bottom {
+                corridor.bottom = corridor.bottom.max(b.top + 1.5);
+            } else if b.right < seed.left {
+                corridor.left = corridor.left.max(b.right + 1.5);
+            } else if b.left > seed.right {
+                corridor.right = corridor.right.min(b.left - 1.5);
+            } else {
+                overlap = true;
+                break;
+            }
+        }
+        if overlap {
+            continue;
+        }
+        let bounds = seed.padded(3.0);
+        let bounds = Bounds {
+            left: bounds.left.max(corridor.left),
+            bottom: bounds.bottom.max(corridor.bottom),
+            right: bounds.right.min(corridor.right),
+            top: bounds.top.min(corridor.top),
+        };
+        if bounds.left >= seed.left
+            || bounds.right <= seed.right
+            || bounds.bottom >= seed.bottom
+            || bounds.top <= seed.top
+        {
+            continue;
+        }
+        let label_spans: Vec<String> = inside_indices
+            .into_iter()
+            .map(|idx| spans[idx].text.trim().to_string())
+            .filter(|t| !t.is_empty())
+            .collect();
+        return Some(Region {
+            bounds,
+            media: (w, h),
+            kind: RegionKind::Horizontal { label_spans },
+        });
+    }
+    None
 }
 
 fn expand(c: char) -> String {
@@ -409,6 +734,137 @@ fn raster(path: &Path, page: usize, region: &Region) -> Option<(Vec<u8>, u16, u1
     .flatten()
 }
 
+fn inside_region_ranges(
+    label_spans: &[String],
+    texts: &[String],
+) -> Option<Vec<Vec<Range<usize>>>> {
+    let caption_block = texts
+        .iter()
+        .position(|t| starts_figure_caption(t))
+        .unwrap_or(texts.len());
+    let sources = texts
+        .iter()
+        .map(|text| {
+            let mut normalized = String::new();
+            let mut positions = Vec::new();
+            for (start, c) in text.char_indices().filter(|(_, c)| !c.is_whitespace()) {
+                for ch in expand(c).chars() {
+                    positions.push((normalized.len(), start, start + c.len_utf8()));
+                    normalized.push(ch);
+                }
+            }
+            (normalized, positions)
+        })
+        .collect::<Vec<_>>();
+
+    // Score each candidate block (excluding the Figure caption block itself) by
+    // how much of its non-whitespace text is explained by diagram label spans.
+    let mut marked = texts
+        .iter()
+        .map(|t| vec![false; t.len()])
+        .collect::<Vec<_>>();
+    let mut matched_spans = 0usize;
+    for label in label_spans {
+        let wanted = normalized(label);
+        if wanted.is_empty() {
+            continue;
+        }
+        let mut candidates: Vec<(usize, usize, usize)> = Vec::new();
+        for (block, (source, positions)) in sources.iter().enumerate() {
+            if block == caption_block || starts_figure_caption(&texts[block]) {
+                continue;
+            }
+            for (at, _) in source.match_indices(&wanted) {
+                let end = at + wanted.len();
+                let Some((_, start, _)) = positions.iter().find(|p| p.0 == at) else {
+                    continue;
+                };
+                let Some((_, _, finish)) = positions.iter().rev().find(|p| p.0 < end) else {
+                    continue;
+                };
+                let text = &texts[block];
+                let before = text[..*start].chars().next_back();
+                let after = text[*finish..].chars().next();
+                if wanted.chars().next()?.is_alphanumeric()
+                    && before.is_some_and(char::is_alphanumeric)
+                    || wanted.chars().next_back()?.is_alphanumeric()
+                        && after.is_some_and(char::is_alphanumeric)
+                {
+                    continue;
+                }
+                if marked[block][*start..*finish].iter().any(|&b| b) {
+                    continue;
+                }
+                candidates.push((block, *start, *finish));
+            }
+        }
+        // Prefer candidates closest to (and before) the caption block, and shorter non-prose blocks.
+        candidates.sort_by_key(|&(block, _, _)| {
+            let after_caption = usize::from(block > caption_block);
+            let dist = block.abs_diff(caption_block);
+            let prose_like = usize::from(texts[block].contains(". ") && texts[block].len() > 260);
+            (prose_like, after_caption, dist, texts[block].len())
+        });
+        if let Some(&(block, start, finish)) = candidates.first() {
+            // Do not carve a short 1-word label out of a long unrelated prose paragraph.
+            if texts[block].contains(". ") && texts[block].len() > 260 && wanted.len() < 12 {
+                continue;
+            }
+            marked[block][start..finish].fill(true);
+            matched_spans += 1;
+        }
+    }
+    if matched_spans * 2 < label_spans.len().max(2) {
+        return None;
+    }
+
+    // Merge whitespace gaps between marked label spans within the same block.
+    let mut ranges = Vec::with_capacity(texts.len());
+    for (text, marks) in texts.iter().zip(&mut marked) {
+        // Fill whitespace between two marked bytes so contiguous label blocks stay one range.
+        let mut idx = 0;
+        while idx < marks.len() {
+            if marks[idx] {
+                let mut next = idx + 1;
+                while next < marks.len() && !marks[next] {
+                    next += 1;
+                }
+                if next < marks.len()
+                    && text.is_char_boundary(idx + 1)
+                    && text.is_char_boundary(next)
+                    && text[idx + 1..next].chars().all(char::is_whitespace)
+                {
+                    marks[idx + 1..next].fill(true);
+                }
+                idx = next;
+            } else {
+                idx += 1;
+            }
+        }
+        let mut parts = Vec::new();
+        let mut start = None;
+        for (at, _) in text.char_indices() {
+            if marks[at] {
+                start.get_or_insert(at);
+            } else if let Some(s) = start.take() {
+                if !text[s..at].trim().is_empty() {
+                    parts.push(s..at);
+                }
+            }
+        }
+        if let Some(s) = start {
+            if !text[s..].trim().is_empty() {
+                parts.push(s..text.len());
+            }
+        }
+        ranges.push(parts);
+    }
+    if ranges.iter().all(Vec::is_empty) {
+        return None;
+    }
+    Some(ranges)
+}
+
 pub(super) fn project(
     doc: &PdfDocument,
     path: &Path,
@@ -426,7 +882,10 @@ pub(super) fn project(
     {
         return None;
     }
-    let ranges = source_ranges(doc, page, texts)?;
+    let ranges = match &region.kind {
+        RegionKind::Rotated => source_ranges(doc, page, texts)?,
+        RegionKind::Horizontal { label_spans } => inside_region_ranges(label_spans, texts)?,
+    };
     // Prefer an entire label block after the (still textual) heading. Never
     // anchor the image to a caption simply because the old extractor put it first.
     let heading = blocks

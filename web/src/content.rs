@@ -25,6 +25,7 @@ pub struct BookContent {
     pub toc: Vec<TocEntry>,
     pub media: Vec<PathBuf>,
     pub bytes: usize,
+    pub domain: Option<&'static str>,
 }
 
 pub fn media_type(path: &Path) -> Option<&'static str> {
@@ -64,6 +65,9 @@ pub fn prepare(loaded: LoadedChapters, book_id: &str, book_dir: &Path) -> BookCo
         .enumerate()
         .map(|(i, c)| (archive_path(Path::new(&c.source_path)), i))
         .collect();
+    let domain = readwise_core::vocab::dictionary::detect_dominant_domain(
+        loaded.chapters.iter().map(|c| c.html.as_str()),
+    );
     let media = Arc::new(Mutex::new(Vec::<PathBuf>::new()));
     let mut chapters = Vec::new();
     let mut bytes = 0;
@@ -144,6 +148,7 @@ pub fn prepare(loaded: LoadedChapters, book_id: &str, book_dir: &Path) -> BookCo
         toc: loaded.toc,
         media,
         bytes,
+        domain,
     }
 }
 

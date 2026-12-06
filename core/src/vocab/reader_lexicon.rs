@@ -45,6 +45,14 @@ impl ReaderLexicon {
     }
 
     pub fn select(&self, level: EnglishLevel) -> HashMap<String, String> {
+        self.select_for_domain(level, None)
+    }
+
+    pub fn select_for_domain(
+        &self,
+        level: EnglishLevel,
+        domain: Option<&str>,
+    ) -> HashMap<String, String> {
         let Some(threshold) = level.annotation_threshold() else {
             return self.custom.clone();
         };
@@ -54,13 +62,20 @@ impl ReaderLexicon {
                 if *band <= threshold {
                     continue;
                 }
-                let effective = self
-                    .standard
-                    .get(word)
-                    .map(String::as_str)
-                    .unwrap_or(gloss.as_str());
+                if let Some(override_gloss) = self.standard.get(word) {
+                    if !override_gloss.trim().is_empty() {
+                        selected.insert(word.clone(), override_gloss.clone());
+                    }
+                    continue;
+                }
+                if super::dictionary::is_abbreviation_only(word) {
+                    continue;
+                }
+                let effective = domain
+                    .and_then(|dom| super::dictionary::domain_short_gloss(word, dom))
+                    .unwrap_or_else(|| gloss.clone());
                 if !effective.trim().is_empty() {
-                    selected.insert(word.clone(), effective.to_string());
+                    selected.insert(word.clone(), effective);
                 }
             }
         }

@@ -1039,6 +1039,12 @@ pub async fn initialize(data_dir: &Path) -> Result<SqlitePool, String> {
 
     initialize_default_skills(&pool).await?;
 
+    if let Ok(removed) = books::cleanup_orphan_book_dirs(&pool, data_dir).await {
+        if removed > 0 {
+            log::info!("Cleaned up {removed} orphan book director(y/ies)");
+        }
+    }
+
     Ok(pool)
 }
 

@@ -38,6 +38,22 @@ pub struct LoadedChapters {
     pub toc: Vec<TocEntry>,
 }
 
+/// True when a PDF page chapter carries neither visible text nor images
+/// (e.g., blank verso pages before new chapters). Original chapter indices are
+/// always preserved for bookmarks and reading anchors; navigation helpers skip
+/// these empty pages automatically.
+pub fn is_blank_pdf_page_html(source_path: &str, html: &str) -> bool {
+    source_path.starts_with("pdf-page-")
+        && !html.contains("<img")
+        && crate::vocab::annotate::rendered_text(html)
+            .trim()
+            .is_empty()
+}
+
+pub fn is_blank_pdf_page(chapter: &ChapterInfo) -> bool {
+    is_blank_pdf_page_html(&chapter.source_path, &chapter.html)
+}
+
 #[derive(Debug)]
 struct RawTocEntry {
     title: String,
@@ -749,6 +765,153 @@ pub fn sanitize_for_reader(html: &str) -> String {
     sanitize_for_reader_with_anchors(html, &HashSet::new())
 }
 
+fn unescape_double_entities(text: &str) -> std::borrow::Cow<'_, str> {
+    if !text.contains("&amp;") {
+        return std::borrow::Cow::Borrowed(text);
+    }
+    std::borrow::Cow::Owned(
+        text.replace("&amp;amp;", "&amp;")
+            .replace("&amp;lt;", "&lt;")
+            .replace("&amp;gt;", "&gt;")
+            .replace("&amp;quot;", "&quot;")
+            .replace("&amp;apos;", "&apos;")
+            .replace("&amp;#", "&#"),
+    )
+}
+
+fn is_semantic_callout_container(tag_name: &str, tag: &str) -> bool {
+    if tag_name == "aside" {
+        return true;
+    }
+    // 1. Standard EPUB 3 `epub:type` semantics
+    if let Some(epub_type) = quoted_attr(tag, "epub:type") {
+        if epub_type.split_whitespace().any(|t| {
+            matches!(
+                t.to_ascii_lowercase().as_str(),
+                "note"
+                    | "tip"
+                    | "warning"
+                    | "caution"
+                    | "important"
+                    | "sidebar"
+                    | "callout"
+                    | "notice"
+                    | "pullquote"
+                    | "epigraph"
+                    | "footnote"
+                    | "endnote"
+                    | "rearnote"
+                    | "annotation"
+            )
+        }) {
+            return true;
+        }
+    }
+    // 2. Standard ARIA / DPUB-ARIA `role` semantics
+    if let Some(role) = quoted_attr(tag, "role") {
+        if role.split_whitespace().any(|t| {
+            matches!(
+                t.to_ascii_lowercase().as_str(),
+                "note"
+                    | "complementary"
+                    | "doc-tip"
+                    | "doc-notice"
+                    | "doc-pullquote"
+                    | "doc-epigraph"
+                    | "doc-footnote"
+                    | "doc-endnote"
+            )
+        }) {
+            return true;
+        }
+    }
+    // 3. Publisher-agnostic CSS class semantics (tokenize on whitespace, '-', '_')
+    let Some(class) = quoted_attr(tag, "class") else {
+        return false;
+    };
+    let lower = class.to_ascii_lowercase();
+    let parts: Vec<&str> = lower
+        .split(|c: char| c.is_ascii_whitespace() || c == '-' || c == '_')
+        .filter(|s| !s.is_empty())
+        .collect();
+    // Never treat inline callout references/links/nav wrappers as block callouts
+    if parts
+        .iter()
+        .any(|p| matches!(*p, "ref" | "refs" | "link" | "nav" | "icon" | "inline" | "title" | "heading" | "header"))
+    {
+        return false;
+    }
+    parts.iter().any(|p| {
+        matches!(
+            *p,
+            "callout"
+                | "admonition"
+                | "sidebar"
+                | "annotations"
+                | "annotation"
+                | "note"
+                | "tip"
+                | "warning"
+                | "caution"
+                | "important"
+                | "pullquote"
+                | "epigraph"
+        )
+    })
+}
+
+fn parse_indent_levels_from_style(tag: &str) -> usize {
+    let Some(style) = quoted_attr(tag, "style") else {
+        return 0;
+    };
+    for decl in style.split(';') {
+        let Some((prop, val)) = decl.split_once(':') else {
+            continue;
+        };
+        let prop = prop.trim();
+        if !prop.eq_ignore_ascii_case("margin-left")
+            && !prop.eq_ignore_ascii_case("padding-left")
+            && !prop.eq_ignore_ascii_case("text-indent")
+        {
+            continue;
+        }
+        let val = val.trim().to_ascii_lowercase();
+        if let Some(num) = val
+            .strip_suffix("rem")
+            .or_else(|| val.strip_suffix("em"))
+            .and_then(|s| s.trim().parse::<f32>().ok())
+        {
+            if num >= 0.75 {
+                return (num.round() as usize).clamp(1, 4);
+            }
+        } else if let Some(num) = val
+            .strip_suffix("ex")
+            .or_else(|| val.strip_suffix("ch"))
+            .and_then(|s| s.trim().parse::<f32>().ok())
+        {
+            if num >= 1.5 {
+                return ((num / 2.0).round() as usize).clamp(1, 4);
+            }
+        } else if let Some(num) = val
+            .strip_suffix("px")
+            .or_else(|| val.strip_suffix("pt"))
+            .and_then(|s| s.trim().parse::<f32>().ok())
+        {
+            if num >= 12.0 {
+                return ((num / 16.0).round() as usize).clamp(1, 4);
+            }
+        } else if let Some(num) = val
+            .strip_suffix('%')
+            .and_then(|s| s.trim().parse::<f32>().ok())
+        {
+            if num >= 4.0 {
+                return ((num / 5.0).round() as usize).clamp(1, 4);
+            }
+        }
+    }
+    0
+}
+
 fn sanitize_for_reader_with_anchors(html: &str, toc_fragments: &HashSet<String>) -> String {
     let html = hoist_table_captions(html);
     let html = html.as_str();
@@ -759,14 +922,19 @@ fn sanitize_for_reader_with_anchors(html: &str, toc_fragments: &HashSet<String>)
     // become an unclosed HtmlLink, which would consume the following prose.
     let mut link_stack = Vec::new();
     let mut definition_stack: Vec<(String, bool)> = Vec::new();
+    // Track div/aside wrappers mapped to semantic <blockquote>/<p> so callouts
+    // and Manning code-annotation overlays stay structured blocks.
+    let mut container_stack: Vec<(String, &'static str, bool)> = Vec::new();
+    let mut blockquote_depth = 0usize;
+    let mut code_annotation_depth = 0usize;
     let mut figure_depth = 0usize;
     while i < html.len() {
         let Some(lt_rel) = html[i..].find('<') else {
-            out.push_str(&html[i..]);
+            out.push_str(&unescape_double_entities(&html[i..]));
             break;
         };
         let lt = i + lt_rel;
-        out.push_str(&html[i..lt]);
+        out.push_str(&unescape_double_entities(&html[i..lt]));
 
         let rest = &html[lt..];
         if rest.starts_with("<!--") {
@@ -817,6 +985,14 @@ fn sanitize_for_reader_with_anchors(html: &str, toc_fragments: &HashSet<String>)
                 figure_depth = figure_depth.saturating_sub(1);
             } else if !inner.trim_end().ends_with('/') {
                 figure_depth += 1;
+            }
+        }
+
+        if name == "blockquote" {
+            if is_close {
+                blockquote_depth = blockquote_depth.saturating_sub(1);
+            } else if !inner.trim_end().ends_with('/') {
+                blockquote_depth += 1;
             }
         }
 
@@ -918,8 +1094,59 @@ fn sanitize_for_reader_with_anchors(html: &str, toc_fragments: &HashSet<String>)
             if !self_closing {
                 link_stack.push(keep_link);
             }
+        } else if matches!(name.as_str(), "div" | "aside" | "section") {
+            let tag = &html[lt..=gt];
+            if is_close {
+                if let Some(pos) = container_stack.iter().rposition(|(t, _, _)| t == &name) {
+                    let (_, close_html, wraps_br_lines) = container_stack.remove(pos);
+                    if !close_html.is_empty() {
+                        out.push_str(close_html);
+                        blockquote_depth = blockquote_depth.saturating_sub(1);
+                    }
+                    if wraps_br_lines {
+                        code_annotation_depth = code_annotation_depth.saturating_sub(1);
+                    }
+                }
+            } else if !inner.trim_end().ends_with('/') {
+                if blockquote_depth == 0 && is_semantic_callout_container(&name, tag) {
+                    let close = format!("</{name}");
+                    let body_start = gt + 1;
+                    let body_end = lower[body_start..]
+                        .find(&close)
+                        .map_or(lower.len(), |at| body_start + at);
+                    let wrap_p = !contains_open_block_tag(&lower[body_start..body_end]);
+                    if wrap_p {
+                        out.push_str("<blockquote><p>");
+                        code_annotation_depth += 1;
+                        container_stack.push((name.clone(), "</p></blockquote>", true));
+                    } else {
+                        out.push_str("<blockquote>");
+                        container_stack.push((name.clone(), "</blockquote>", false));
+                    }
+                    blockquote_depth += 1;
+                } else {
+                    container_stack.push((name.clone(), "", false));
+                }
+            }
+        } else if name == "br" && code_annotation_depth > 0 {
+            let next_non_ws = html[gt + 1..].trim_start().to_ascii_lowercase();
+            if !next_non_ws.starts_with("</div")
+                && !next_non_ws.starts_with("</aside")
+                && !next_non_ws.starts_with("</section")
+            {
+                out.push_str("</p><p>");
+            }
         } else if KEEP_TAGS.contains(&name.as_str()) {
-            out.push_str(&html[lt..=gt]);
+            let tag = &html[lt..=gt];
+            out.push_str(tag);
+            if !is_close && name == "p" {
+                let indent = parse_indent_levels_from_style(tag);
+                if indent > 0 {
+                    for _ in 0..indent {
+                        out.push_str("\u{00a0}\u{00a0}");
+                    }
+                }
+            }
         }
         // 未知标签：不输出标签本身，内容自然流过（去壳留瓤）
         i = gt + 1;
@@ -1545,6 +1772,43 @@ mod tests {
                 &HashMap::new()
             ),
             "<code>[7]</code>"
+        );
+    }
+
+    #[test]
+    fn sanitizes_double_entities_manning_callouts_annotations_and_toc_indents() {
+        let src = concat!(
+            "<div class=\"code-annotations-overlay-container\">",
+            "1. Takes &amp;amp;str and &amp;amp;self<br/>",
+            "2. Returns &amp;lt;T&amp;gt;",
+            "</div>",
+            "<div class=\"readable-text print-book-callout\"><p>NOTE Keep this crisp.</p></div>",
+            "<p style=\"margin-left: 2em; font-size: 90%;\">1.1 Subchapter</p>"
+        );
+        let cleaned = sanitize_for_reader(src);
+        assert!(
+            cleaned.contains("<blockquote><p>1. Takes &amp;str and &amp;self</p><p>2. Returns &lt;T&gt;</p></blockquote>"),
+            "{cleaned}"
+        );
+        assert!(
+            cleaned.contains("<blockquote><p>NOTE Keep this crisp.</p></blockquote>"),
+            "{cleaned}"
+        );
+        assert!(
+            cleaned.contains("\u{00a0}\u{00a0}\u{00a0}\u{00a0}1.1 Subchapter"),
+            "{cleaned}"
+        );
+        // Standard EPUB 3 epub:type & ARIA role callouts (publisher-agnostic)
+        let epub3 = sanitize_for_reader(
+            "<section epub:type=\"tip\"><p>Use traits cleanly.</p></section><div role=\"doc-notice\">Line 1<br/>Line 2<br/></div>",
+        );
+        assert!(
+            epub3.contains("<blockquote><p>Use traits cleanly.</p></blockquote>"),
+            "{epub3}"
+        );
+        assert!(
+            epub3.contains("<blockquote><p>Line 1</p><p>Line 2</p></blockquote>"),
+            "{epub3}"
         );
     }
 }

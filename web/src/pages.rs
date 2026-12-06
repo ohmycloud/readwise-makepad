@@ -467,13 +467,13 @@ async fn read_chapter(cx: &Cx) -> Result<impl View> {
                     </button>
                 </nav>
                 <footer class="chapter-navigation">
-                    if reader.chapter > 0 {
+                    if let Some(prev) = reader.prev_chapter {
                         <a
                             class="button"
                             href=(href!(
                                 read_chapter,
                                 BookId(&id),
-                                ChapterNo(reader.chapter - 1),
+                                ChapterNo(prev),
                             ))
                         >
                             (text(cx, "← 上一章"))
@@ -482,13 +482,13 @@ async fn read_chapter(cx: &Cx) -> Result<impl View> {
                         <span></span>
                     }
                     <span class="muted">(reader.title)</span>
-                    if reader.chapter + 1 < reader.total {
+                    if let Some(next) = reader.next_chapter {
                         <a
                             class="button"
                             href=(href!(
                                 read_chapter,
                                 BookId(&id),
-                                ChapterNo(reader.chapter + 1),
+                                ChapterNo(next),
                             ))
                         >
                             (text(cx, "下一章 →"))

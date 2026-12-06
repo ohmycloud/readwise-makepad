@@ -326,7 +326,7 @@ fn fresh_imports_use_the_same_code_grouping_as_old_snapshot_repairs() {
         "Courier",
     );
     let snapshot = super::super::extract(bytes, "test".into()).unwrap();
-    assert_eq!(snapshot.extractor, super::super::EXTENDED_REFLOW_EXTRACTOR);
+    assert_eq!(snapshot.extractor, super::super::POLISH_V9_EXTRACTOR);
     assert_eq!(
         split_blocks(&snapshot.pages[0]).len(),
         1,
