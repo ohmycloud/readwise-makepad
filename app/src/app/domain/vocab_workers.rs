@@ -41,13 +41,11 @@ pub(in crate::app) enum VocabAction {
     Loaded(Vec<VocabEntry>),
     Updated {
         entries: Vec<VocabEntry>,
-        message: String,
         reviewed_lemma: Option<String>,
         mastered_lemma: Option<String>,
     },
     Removed {
         entries: Vec<VocabEntry>,
-        message: String,
     },
     Error(String),
 }
@@ -137,7 +135,6 @@ pub(in crate::app) fn spawn_load_vocab() {
 }
 
 pub(in crate::app) fn spawn_set_vocab_status(lemma: String, status: &'static str) {
-    let english = app_language() == AppLanguage::English;
     std::thread::spawn(move || {
         let Some(db) = DB.get() else { return };
         if let Err(error) = db.vocab_book_set_status(&lemma, status) {
@@ -158,17 +155,6 @@ pub(in crate::app) fn spawn_set_vocab_status(lemma: String, status: &'static str
         match db.vocab_book_list() {
             Ok(entries) => Cx::post_action(VocabAction::Updated {
                 entries,
-                message: if status == "mastered" {
-                    if english {
-                        format!("{lemma} marked as mastered")
-                    } else {
-                        format!("{lemma} 已标为掌握")
-                    }
-                } else if english {
-                    format!("{lemma} moved back to Learning")
-                } else {
-                    format!("{lemma} 已回到学习中")
-                },
                 reviewed_lemma: None,
                 mastered_lemma,
             }),
@@ -178,7 +164,6 @@ pub(in crate::app) fn spawn_set_vocab_status(lemma: String, status: &'static str
 }
 
 pub(in crate::app) fn spawn_review_vocab(lemma: String, status: &'static str) {
-    let english = app_language() == AppLanguage::English;
     std::thread::spawn(move || {
         let Some(db) = DB.get() else { return };
         if let Err(error) = db.vocab_book_review_with_status(&lemma, status) {
@@ -199,17 +184,6 @@ pub(in crate::app) fn spawn_review_vocab(lemma: String, status: &'static str) {
         match db.vocab_book_list() {
             Ok(entries) => Cx::post_action(VocabAction::Updated {
                 entries,
-                message: if status == "mastered" {
-                    if english {
-                        format!("{lemma}: Got it ✓")
-                    } else {
-                        format!("{lemma}：这次认识 ✓")
-                    }
-                } else if english {
-                    format!("{lemma}: Keep learning")
-                } else {
-                    format!("{lemma}：继续学习")
-                },
                 reviewed_lemma: Some(lemma),
                 mastered_lemma,
             }),
@@ -219,7 +193,6 @@ pub(in crate::app) fn spawn_review_vocab(lemma: String, status: &'static str) {
 }
 
 pub(in crate::app) fn spawn_remove_vocab(lemma: String) {
-    let english = app_language() == AppLanguage::English;
     std::thread::spawn(move || {
         let Some(db) = DB.get() else { return };
         if let Err(error) = db.vocab_book_remove(&lemma) {
@@ -227,14 +200,7 @@ pub(in crate::app) fn spawn_remove_vocab(lemma: String) {
             return;
         }
         match db.vocab_book_list() {
-            Ok(entries) => Cx::post_action(VocabAction::Removed {
-                entries,
-                message: if english {
-                    format!("Removed {lemma} from Vocabulary")
-                } else {
-                    format!("已从生词本移除 {lemma}")
-                },
-            }),
+            Ok(entries) => Cx::post_action(VocabAction::Removed { entries }),
             Err(error) => Cx::post_action(VocabAction::Error(error)),
         }
     });

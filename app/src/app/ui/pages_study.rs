@@ -8,7 +8,7 @@ script_mod! {
 
     mod.widgets.PageVocab = View{
         width: Fill height: Fill
-        flow: Down padding: 24 spacing: 12
+        flow: Down padding: 24 spacing: 10
         vocab_header := View{
             width: Fill height: Fit
             flow: Right spacing: 12
@@ -58,12 +58,6 @@ script_mod! {
                     text: "已掌握"
                 }
             }
-        }
-        vocab_filter_hint := Label{
-            width: Fill height: Fit
-            text: "当前筛选：全部"
-            draw_text.color: theme.color_highlight
-            draw_text.text_style.font_size: 8.5
         }
         vocab_review_panel := RoundedView{
             visible: false
@@ -119,6 +113,7 @@ script_mod! {
             }
         }
         vocab_status_hint := Label{
+            visible: false
             width: Fill height: Fit
             text: ""
             draw_text.color: theme.color_label_inner_inactive

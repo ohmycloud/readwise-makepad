@@ -6,9 +6,15 @@ script_mod! {
     use mod.prelude.widgets.*
     use mod.widgets.*
 
+    let VocabCardButton = ButtonFlatter{
+        padding: Inset{left: 7 right: 7 top: 5 bottom: 5}
+        margin: 0
+        draw_text.text_style.font_size: 10
+    }
+
     let VocabCardTemplate = RoundedView{
         width: Fill height: Fit
-        flow: Down spacing: 7 padding: 12
+        flow: Down spacing: 6 padding: Inset{left: 12 right: 12 top: 10 bottom: 10}
         new_batch: true
         draw_bg.color: theme.color_bg_container
         draw_bg.border_radius: 8.0
@@ -50,10 +56,15 @@ script_mod! {
                 draw_text.color: theme.color_label_inner_disabled
                 draw_text.text_style.font_size: 9.5
             }
-            vocab_speak := ButtonFlatter{text: "发音"}
-            vocab_review := ButtonFlatter{text: "复习"}
-            vocab_toggle := ButtonFlatter{text: "标为掌握"}
-            vocab_remove := ButtonFlatter{text: "移除"}
+            vocab_actions := View{
+                width: Fit height: Fit
+                flow: Right spacing: 5
+                align: Align{y: 0.5}
+                vocab_speak := VocabCardButton{text: "发音"}
+                vocab_review := VocabCardButton{text: "复习"}
+                vocab_toggle := VocabCardButton{text: "标为掌握"}
+                vocab_remove := VocabCardButton{text: "移除"}
+            }
         }
     }
 
@@ -63,7 +74,7 @@ script_mod! {
         list := PortalList{
             width: Fill height: Fill
             spacing: 8
-            padding: Inset{right: 8 bottom: 16}
+            padding: Inset{right: 4 bottom: 12}
             scroll_bar: ScrollBar{
                 draw_bg +: {
                     // The default scrollbar track is an opaque light gray;

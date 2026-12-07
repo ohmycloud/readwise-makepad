@@ -229,14 +229,6 @@ impl App {
         self.ui
             .label(cx, ids!(vocab_summary))
             .set_text(cx, &summary);
-        self.ui.label(cx, ids!(vocab_filter_hint)).set_text(
-            cx,
-            &if english {
-                format!("Filter: {}", self.vocab.filter.label())
-            } else {
-                format!("当前筛选：{}", self.vocab.filter.label())
-            },
-        );
         for (button, filter) in [
             (
                 self.ui.radio_button(cx, ids!(vocab_filter_all)),
@@ -309,8 +301,19 @@ impl App {
         self.refresh_vocab_projection(cx);
     }
 
+    pub(in crate::app) fn set_vocab_status_hint(&self, cx: &mut Cx, message: &str) {
+        let visible = !message.trim().is_empty();
+        self.ui
+            .widget(cx, ids!(vocab_status_hint))
+            .set_visible(cx, visible);
+        self.ui
+            .label(cx, ids!(vocab_status_hint))
+            .set_text(cx, message);
+    }
+
     pub(in crate::app) fn set_vocab_filter(&mut self, cx: &mut Cx, filter: VocabFilter) {
         self.vocab.filter = filter;
+        self.set_vocab_status_hint(cx, "");
         self.refresh_vocab_projection(cx);
     }
 
@@ -326,7 +329,7 @@ impl App {
     pub(in crate::app) fn start_vocab_review(&mut self, cx: &mut Cx, queue: Vec<String>) {
         let english = app_language() == AppLanguage::English;
         if self.vocab.review_pending {
-            self.ui.label(cx, ids!(vocab_status_hint)).set_text(
+            self.set_vocab_status_hint(
                 cx,
                 if english {
                     "Wait for the current review result to be saved"
@@ -337,7 +340,7 @@ impl App {
             return;
         }
         if queue.is_empty() {
-            self.ui.label(cx, ids!(vocab_status_hint)).set_text(
+            self.set_vocab_status_hint(
                 cx,
                 if english {
                     "No words are due for review"
@@ -347,6 +350,7 @@ impl App {
             );
             return;
         }
+        self.set_vocab_status_hint(cx, "");
         self.vocab.review_queue = queue;
         self.vocab.review_index = 0;
         self.vocab.review_pending = false;
@@ -455,14 +459,6 @@ impl App {
         self.ui
             .widget(cx, ids!(vocab_review_known))
             .set_visible(cx, false);
-        self.ui.label(cx, ids!(vocab_status_hint)).set_text(
-            cx,
-            if app_language() == AppLanguage::English {
-                "Saving review result…"
-            } else {
-                "正在记录复习结果…"
-            },
-        );
         spawn_review_vocab(entry.lemma, status);
     }
 
@@ -479,9 +475,7 @@ impl App {
         self.ui
             .widget(cx, ids!(vocab_review_panel))
             .set_visible(cx, false);
-        self.ui
-            .label(cx, ids!(vocab_status_hint))
-            .set_text(cx, message);
+        self.set_vocab_status_hint(cx, message);
         self.ui.redraw(cx);
     }
 
@@ -513,18 +507,10 @@ impl App {
         match vocab {
             VocabAction::Loaded(entries) => {
                 self.replace_vocab_entries(cx, entries.clone());
-                self.ui.label(cx, ids!(vocab_status_hint)).set_text(
-                    cx,
-                    if app_language() == AppLanguage::English {
-                        "Vocabulary loaded"
-                    } else {
-                        "生词本已加载"
-                    },
-                );
+                self.set_vocab_status_hint(cx, "");
             }
             VocabAction::Updated {
                 entries,
-                message,
                 reviewed_lemma,
                 mastered_lemma,
             } => {
@@ -537,9 +523,7 @@ impl App {
                         self.hide_current_word_gloss(cx, lemma);
                     }
                 }
-                self.ui
-                    .label(cx, ids!(vocab_status_hint))
-                    .set_text(cx, message);
+                self.set_vocab_status_hint(cx, "");
                 let is_current_review = reviewed_lemma.as_ref().is_some_and(|lemma| {
                     self.vocab
                         .review_queue
@@ -550,7 +534,7 @@ impl App {
                     self.advance_vocab_review(cx);
                 }
             }
-            VocabAction::Removed { entries, message } => {
+            VocabAction::Removed { entries } => {
                 let was_reviewing = !self.vocab.review_queue.is_empty();
                 let current_lemma = self
                     .vocab
@@ -575,28 +559,20 @@ impl App {
                 }
                 if was_reviewing {
                     if self.vocab.review_queue.is_empty() {
-                        self.finish_vocab_review(
-                            cx,
-                            if app_language() == AppLanguage::English {
-                                "Review ended"
-                            } else {
-                                "本轮复习已结束"
-                            },
-                        );
+                        self.finish_vocab_review(cx, "");
                     } else {
                         self.show_vocab_review_card(cx);
                     }
+                } else {
+                    self.set_vocab_status_hint(cx, "");
                 }
-                self.ui
-                    .label(cx, ids!(vocab_status_hint))
-                    .set_text(cx, message);
             }
             VocabAction::Error(error) => {
                 self.vocab.review_pending = false;
                 if !self.vocab.review_queue.is_empty() {
                     self.show_vocab_review_card(cx);
                 }
-                self.ui.label(cx, ids!(vocab_status_hint)).set_text(
+                self.set_vocab_status_hint(
                     cx,
                     &if app_language() == AppLanguage::English {
                         format!("Vocabulary operation failed: {error}")
@@ -627,14 +603,6 @@ impl App {
             let Some(entry) = entry else { continue };
             if item.button(cx, ids!(vocab_speak)).clicked(actions) {
                 speak_text(entry.word.clone());
-                controls.label(cx, ids!(vocab_status_hint)).set_text(
-                    cx,
-                    &if app_language() == AppLanguage::English {
-                        format!("Speaking {}…", entry.word)
-                    } else {
-                        format!("正在朗读 {}…", entry.word)
-                    },
-                );
             }
             if item.button(cx, ids!(vocab_review)).clicked(actions) {
                 self.start_vocab_review(cx, vec![entry.lemma.clone()]);
@@ -645,16 +613,9 @@ impl App {
                 } else {
                     "mastered"
                 };
-                controls.label(cx, ids!(vocab_status_hint)).set_text(
-                    cx,
-                    localized("正在更新学习状态…", "Updating learning status…"),
-                );
                 spawn_set_vocab_status(entry.lemma.clone(), status);
             }
             if item.button(cx, ids!(vocab_remove)).clicked(actions) {
-                controls
-                    .label(cx, ids!(vocab_status_hint))
-                    .set_text(cx, localized("正在移除生词…", "Removing word…"));
                 spawn_remove_vocab(entry.lemma.clone());
             }
         }
@@ -726,7 +687,7 @@ impl App {
             .button(cx, ids!(vocab_review_close))
             .clicked(actions)
         {
-            self.finish_vocab_review(cx, localized("已结束本轮复习", "Review ended"));
+            self.finish_vocab_review(cx, "");
         }
     }
 }

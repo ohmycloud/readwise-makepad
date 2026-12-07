@@ -642,8 +642,6 @@ impl App {
         let mut filters = self.ui.widget(cx, ids!(library_filter_row));
         let filter_flow = if compact { Flow::Down } else { Flow::right() };
         script_apply_eval!(cx, filters, {flow: #(filter_flow)});
-        let mut vocab_header = self.ui.widget(cx, ids!(vocab_header));
-        script_apply_eval!(cx, vocab_header, {flow: #(filter_flow)});
         let stack_vocab_toolbar = compact || size.x < 820.0;
         let vocab_toolbar_flow = if stack_vocab_toolbar {
             Flow::Down
@@ -725,10 +723,20 @@ impl App {
             top: 24.0,
             bottom: 24.0,
         };
-        for id in [id!(page_statistics), id!(page_vocab)] {
-            let mut page = self.ui.widget(cx, &[id]);
-            script_apply_eval!(cx, page, {padding: #(scroll_padding)});
-        }
+        let mut statistics_page = self.ui.widget(cx, ids!(page_statistics));
+        script_apply_eval!(cx, statistics_page, {padding: #(scroll_padding)});
+        let vocab_padding = if compact {
+            Inset {
+                left: safe_area_insets.left + 16.0,
+                right: safe_area_insets.right + 16.0,
+                top: 14.0,
+                bottom: 8.0,
+            }
+        } else {
+            scroll_padding
+        };
+        let mut vocab_page = self.ui.widget(cx, ids!(page_vocab));
+        script_apply_eval!(cx, vocab_page, {padding: #(vocab_padding)});
         self.sync_settings_page_layout(cx);
         let reader_safe_padding = Inset {
             left: safe_area_insets.left,
