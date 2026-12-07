@@ -11,17 +11,168 @@
 //! (`initWithWindowScene:`), and forwards scene lifecycle transitions to
 //! `IosApp`.
 
+use makepad_widgets::makepad_platform::makepad_objc_sys::{
+    declare::MethodImplementation,
+    runtime::{
+        class_addMethod, class_getInstanceMethod, method_setImplementation, objc_getClass, Method,
+    },
+    Encode,
+};
 use makepad_widgets::makepad_platform::os::apple::apple_sys::*;
 use makepad_widgets::makepad_platform::os::apple::ios::{
     ios_app::IosApp, ios_delegates::try_with_ios_app, ios_event::IosEvent,
 };
-use std::ffi::c_void;
+use std::ffi::{c_char, c_void, CStr};
 use std::sync::atomic::{AtomicBool, AtomicUsize, Ordering};
-use std::sync::OnceLock;
+use std::sync::{Once, OnceLock};
 
 static SCENE_DELEGATE_CLASS: OnceLock<usize> = OnceLock::new();
+static COMPAT_INPUT_VC_PATCHED: AtomicBool = AtomicBool::new(false);
+static INPUT_MODE_HANDLER_PATCHED: AtomicBool = AtomicBool::new(false);
 static LAN_TRANSFER_ACTIVE: AtomicBool = AtomicBool::new(false);
 static LAN_BG_TASK_ID: AtomicUsize = AtomicUsize::new(0);
+
+unsafe fn objc_class_name(obj: ObjcId) -> String {
+    if obj.is_null() {
+        return "nil".to_string();
+    }
+    let class: ObjcId = msg_send![obj, class];
+    let ns_name: ObjcId = NSStringFromClass(class);
+    if ns_name.is_null() {
+        return "unknown".to_string();
+    }
+    let utf8: *const c_char = msg_send![ns_name, UTF8String];
+    if utf8.is_null() {
+        return "unknown".to_string();
+    }
+    CStr::from_ptr(utf8).to_string_lossy().into_owned()
+}
+
+/// Installs runtime workarounds for two iOS `TextInput` focus crashes present
+/// in the pinned Makepad revision (`4f9ce7a`):
+///
+/// 1. **iOS 27 `UICompatibilityInputViewController` unrecognized selector**
+///    (fixed upstream in Makepad PR #1309): while animating the keyboard in,
+///    `-[UIInputWindowController _updatePlacementWithPlacement:]` can send
+///    `assistantBarStyle`, `isInputAssistantItemEmpty`, or `barFrame` to a
+///    `UICompatibilityInputViewController` without checking its class. Add
+///    neutral fallbacks only if the class does not already respond to them.
+///
+/// 2. **`NSTextFieldDlg::inputModeDidChange:` re-entrant `reloadInputViews`**
+///    (Makepad issue #1126): UIKit can post
+///    `UITextInputCurrentInputModeDidChangeNotification` synchronously inside
+///    `becomeFirstResponder` while `+[UIKeyboardAutomatic sharedInstance]`
+///    holds its `dispatch_once` lock. Calling `reloadInputViews` synchronously
+///    from that notification traps (`EXC_BREAKPOINT`). `MakepadTextView` is a
+///    real `UITextView` that adapts autocorrection natively, and
+///    `IosApp::configure_keyboard` already calls `reloadInputViews` for
+///    Makepad-driven trait changes, so replacing `inputModeDidChange:` with a
+///    no-op avoids the trap safely.
+///
+/// Safe to call multiple times: `UICompatibilityInputViewController` is
+/// patched as soon as UIKit is loaded, while `NSTextFieldDlg` is patched once
+/// Makepad registers `IosClasses`.
+pub fn install_keyboard_workarounds() {
+    unsafe {
+        if !COMPAT_INPUT_VC_PATCHED.load(Ordering::Acquire) {
+            extern "C" fn assistant_bar_style(this: &Object, _: Sel) -> i64 {
+                static LOG_ONCE: Once = Once::new();
+                LOG_ONCE.call_once(|| unsafe {
+                    let view: ObjcId = msg_send![this, viewIfLoaded];
+                    let superview: ObjcId = if view.is_null() {
+                        nil
+                    } else {
+                        msg_send![view, superview]
+                    };
+                    let children: ObjcId = msg_send![this, childViewControllers];
+                    let child_count: u64 = if children.is_null() {
+                        0
+                    } else {
+                        msg_send![children, count]
+                    };
+                    let child_names: Vec<String> = (0..child_count)
+                        .map(|i| objc_class_name(msg_send![children, objectAtIndex: i]))
+                        .collect();
+                    log::warn!(
+                        "iOS: UIKit asked UICompatibilityInputViewController for assistantBarStyle \
+                         (view: {}, superview: {}, children: [{}])",
+                        objc_class_name(view),
+                        objc_class_name(superview),
+                        child_names.join(", "),
+                    );
+                });
+                0
+            }
+
+            extern "C" fn is_input_assistant_item_empty(_: &Object, _: Sel) -> BOOL {
+                NO
+            }
+
+            extern "C" fn bar_frame(_: &Object, _: Sel) -> NSRect {
+                NSRect {
+                    origin: NSPoint { x: 0.0, y: 0.0 },
+                    size: NSSize {
+                        width: 0.0,
+                        height: 0.0,
+                    },
+                }
+            }
+
+            let compat_cls =
+                objc_getClass(b"UICompatibilityInputViewController\0".as_ptr() as *const c_char);
+            if !compat_cls.is_null() {
+                let compat_cls_obj = compat_cls as ObjcId;
+                let fallbacks = [
+                    (
+                        sel!(assistantBarStyle),
+                        (assistant_bar_style as extern "C" fn(&Object, Sel) -> i64).imp(),
+                        i64::encode(),
+                    ),
+                    (
+                        sel!(isInputAssistantItemEmpty),
+                        (is_input_assistant_item_empty as extern "C" fn(&Object, Sel) -> BOOL)
+                            .imp(),
+                        BOOL::encode(),
+                    ),
+                    (
+                        sel!(barFrame),
+                        (bar_frame as extern "C" fn(&Object, Sel) -> NSRect).imp(),
+                        NSRect::encode(),
+                    ),
+                ];
+                for (selector, imp, return_type) in fallbacks {
+                    let responds: BOOL =
+                        msg_send![compat_cls_obj, instancesRespondToSelector: selector];
+                    if responds != YES {
+                        let types = format!("{}@:\0", return_type.as_str());
+                        class_addMethod(
+                            compat_cls as *mut _,
+                            selector,
+                            imp,
+                            types.as_ptr() as *const c_char,
+                        );
+                    }
+                }
+                COMPAT_INPUT_VC_PATCHED.store(true, Ordering::Release);
+            }
+        }
+
+        if !INPUT_MODE_HANDLER_PATCHED.load(Ordering::Acquire) {
+            extern "C" fn input_mode_did_change_noop(_: &Object, _: Sel, _notif: ObjcId) {}
+
+            let dlg_cls = objc_getClass(b"NSTextFieldDlg\0".as_ptr() as *const c_char);
+            if !dlg_cls.is_null() {
+                let method = class_getInstanceMethod(dlg_cls, sel!(inputModeDidChange:));
+                if !method.is_null() {
+                    let noop_imp =
+                        (input_mode_did_change_noop as extern "C" fn(&Object, Sel, ObjcId)).imp();
+                    method_setImplementation(method as *mut Method, noop_imp);
+                    INPUT_MODE_HANDLER_PATCHED.store(true, Ordering::Release);
+                }
+            }
+        }
+    }
+}
 
 /// Tracks whether a user-started LAN transfer session is active so iOS can
 /// request a brief background execution grace window when leaving the app.
@@ -45,9 +196,10 @@ fn begin_lan_background_task() {
             return;
         }
         let name = str_to_nsstring("ReadWiseLanTransfer");
-        let expiration = makepad_widgets::makepad_platform::makepad_objc_sys::objc_block!(move || {
-            end_lan_background_task();
-        });
+        let expiration =
+            makepad_widgets::makepad_platform::makepad_objc_sys::objc_block!(move || {
+                end_lan_background_task();
+            });
         let task_id: usize = msg_send![
             application,
             beginBackgroundTaskWithName: name
@@ -76,6 +228,7 @@ fn end_lan_background_task() {
 /// `Info.plist`'s `UIApplicationSceneManifest`. Must be called before
 /// `UIApplicationMain`.
 pub fn register_scene_delegate() {
+    install_keyboard_workarounds();
     let _ = *SCENE_DELEGATE_CLASS.get_or_init(|| {
         let superclass = class!(UIResponder);
         let mut decl = ClassDecl::new("MakepadSceneDelegate", superclass)
@@ -128,6 +281,7 @@ pub fn register_scene_delegate() {
                     }
                     (app.view_controller, app.mtk_view)
                 });
+                install_keyboard_workarounds();
                 let Some((Some(view_ctrl_obj), Some(mtk_view_obj))) = views else {
                     return;
                 };

@@ -76,6 +76,7 @@ pub fn app_main_ios() {
                     return;
                 }
                 started = true;
+                crate::ios_scene::install_keyboard_workarounds();
             }
             inner(cx, event);
         },
