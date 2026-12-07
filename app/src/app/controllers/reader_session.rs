@@ -619,6 +619,19 @@ impl App {
         self.ui.redraw(cx);
     }
 
+    /// Synchronously previews a column/typography layout change and projects
+    /// the aligned page footer before Frame 1 draws.
+    pub(in crate::app) fn preview_reader_layout_change(&mut self, cx: &mut Cx) {
+        let chapter_widget = self.ui.widget(cx, ids!(chapter_list));
+        if let Some(mut reader) = chapter_widget.borrow_mut::<ChapterList>() {
+            reader.sync_layout_preview(cx, self.reader.chapter_idx);
+        }
+        self.reader.footer_signature = 0;
+        self.update_reader_page_footer(cx);
+        chapter_widget.redraw(cx);
+        self.ui.widget(cx, ids!(reader_footer)).redraw(cx);
+    }
+
     /// 必须在一次完整 Draw 后读取 PortalList 的真实可见项目数；提前读取会得到旧布局，
     /// 导致字号或横竖屏变化后页码与翻页步长不一致。
     pub(in crate::app) fn resolve_reader_pagination_layout_after_draw(&mut self, cx: &mut Cx) {
@@ -641,6 +654,8 @@ impl App {
                     pager.layout.count.hash(h);
                     pager.layout.width.to_bits().hash(h);
                     pager.layout.height.to_bits().hash(h);
+                    pager.layout.left.to_bits().hash(h);
+                    pager.layout.gap.to_bits().hash(h);
                     pager.anchor.block.hash(h);
                     pager.anchor.y.to_bits().hash(h);
                     pager.page_index.starts.len().hash(h);
@@ -922,6 +937,46 @@ impl App {
     }
 }
 
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub(in crate::app) struct ReaderFooterColumnSpec {
+    pub(in crate::app) padding_x: f64,
+    pub(in crate::app) spacing: f64,
+    pub(in crate::app) show_second_column: bool,
+    pub(in crate::app) show_second_indicator: bool,
+}
+
+pub(in crate::app) fn effective_footer_visible_pages(
+    layout: crate::reader_columns::ColumnLayout,
+    visible_pages: usize,
+    summary: Option<crate::reader_book_pages::DisplaySummary>,
+) -> usize {
+    let max_columns = layout.count.max(1);
+    let mut visible = visible_pages.min(max_columns);
+    if let Some(summary) = summary {
+        if let Some(total) = summary.total {
+            visible = visible.min(total.saturating_sub(summary.current) + 1);
+        }
+    }
+    visible
+}
+
+pub(in crate::app) fn reader_footer_column_spec(
+    layout: crate::reader_columns::ColumnLayout,
+    visible_pages: usize,
+) -> ReaderFooterColumnSpec {
+    let two_columns = layout.count == 2;
+    ReaderFooterColumnSpec {
+        padding_x: layout.left.max(0.0),
+        spacing: if two_columns {
+            layout.gap.max(0.0)
+        } else {
+            0.0
+        },
+        show_second_column: two_columns,
+        show_second_indicator: two_columns && visible_pages >= 2,
+    }
+}
+
 // Progress is a small projection; resolve its fixed controls once per notice.
 impl ReaderControls<'_> {
     pub(in crate::app) fn current_reader_progress_snapshot(
@@ -1006,28 +1061,99 @@ impl ReaderControls<'_> {
             return;
         }
         let widget = self.ui.widget(cx, ids!(chapter_list));
-        let (visible_pages, summary) = widget
+        let list = widget.reader_list(cx, ids!(list));
+        let content_version = READER_CONTENT_VERSION.load(Ordering::Relaxed);
+        let block_count = PARAGRAPHS.read().unwrap().len();
+        let (layout, visible_pages, summary) = widget
             .borrow::<ChapterList>()
             .map(|reader| {
                 let pager = &reader.pager;
-                (
-                    pager.visible_pages,
-                    (pager.active && pager.spread_ready)
-                        .then(|| {
-                            reader.book_pages.summary(
-                                self.reader.chapter_idx,
-                                &pager.page_index,
-                                pager.anchor,
-                                pager.layout.count.max(1),
-                            )
-                        })
-                        .flatten(),
-                )
+                let same_content = pager.content_version == content_version;
+                let empty_index = crate::reader_columns::PageIndex::default();
+                let page_index = if same_content {
+                    &pager.page_index
+                } else {
+                    reader
+                        .book_pages
+                        .chapter_index(self.reader.chapter_idx)
+                        .unwrap_or(&empty_index)
+                };
+                let summary_anchor = if same_content && pager.spread_ready {
+                    pager.anchor
+                } else if !same_content {
+                    if pager.requested_last_page && page_index.complete {
+                        let last = page_index.starts.len().saturating_sub(1);
+                        let columns = pager.layout.count.max(1);
+                        page_index
+                            .starts
+                            .get(last / columns * columns)
+                            .copied()
+                            .unwrap_or_default()
+                    } else {
+                        crate::reader_columns::PageAnchor {
+                            block: list.first_id(),
+                            y: (-list.scroll_position()).max(0.0),
+                        }
+                    }
+                } else {
+                    pager.pending_source.map_or(pager.anchor, |(block, _)| {
+                        crate::reader_columns::PageAnchor { block, y: 0.0 }
+                    })
+                };
+                let summary = pager
+                    .active
+                    .then(|| {
+                        reader.book_pages.display_summary(
+                            self.reader.chapter_idx,
+                            page_index,
+                            summary_anchor,
+                            pager.layout.count.max(1),
+                            block_count,
+                        )
+                    })
+                    .flatten();
+                let tentative_visible = if same_content && pager.spread_ready {
+                    pager.visible_pages
+                } else if !same_content && page_index.complete {
+                    let page = page_index.page_number(summary_anchor).unwrap_or(0);
+                    page_index
+                        .starts
+                        .len()
+                        .saturating_sub(page)
+                        .min(pager.layout.count.max(1))
+                        .max(1)
+                } else {
+                    pager.layout.count.max(1)
+                };
+                (pager.layout, tentative_visible, summary)
             })
-            .unwrap_or((0, None));
+            .unwrap_or((Default::default(), 0, None));
+        let effective_visible_pages =
+            effective_footer_visible_pages(layout, visible_pages, summary);
+        let footer_spec = reader_footer_column_spec(layout, effective_visible_pages);
+        if let Some(mut center) = self
+            .ui
+            .widget(cx, ids!(reader_page_center_layer))
+            .borrow_mut::<View>()
+        {
+            if (center.layout.padding.left - footer_spec.padding_x).abs() > 0.01
+                || (center.layout.padding.right - footer_spec.padding_x).abs() > 0.01
+                || (center.layout.spacing - footer_spec.spacing).abs() > 0.01
+            {
+                center.layout.padding.left = footer_spec.padding_x;
+                center.layout.padding.right = footer_spec.padding_x;
+                center.layout.spacing = footer_spec.spacing;
+                center.redraw(cx);
+            }
+        }
+        // Keep the second column slot visible whenever two columns are active so
+        // an odd final chapter page stays anchored beneath the left column.
         self.ui
             .view(cx, ids!(reader_page_second))
-            .set_visible(cx, visible_pages == 2);
+            .set_visible(cx, footer_spec.show_second_column);
+        self.ui
+            .widget(cx, ids!(reader_page_indicator_second))
+            .set_visible(cx, footer_spec.show_second_indicator);
         for (offset, id) in [
             id!(reader_page_indicator),
             id!(reader_page_indicator_second),
@@ -1041,11 +1167,8 @@ impl ReaderControls<'_> {
                 .borrow_mut::<ReaderPageIndicator>()
             {
                 match summary {
-                    Some(summary) if offset == 0 || offset < visible_pages => indicator.set_pages(
-                        cx,
-                        summary.current + offset,
-                        summary.total.unwrap_or(0),
-                    ),
+                    Some(summary) if offset == 0 || footer_spec.show_second_indicator => indicator
+                        .set_pages(cx, summary.current + offset, summary.total.unwrap_or(0)),
                     _ => indicator.set_pages(cx, 0, 0),
                 }
             }

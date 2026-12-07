@@ -8,6 +8,8 @@ mod selection;
 pub use geometry::*;
 
 use crate::app::*;
+#[cfg(test)]
+pub(in crate::app) use draw::{alternate_reader_column_layout, resolve_reader_column_layout};
 
 script_mod! {
     use mod.prelude.widgets.*
@@ -325,6 +327,10 @@ pub struct ChapterList {
     pub draw_reader_selection: DrawColor,
     #[rust]
     pub paragraph_cache: ParagraphCache,
+    /// Separate display-HTML cache for offscreen background / pre-warm
+    /// measurement so measuring other chapters never evicts the active chapter.
+    #[rust]
+    pub measure_paragraph_cache: ParagraphCache,
     #[rust]
     pub scrollbar_pointer: ScrollbarPointer,
     #[live]
@@ -375,6 +381,10 @@ pub struct ChapterList {
     pub book_pages: BookPages,
     #[rust]
     pub turn_mode: ReaderTurnMode,
+    #[rust]
+    pub last_viewport_size: DVec2,
+    #[rust]
+    pub last_dpi_factor: f64,
 }
 
 impl Widget for ChapterList {
@@ -419,7 +429,14 @@ impl Widget for ChapterList {
                 let columns = *READER_COLUMNS.read().unwrap();
                 let font = *READER_FONT.read().unwrap();
                 let font_size = *READER_FONT_SIZE.read().unwrap();
+                let bold_text = *READER_BOLD_TEXT.read().unwrap();
                 let spacing = *READER_SPACING.read().unwrap();
+                let margin = *READER_MARGIN.read().unwrap();
+                let text_width = *READER_TEXT_WIDTH.read().unwrap();
+                let char_spacing = *READER_CHARACTER_SPACING.read().unwrap();
+                let word_spacing = *READER_WORD_SPACING.read().unwrap();
+                let justify = *READER_JUSTIFY_TEXT.read().unwrap();
+                let indent = *READER_INDENT_PARAGRAPHS.read().unwrap();
                 let gloss_size = *crate::ruby_word::GLOSS_FONT_SIZE.read().unwrap();
                 let gloss_enabled = *GLOSS_ENABLED.read().unwrap();
                 hash_u64(|h| {
@@ -435,7 +452,14 @@ impl Widget for ChapterList {
                     columns.as_str().hash(h);
                     font.as_str().hash(h);
                     font_size.map(f32::to_bits).hash(h);
+                    bold_text.hash(h);
                     spacing.plain_line_spacing().to_bits().hash(h);
+                    margin.to_bits().hash(h);
+                    text_width.as_str().hash(h);
+                    char_spacing.to_bits().hash(h);
+                    word_spacing.to_bits().hash(h);
+                    justify.hash(h);
+                    indent.hash(h);
                     gloss_size.to_bits().hash(h);
                     gloss_enabled.hash(h);
                 })

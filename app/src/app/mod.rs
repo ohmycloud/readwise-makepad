@@ -39,6 +39,8 @@ mod ui;
 mod widgets;
 
 use action_guards::*;
+#[cfg(test)]
+use controllers::{effective_footer_visible_pages, reader_footer_column_spec};
 use controllers::{
     AiState, CustomiseState, LibraryState, NavigationState, ReaderControls, ReaderOverlayState,
     ReaderState, VocabState,

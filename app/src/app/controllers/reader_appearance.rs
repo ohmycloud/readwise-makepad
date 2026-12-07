@@ -38,6 +38,7 @@ impl App {
         self.sync_reader_columns_controls(cx, columns);
         self.sync_reader_customise_controls(cx);
         self.clear_reader_selection(cx);
+        self.preview_reader_layout_change(cx);
         self.invalidate_reader_pagination_layout(cx);
         self.persist_reader_settings(cx);
     }
@@ -157,7 +158,8 @@ impl App {
         *READER_FONT.write().unwrap() = font;
         self.load_reader_font(cx, font, false);
         self.sync_reader_font_controls(cx, font);
-        self.refresh_current_chapter(cx);
+        self.preview_reader_layout_change(cx);
+        self.invalidate_reader_pagination_layout(cx);
         self.sync_reader_customise_controls(cx);
         self.persist_reader_settings(cx);
     }
@@ -181,7 +183,8 @@ impl App {
         }
         *READER_SPACING.write().unwrap() = spacing;
         self.sync_reader_spacing_controls(cx, spacing);
-        self.refresh_current_chapter(cx);
+        self.preview_reader_layout_change(cx);
+        self.invalidate_reader_pagination_layout(cx);
         self.sync_reader_customise_controls(cx);
         self.persist_reader_settings(cx);
     }
@@ -222,8 +225,8 @@ impl App {
         self.ui
             .label(cx, ids!(font_size_label))
             .set_text(cx, &format!("{:.0}", new_size));
+        self.preview_reader_layout_change(cx);
         self.invalidate_reader_pagination_layout(cx);
-        self.ui.redraw(cx);
         self.sync_reader_customise_controls(cx);
         self.persist_reader_settings(cx);
     }
@@ -292,14 +295,45 @@ impl App {
     }
 
     pub(in crate::app) fn apply_reader_settings(&mut self, cx: &mut Cx, settings: ReaderSettings) {
+        self.apply_reader_settings_inner(cx, settings, true);
+    }
+
+    pub(in crate::app) fn apply_reader_settings_live(
+        &mut self,
+        cx: &mut Cx,
+        settings: ReaderSettings,
+    ) {
+        self.apply_reader_settings_inner(cx, settings, false);
+    }
+
+    fn apply_reader_settings_inner(
+        &mut self,
+        cx: &mut Cx,
+        settings: ReaderSettings,
+        full_projection: bool,
+    ) {
         use crate::ruby_word::*;
 
+        let previous = current_reader_settings();
         let settings = settings.normalized();
-        let layout_changed =
-            reader_settings_change_requires_layout(&current_reader_settings(), &settings);
+        let layout_changed = reader_settings_change_requires_layout(&previous, &settings);
+        let content_changed = reader_settings_change_requires_chapter_rebuild(&previous, &settings);
+        let scene_changed =
+            previous.theme != settings.theme || previous.background != settings.background;
+        let language_changed = previous.language != settings.language;
+        let margin_changed =
+            previous.margin != settings.margin || previous.text_width != settings.text_width;
+        let swatch_changed = previous.gloss_color_slot != settings.gloss_color_slot
+            || previous.gloss_background_slot != settings.gloss_background_slot
+            || previous.word_color_slot != settings.word_color_slot
+            || previous.word_background_slot != settings.word_background_slot
+            || previous.selection_color_slot != settings.selection_color_slot
+            || previous.highlight_color_slot != settings.highlight_color_slot;
+        let shelf_changed = scene_changed
+            || language_changed
+            || previous.library_view_mode != settings.library_view_mode;
+
         self.load_reader_font(cx, settings.font, false);
-        let scene_changed = *READER_THEME.read().unwrap() != settings.theme
-            || *READER_BACKGROUND.read().unwrap() != settings.background;
         *APP_LANGUAGE.write().unwrap() = settings.language;
         *ENGLISH_LEVEL.write().unwrap() = settings.english_level;
         if let Some(book) = CURRENT_BOOK.write().unwrap().as_mut() {
@@ -319,12 +353,14 @@ impl App {
         *READER_JUSTIFY_TEXT.write().unwrap() = settings.justify_text;
         *READER_TEXT_WIDTH.write().unwrap() = settings.text_width;
         *READER_INDENT_PARAGRAPHS.write().unwrap() = settings.indent_paragraphs;
-        if let Some(mut reader) = self
-            .ui
-            .widget(cx, ids!(chapter_list))
-            .borrow_mut::<ChapterList>()
-        {
-            reader.apply_reader_margin(cx);
+        if full_projection || margin_changed {
+            if let Some(mut reader) = self
+                .ui
+                .widget(cx, ids!(chapter_list))
+                .borrow_mut::<ChapterList>()
+            {
+                reader.apply_reader_margin(cx);
+            }
         }
         *READER_FONT_SIZE.write().unwrap() = settings.font_size;
         *GLOSS_ENABLED.write().unwrap() = settings.gloss_enabled;
@@ -336,42 +372,78 @@ impl App {
         *SELECTION_SLOT.write().unwrap() = settings.selection_color_slot;
         *crate::mark_span::HL_SLOT.write().unwrap() = settings.highlight_color_slot;
 
-        self.ui.label(cx, ids!(font_size_label)).set_text(
-            cx,
-            &settings
-                .font_size
-                .map(|value| format!("{value:.0}"))
-                .unwrap_or_else(|| tr("default").to_string()),
-        );
-        self.ui
-            .label(cx, ids!(gloss_size_label))
-            .set_text(cx, &format!("{:.1}", settings.gloss_font_size));
-        self.ui.check_box(cx, ids!(gloss_enable)).set_active(
-            cx,
-            settings.gloss_enabled,
-            Animate::No,
-        );
-        self.sync_theme_controls(cx, settings.theme);
-        self.sync_library_view_controls(cx, settings.library_view_mode);
-        self.sync_reader_background_controls(cx, settings.background);
-        self.sync_reader_columns_controls(cx, settings.columns);
-        self.sync_reader_turn_controls(cx, settings.turn_mode);
-        self.apply_reader_background(cx, settings.background);
-        self.sync_app_language_controls(cx, settings.language);
-        self.reader_controls()
-            .sync_english_level_controls(cx, settings.english_level);
-        self.apply_ui_language(cx, settings.language);
-        self.sync_reader_font_controls(cx, settings.font);
-        self.sync_reader_spacing_controls(cx, settings.spacing);
-        self.set_gloss_rows_visible(cx, settings.gloss_enabled);
-        self.refresh_swatches(cx);
+        if full_projection || previous.font_size != settings.font_size || language_changed {
+            self.ui.label(cx, ids!(font_size_label)).set_text(
+                cx,
+                &settings
+                    .font_size
+                    .map(|value| format!("{value:.0}"))
+                    .unwrap_or_else(|| tr("default").to_string()),
+            );
+        }
+        if full_projection || previous.gloss_font_size != settings.gloss_font_size {
+            self.ui
+                .label(cx, ids!(gloss_size_label))
+                .set_text(cx, &format!("{:.1}", settings.gloss_font_size));
+        }
+        if full_projection || previous.gloss_enabled != settings.gloss_enabled {
+            self.ui.check_box(cx, ids!(gloss_enable)).set_active(
+                cx,
+                settings.gloss_enabled,
+                Animate::No,
+            );
+            self.set_gloss_rows_visible(cx, settings.gloss_enabled);
+        }
+        if full_projection || previous.theme != settings.theme {
+            self.sync_theme_controls(cx, settings.theme);
+        }
+        if full_projection || previous.library_view_mode != settings.library_view_mode {
+            self.sync_library_view_controls(cx, settings.library_view_mode);
+        }
+        if full_projection || previous.background != settings.background {
+            self.sync_reader_background_controls(cx, settings.background);
+        }
+        if full_projection || previous.columns != settings.columns {
+            self.sync_reader_columns_controls(cx, settings.columns);
+        }
+        if full_projection || previous.turn_mode != settings.turn_mode {
+            self.sync_reader_turn_controls(cx, settings.turn_mode);
+        }
+        if full_projection || scene_changed {
+            self.apply_reader_background(cx, settings.background);
+        }
+        if full_projection || language_changed {
+            self.sync_app_language_controls(cx, settings.language);
+            self.apply_ui_language(cx, settings.language);
+        }
+        if full_projection || previous.english_level != settings.english_level || language_changed {
+            self.reader_controls()
+                .sync_english_level_controls(cx, settings.english_level);
+        }
+        if full_projection || previous.font != settings.font {
+            self.sync_reader_font_controls(cx, settings.font);
+        }
+        if full_projection || previous.spacing != settings.spacing {
+            self.sync_reader_spacing_controls(cx, settings.spacing);
+        }
+        if full_projection || scene_changed || swatch_changed {
+            self.refresh_swatches(cx);
+        }
 
-        if layout_changed {
+        if content_changed {
             self.refresh_current_chapter(cx);
+        } else if layout_changed {
+            if SEL_RANGE.read().unwrap().is_some() || !SELECTED_TEXT.read().unwrap().is_empty() {
+                self.clear_reader_selection(cx);
+            }
+            self.preview_reader_layout_change(cx);
+            self.invalidate_reader_pagination_layout(cx);
         } else {
             self.redraw_reader_annotations(cx);
         }
-        self.ui.widget(cx, ids!(book_shelf)).redraw(cx);
+        if full_projection || shelf_changed {
+            self.ui.widget(cx, ids!(book_shelf)).redraw(cx);
+        }
         if scene_changed {
             self.apply_runtime_theme(cx, settings.theme);
         }
@@ -474,7 +546,8 @@ impl App {
         self.ui
             .label(cx, ids!(gloss_size_label))
             .set_text(cx, &format!("{:.1}", new_size));
-        self.ui.redraw(cx);
+        self.preview_reader_layout_change(cx);
+        self.invalidate_reader_pagination_layout(cx);
         self.persist_reader_settings(cx);
     }
 
@@ -573,7 +646,7 @@ impl App {
             self.clear_reader_selection(cx);
             self.close_word_card(cx);
             self.sync_reader_turn_controls(cx, mode);
-            self.update_reader_page_footer(cx);
+            self.preview_reader_layout_change(cx);
             self.invalidate_reader_pagination_layout(cx);
             self.persist_reader_settings(cx);
         }

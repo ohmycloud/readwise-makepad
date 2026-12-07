@@ -14,6 +14,50 @@ impl ChapterList {
         code_text: Option<&str>,
         measure: bool,
     ) -> crate::reader_columns::BlockMetrics {
+        self.draw_reader_paragraph_inner(
+            cx, list, item_id, cache_id, para, code_text, measure, false, None,
+        )
+    }
+
+    /// Offscreen measurement for background chapters or idle alternate-column
+    /// pre-warming. Completely isolated from the visible chapter's HTML,
+    /// selection, text-map, hit-run, and width caches.
+    pub fn measure_isolated_paragraph(
+        &mut self,
+        cx: &mut Cx2d,
+        list: &mut ReaderList,
+        item_id: usize,
+        cache_id: usize,
+        para: &str,
+        code_text: Option<&str>,
+        page_height: f64,
+    ) -> crate::reader_columns::BlockMetrics {
+        self.draw_reader_paragraph_inner(
+            cx,
+            list,
+            item_id,
+            cache_id,
+            para,
+            code_text,
+            true,
+            true,
+            Some(page_height),
+        )
+    }
+
+    #[allow(clippy::too_many_arguments)]
+    fn draw_reader_paragraph_inner(
+        &mut self,
+        cx: &mut Cx2d,
+        list: &mut ReaderList,
+        item_id: usize,
+        cache_id: usize,
+        para: &str,
+        code_text: Option<&str>,
+        measure: bool,
+        isolated: bool,
+        page_height_override: Option<f64>,
+    ) -> crate::reader_columns::BlockMetrics {
         let reader_font = *READER_FONT.read().unwrap();
         let bold_text = *READER_BOLD_TEXT.read().unwrap();
         let reader_spacing = *READER_SPACING.read().unwrap();
@@ -98,9 +142,14 @@ impl ChapterList {
 
         // Adapt only the display HTML: list/block IDs and stored
         // selection/highlight offsets still use the original para.
-        let prepared = code_text
-            .is_none()
-            .then(|| self.paragraph_cache.get(item_id, para, indent_paragraphs));
+        let prepared = code_text.is_none().then(|| {
+            if isolated {
+                self.measure_paragraph_cache
+                    .get(cache_id, para, indent_paragraphs)
+            } else {
+                self.paragraph_cache.get(item_id, para, indent_paragraphs)
+            }
+        });
         let tracked = prepared.as_ref().is_some_and(|p| p.tracked);
         let has_gloss = para.contains("<ruby");
         let is_table = is_table_block(para);
@@ -131,10 +180,13 @@ impl ChapterList {
                 view.walk.margin.bottom = if figure_source { -6. } else { 0. };
             }
         }
-        let previous_layout_width = self
-            .item_layout_widths
-            .get(&(chapter_idx, item_id))
-            .copied();
+        let previous_layout_width = if isolated {
+            None
+        } else {
+            self.item_layout_widths
+                .get(&(chapter_idx, item_id))
+                .copied()
+        };
         let source_text: std::borrow::Cow<'_, str> = prepared
             .as_ref()
             .map(|p| std::borrow::Cow::Borrowed(p.text.as_str()))
@@ -307,11 +359,13 @@ impl ChapterList {
         crate::reader_hit::begin_capture(measure);
         crate::reader_inline_code::begin_capture(native_probe);
         crate::reader_math::begin_capture();
-        let page_height = if self.pager.active {
-            self.pager.layout.height
-        } else {
-            0.0
-        };
+        let page_height = page_height_override.unwrap_or_else(|| {
+            if self.pager.active {
+                self.pager.layout.height
+            } else {
+                0.0
+            }
+        });
         crate::chapter_image::with_measurement(measure, || {
             crate::chapter_image::with_page_height(page_height, || item.draw_all_unscoped(cx));
         });
@@ -337,7 +391,7 @@ impl ChapterList {
             Vec::new()
         };
         let mut mapping_stable = true;
-        if code_text.is_none() {
+        if code_text.is_none() && !isolated {
             let html = item.widget(cx, ids!(para_html));
             let native = html
                 .borrow::<Html>()
@@ -370,17 +424,21 @@ impl ChapterList {
             None
         };
         let used_painted_selection = painted_selection.is_some();
-        if tracked {
-            self.hit_runs
-                .insert(item.widget_uid(), (item_id, reader_source_hash(para), runs));
-        } else {
-            self.hit_runs.remove(&item.widget_uid());
+        if !measure {
+            if tracked {
+                self.hit_runs
+                    .insert(item.widget_uid(), (item_id, reader_source_hash(para), runs));
+            } else {
+                self.hit_runs.remove(&item.widget_uid());
+            }
         }
         let width_stable = previous_layout_width
             .map(|previous| reader_geometry_width_is_stable(previous, item_rect.size.x))
             .unwrap_or(false);
-        self.item_layout_widths
-            .insert((chapter_idx, item_id), item_rect.size.x);
+        if !isolated {
+            self.item_layout_widths
+                .insert((chapter_idx, item_id), item_rect.size.x);
+        }
         let make_geometry_key = |range| {
             reader_range_geometry_key(
                 chapter_idx,
@@ -426,36 +484,37 @@ impl ChapterList {
                             .map(|rect| rect.pos.y + rect.size.y - item_rect.pos.y - 2.0)
                             .fold(0.0_f64, f64::max),
                     );
-                }
-                let normalized = if para.contains("<reader_math") {
-                    normalize_math_selection_rects(&raw)
-                } else {
-                    normalize_rich_selection_rects(&raw)
-                };
-                if measure {
-                    page_lines = reader_pagination_rows(&raw);
-                }
-                let (draw_current_now, cache_for_reuse) = reader_geometry_capture_policy(
-                    probe_range,
-                    current_range,
-                    width_stable && mapping_stable,
-                );
-                if draw_current_now && mapping_stable {
-                    // Live selection is transient UI, not persistent cache.
-                    // Paint this frame immediately even while a resized item
-                    // is waiting for its next stable-width frame.
-                    captured_current_geometry = Some(normalized.clone());
-                }
-                if cache_for_reuse {
-                    if let Some(key) = probe_range.map(make_geometry_key) {
-                        self.range_geometry_cache
-                            .insert(key, rects_relative_to(&normalized, item_rect.pos));
+                    if painted_cuts.is_empty() {
+                        page_lines = reader_pagination_rows(&raw);
                     }
-                } else if mapping_stable || self.text_map(item_id, para).is_some() {
-                    // The ReaderList item was still transitioning from the
-                    // old window width. Never poison the new-width cache with
-                    // this frame; request one stable redraw instead.
-                    needs_geometry_redraw = true;
+                } else {
+                    let normalized = if para.contains("<reader_math") {
+                        normalize_math_selection_rects(&raw)
+                    } else {
+                        normalize_rich_selection_rects(&raw)
+                    };
+                    let (draw_current_now, cache_for_reuse) = reader_geometry_capture_policy(
+                        probe_range,
+                        current_range,
+                        width_stable && mapping_stable,
+                    );
+                    if draw_current_now && mapping_stable {
+                        // Live selection is transient UI, not persistent cache.
+                        // Paint this frame immediately even while a resized item
+                        // is waiting for its next stable-width frame.
+                        captured_current_geometry = Some(normalized.clone());
+                    }
+                    if cache_for_reuse {
+                        if let Some(key) = probe_range.map(make_geometry_key) {
+                            self.range_geometry_cache
+                                .insert(key, rects_relative_to(&normalized, item_rect.pos));
+                        }
+                    } else if mapping_stable || self.text_map(item_id, para).is_some() {
+                        // The ReaderList item was still transitioning from the
+                        // old window width. Never poison the new-width cache with
+                        // this frame; request one stable redraw instead.
+                        needs_geometry_redraw = true;
+                    }
                 }
             };
         }
@@ -561,11 +620,27 @@ impl ChapterList {
                 }
             };
         }
-        if !is_table && code_text.is_none() {
+        if !is_table && code_text.is_none() && (!painted_cuts.is_empty() || !page_lines.is_empty())
+        {
             let native_len = item.selection_text_len();
+            let isolated_text_map = if isolated {
+                let html = item.widget(cx, ids!(para_html));
+                html.borrow::<Html>()
+                    .and_then(|inner| crate::reader_text::native_text(&inner.text_flow))
+                    .and_then(|native| {
+                        crate::reader_text::TextMap::from_html(&source_text, para, native)
+                    })
+            } else {
+                None
+            };
+            let active_map = if isolated {
+                isolated_text_map.as_ref()
+            } else {
+                self.text_map(item_id, para)
+            };
             if !painted_cuts.is_empty() {
                 for (cut_y, native) in painted_cuts {
-                    let source = self.text_map(item_id, para).map_or_else(
+                    let source = active_map.map_or_else(
                         || reader_fallback_source_index(native, native_len, source_len),
                         |map| map.source_index(native),
                     );
@@ -577,7 +652,7 @@ impl ChapterList {
             } else {
                 for (cut_y, point) in page_lines {
                     if let Some(native) = item.selection_point_to_char_index(cx, point) {
-                        let source = self.text_map(item_id, para).map_or_else(
+                        let source = active_map.map_or_else(
                             || reader_fallback_source_index(native, native_len, source_len),
                             |map| map.source_index(native),
                         );

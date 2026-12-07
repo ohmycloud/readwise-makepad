@@ -523,7 +523,7 @@ impl App {
             self.refresh_swatches(cx);
             self.ui.redraw(cx);
         } else {
-            self.apply_reader_settings(cx, settings);
+            self.apply_reader_settings_live(cx, settings);
         }
         // Keep the working projection synchronized with normalization and reload.
         self.customise.draft = Some(current_reader_settings());

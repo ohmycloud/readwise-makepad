@@ -20,6 +20,10 @@ mod vocab;
 
 use crate::app::*;
 pub(in crate::app) use app_state::*;
+#[cfg(test)]
+pub(in crate::app) use reader_session::{
+    effective_footer_visible_pages, reader_footer_column_spec,
+};
 
 /// Projection-local wrapper caching `AppUiIndex` lookups across batched reader UI updates.
 pub(in crate::app) struct ReaderControls<'a> {

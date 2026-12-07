@@ -25,6 +25,16 @@ pub(in crate::app) fn reader_colour_panel_blocks_event(panel_open: bool, event: 
         )
 }
 
+/// Only settings that alter chapter HTML/gloss chunks require rebuilding `PARAGRAPHS`.
+/// Pure typography, column, and margin changes reflow the existing paragraphs in-place
+/// without bumping `READER_CONTENT_VERSION` or dropping `reflow_source`.
+pub(in crate::app) fn reader_settings_change_requires_chapter_rebuild(
+    current: &ReaderSettings,
+    next: &ReaderSettings,
+) -> bool {
+    current.english_level != next.english_level || current.gloss_enabled != next.gloss_enabled
+}
+
 /// Page geometry is independent of scene/annotation paints and UI preferences.
 pub(in crate::app) fn reader_settings_change_requires_layout(
     current: &ReaderSettings,

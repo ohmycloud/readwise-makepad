@@ -395,4 +395,156 @@ mod reader_pagination_tests {
         assert_eq!(reader_last_page_start(12, 4), 8);
         assert_eq!(reader_last_page_start(0, 4), 0);
     }
+
+    #[test]
+    fn two_column_footer_aligns_to_column_geometry_and_anchors_odd_last_page() {
+        use crate::reader_book_pages::DisplaySummary;
+        use crate::reader_columns::ColumnLayout;
+
+        let two_col = ColumnLayout {
+            count: 2,
+            width: 480.0,
+            height: 700.0,
+            left: 112.0,
+            top: 24.0,
+            gap: 56.0,
+        };
+        let full_spread = reader_footer_column_spec(two_col, 2);
+        assert_eq!(full_spread.padding_x, 112.0);
+        assert_eq!(full_spread.spacing, 56.0);
+        assert!(full_spread.show_second_column);
+        assert!(full_spread.show_second_indicator);
+
+        // Odd final page of a chapter in 2-column mode: keep the second slot
+        // visible so column 1's page number stays anchored under column 1.
+        let odd_last = reader_footer_column_spec(two_col, 1);
+        assert_eq!(odd_last.padding_x, 112.0);
+        assert_eq!(odd_last.spacing, 56.0);
+        assert!(odd_last.show_second_column);
+        assert!(!odd_last.show_second_indicator);
+
+        let one_col = ColumnLayout {
+            count: 1,
+            width: 960.0,
+            height: 700.0,
+            left: 80.0,
+            top: 24.0,
+            gap: 0.0,
+        };
+        let single = reader_footer_column_spec(one_col, 1);
+        assert_eq!(single.padding_x, 80.0);
+        assert_eq!(single.spacing, 0.0);
+        assert!(!single.show_second_column);
+        assert!(!single.show_second_indicator);
+
+        // Cold 2-col preview on the very last page of a book never duplicates
+        // the final page number into the right column.
+        let end_summary = DisplaySummary {
+            current: 100,
+            total: Some(100),
+            pages_left_in_chapter: Some(0),
+            current_exact: false,
+            total_exact: false,
+            chapter_exact: false,
+        };
+        assert_eq!(
+            effective_footer_visible_pages(two_col, 2, Some(end_summary)),
+            1
+        );
+    }
+
+    #[test]
+    fn alternate_column_layout_switches_on_wide_viewports_and_skips_narrow_phones() {
+        use readwise_core::settings::ReaderTextWidth;
+
+        let wide = dvec2(1280.0, 800.0);
+        let width_preset = ReaderTextWidth::default();
+        let one =
+            resolve_reader_column_layout(wide, ReaderColumns::One, 1, 16.0, width_preset, 0.35);
+        assert_eq!(one.count, 1);
+        let alt_two = alternate_reader_column_layout(wide, one, 16.0, width_preset, 0.35)
+            .expect("wide viewport supports 2-column alternate");
+        assert_eq!(alt_two.count, 2);
+        let alt_one = alternate_reader_column_layout(wide, alt_two, 16.0, width_preset, 0.35)
+            .expect("2-column layout alternates back to 1-column");
+        assert_eq!(alt_one.count, 1);
+
+        let phone = dvec2(390.0, 844.0);
+        let mobile_one =
+            resolve_reader_column_layout(phone, ReaderColumns::One, 1, 16.0, width_preset, 0.35);
+        assert_eq!(mobile_one.count, 1);
+        assert!(
+            alternate_reader_column_layout(phone, mobile_one, 16.0, width_preset, 0.35).is_none()
+        );
+    }
+
+    #[test]
+    fn column_and_typography_switches_skip_chapter_rebuild_while_gloss_and_level_rebuild() {
+        let base = ReaderSettings::default();
+        let layout_only: [fn(&mut ReaderSettings); 12] = [
+            |s| s.columns = ReaderColumns::Two,
+            |s| s.turn_mode = ReaderTurnMode::Slide,
+            |s| s.font = ReaderFont::Athelas,
+            |s| s.font_size = Some(18.0),
+            |s| s.bold_text = true,
+            |s| s.spacing = ReaderSpacing::Relaxed,
+            |s| s.character_spacing = 0.1,
+            |s| s.word_spacing = 0.1,
+            |s| s.margin = 0.5,
+            |s| s.justify_text = true,
+            |s| s.text_width = readwise_core::settings::ReaderTextWidth::Narrow,
+            |s| s.indent_paragraphs = true,
+        ];
+        for change in layout_only {
+            let mut next = base.clone();
+            change(&mut next);
+            assert!(reader_settings_change_requires_layout(&base, &next));
+            assert!(
+                !reader_settings_change_requires_chapter_rebuild(&base, &next),
+                "layout-only change must not rebuild chapter chunks: {next:?}"
+            );
+        }
+        let mut gloss_change = base.clone();
+        gloss_change.gloss_enabled = !base.gloss_enabled;
+        assert!(reader_settings_change_requires_chapter_rebuild(
+            &base,
+            &gloss_change
+        ));
+        let mut level_change = base.clone();
+        level_change.english_level = EnglishLevel::C1;
+        assert!(reader_settings_change_requires_chapter_rebuild(
+            &base,
+            &level_change
+        ));
+    }
+
+    #[test]
+    fn live_column_switch_previews_footer_synchronously_and_uses_isolated_measurement() {
+        let appearance = include_str!("../controllers/reader_appearance.rs");
+        let set_cols = appearance
+            .split("    pub(in crate::app) fn set_reader_columns(")
+            .nth(1)
+            .unwrap()
+            .split("    pub(in crate::app) fn sync_reader_turn_controls(")
+            .next()
+            .unwrap();
+        assert!(set_cols.contains("self.preview_reader_layout_change(cx)"));
+        assert!(!set_cols.contains("refresh_current_chapter"));
+
+        let apply_inner = appearance
+            .split("    fn apply_reader_settings_inner(")
+            .nth(1)
+            .unwrap()
+            .split("    pub(in crate::app) fn persist_reader_settings(")
+            .next()
+            .unwrap();
+        assert!(apply_inner.contains("reader_settings_change_requires_chapter_rebuild"));
+        assert!(apply_inner.contains("self.preview_reader_layout_change(cx)"));
+
+        let draw = include_str!("../widgets/chapter_list/draw.rs");
+        assert!(draw.contains("configure_with_area("));
+        assert!(draw.contains("measure_isolated_paragraph("));
+        assert!(draw.contains("next_prewarm_work("));
+        assert!(draw.contains("pub fn sync_layout_preview("));
+    }
 }
