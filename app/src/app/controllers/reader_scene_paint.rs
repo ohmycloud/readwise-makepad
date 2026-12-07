@@ -25,13 +25,11 @@ impl ReaderControls<'_> {
                 &[],
             );
         }
-        for id in [
-            id!(library_tag_filter),
-            id!(library_view_list),
-            id!(library_view_grid),
-            id!(import_epub_btn),
-        ] {
+        for id in [id!(library_tag_filter), id!(import_epub_btn)] {
             apply_library_control_palette(cx, self.ui.widget(cx, &[id]), palette);
+        }
+        for id in [id!(library_view_list), id!(library_view_grid)] {
+            apply_radio_tab_palette(cx, self.ui.widget(cx, &[id]), palette);
         }
 
         for id in [
@@ -135,13 +133,6 @@ impl ReaderControls<'_> {
             id!(vocab_filter_all),
             id!(vocab_filter_learning),
             id!(vocab_filter_mastered),
-        ] {
-            apply_library_control_palette(cx, self.ui.widget(cx, &[id]), palette);
-        }
-        // Settings contains many RadioButtonTabFlat/CheckBox controls whose
-        // active state otherwise falls back to the default white widget skin.
-        // Keep every setting choice in the same reading-surface scene.
-        for id in [
             id!(language_chinese),
             id!(language_english),
             id!(theme_dark),
@@ -150,18 +141,23 @@ impl ReaderControls<'_> {
             id!(reader_background_sepia),
             id!(reader_background_sage),
             id!(reader_background_night),
+            id!(reader_background_theme),
             id!(reader_columns_one),
             id!(reader_columns_two),
             id!(reader_columns_auto),
             id!(reader_turn_curl),
             id!(reader_turn_slide),
             id!(reader_turn_scroll),
-            id!(reader_background_theme),
-            id!(reader_font_choice),
-            id!(english_level_choice),
             id!(reader_spacing_default),
             id!(reader_spacing_comfortable),
             id!(reader_spacing_relaxed),
+        ] {
+            apply_radio_tab_palette(cx, self.ui.widget(cx, &[id]), palette);
+        }
+        // Keep dropdowns and checkboxes aligned with the active reading scene.
+        for id in [
+            id!(reader_font_choice),
+            id!(english_level_choice),
             id!(gloss_enable),
             id!(local_ai_auto_start),
         ] {

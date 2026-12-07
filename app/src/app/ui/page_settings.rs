@@ -6,6 +6,11 @@ script_mod! {
     use mod.prelude.widgets.*
     use mod.widgets.*
 
+    let SettingsOptionTab = mod.widgets.AppRadioTab{
+        height: Fit
+        padding: Inset{left: 10 right: 10 top: 6 bottom: 6}
+    }
+
     mod.widgets.PageSettings = ScrollYView{
     width: Fill height: Fill
     flow: Down padding: 24 spacing: 12
@@ -20,8 +25,8 @@ script_mod! {
         flow: Flow.Right{wrap: true row_align: RowAlign.Center} spacing: 12
         align: Align{y: 0.5}
         language_label := Label{text: "界面语言"}
-        language_chinese := RadioButtonTabFlat{text: "中文"}
-        language_english := RadioButtonTabFlat{text: "英文"}
+        language_chinese := SettingsOptionTab{text: "中文"}
+        language_english := SettingsOptionTab{text: "英文"}
     }
     english_level_section := View{
         width: Fill height: Fit
@@ -41,6 +46,7 @@ script_mod! {
         }
         english_level_hint := Label{
             width: Fill height: Fit
+            flow: Flow.Right{wrap: true}
             text: "水平越高，注音越少；C3 仅注音有道导入词。已认识词不注音。"
             draw_text.color: theme.color_label_inner_inactive
             draw_text.text_style.font_size: 9
@@ -51,42 +57,53 @@ script_mod! {
         flow: Flow.Right{wrap: true row_align: RowAlign.Center} spacing: 12
         align: Align{y: 0.5}
         theme_label := Label{text: "外观主题"}
-        theme_dark := RadioButtonTabFlat{text: "深色"}
-        theme_light := RadioButtonTabFlat{text: "浅色"}
+        theme_dark := SettingsOptionTab{text: "深色"}
+        theme_light := SettingsOptionTab{text: "浅色"}
     }
     reader_background_row := View{
         width: Fill height: Fit
-        flow: Flow.Right{wrap: true} spacing: 12
+        flow: Right spacing: 12
         align: Align{y: 0.5}
         reader_background_label := Label{text: "阅读背景"}
-        reader_background_paper := RadioButtonTabFlat{text: "纸白"}
-        reader_background_sepia := RadioButtonTabFlat{text: "米黄"}
-        reader_background_sage := RadioButtonTabFlat{text: "浅绿"}
-        reader_background_night := RadioButtonTabFlat{text: "夜间"}
-        reader_background_theme := RadioButtonTabFlat{text: "跟随主题"}
+        reader_background_options := View{
+            width: Fit height: Fit
+            flow: Right spacing: 8
+            align: Align{y: 0.5}
+            reader_background_paper := SettingsOptionTab{text: "纸白"}
+            reader_background_sepia := SettingsOptionTab{text: "米黄"}
+            reader_background_sage := SettingsOptionTab{text: "浅绿"}
+            reader_background_night := SettingsOptionTab{text: "夜间"}
+            reader_background_theme := SettingsOptionTab{text: "跟随主题"}
+        }
     }
     reader_turn_mode_row := View{
         width: Fill height: Fit
-        flow: Flow.Right{wrap: true} spacing: 12
+        flow: Right spacing: 12
         align: Align{y: 0.5}
         reader_turn_mode_label := Label{text: "翻页方式"}
-        reader_turn_curl := RadioButtonTabFlat{text: "仿真翻页"}
-        reader_turn_slide := RadioButtonTabFlat{text: "左右滑动"}
-        reader_turn_scroll := RadioButtonTabFlat{text: "上下滚动"}
+        reader_turn_mode_options := View{
+            width: Fit height: Fit
+            flow: Right spacing: 8
+            align: Align{y: 0.5}
+            reader_turn_curl := SettingsOptionTab{text: "仿真翻页"}
+            reader_turn_slide := SettingsOptionTab{text: "左右滑动"}
+            reader_turn_scroll := SettingsOptionTab{text: "上下滚动"}
+        }
     }
     reader_scroll_hint := Label{
         visible: false
         width: Fill height: Fit
+        flow: Flow.Right{wrap: true}
         text: "上下滚动使用单列连续正文，不显示页码。"
     }
     reader_columns_row := View{
         width: Fill height: Fit
-        flow: Flow.Right{wrap: true} spacing: 12
+        flow: Flow.Right{wrap: true row_align: RowAlign.Center} spacing: 12
         align: Align{y: 0.5}
         reader_columns_label := Label{text: "正文分栏"}
-        reader_columns_one := RadioButtonTabFlat{text: "单列"}
-        reader_columns_two := RadioButtonTabFlat{text: "双列"}
-        reader_columns_auto := RadioButtonTabFlat{text: "自动"}
+        reader_columns_one := SettingsOptionTab{text: "单列"}
+        reader_columns_two := SettingsOptionTab{text: "双列"}
+        reader_columns_auto := SettingsOptionTab{text: "自动"}
     }
     font_family_row := View{
         width: Fill height: Fit
@@ -106,9 +123,9 @@ script_mod! {
         flow: Flow.Right{wrap: true row_align: RowAlign.Center} spacing: 12
         align: Align{y: 0.5}
         line_spacing_label := Label{text: "正文行距"}
-        reader_spacing_default := RadioButtonTabFlat{text: "默认"}
-        reader_spacing_comfortable := RadioButtonTabFlat{text: "舒适"}
-        reader_spacing_relaxed := RadioButtonTabFlat{text: "宽松"}
+        reader_spacing_default := SettingsOptionTab{text: "默认"}
+        reader_spacing_comfortable := SettingsOptionTab{text: "舒适"}
+        reader_spacing_relaxed := SettingsOptionTab{text: "宽松"}
     }
     font_row := View{
         width: Fill height: Fit
@@ -213,7 +230,8 @@ script_mod! {
         }
     }
     settings_hint := Label{
-        width: Fill
+        width: Fill height: Fit
+        flow: Flow.Right{wrap: true}
         text: "阅读设置与外观主题更改后自动保存在本机。"
         draw_text.color: theme.color_label_inner_inactive
         draw_text.text_style.font_size: 9
@@ -244,6 +262,7 @@ script_mod! {
     }
     ai_settings_status := Label{
         width: Fill height: Fit
+        flow: Flow.Right{wrap: true}
         text: "密钥保存在本机应用数据库中。"
         draw_text.color: theme.color_label_inner_inactive
         draw_text.text_style.font_size: 9
@@ -259,6 +278,7 @@ script_mod! {
         }
         local_ai_description := Label{
             width: Fill height: Fit
+            flow: Flow.Right{wrap: true}
             text: "填写已安装的 llama-server 与 GGUF 文件路径。服务只监听 127.0.0.1；启动后聊天会自动切换到本地模型。"
             draw_text.color: theme.color_label_inner_inactive
             draw_text.text_style.font_size: 9
@@ -317,6 +337,7 @@ script_mod! {
         }
         local_ai_status := Label{
             width: Fill height: Fit
+            flow: Flow.Right{wrap: true}
             text: "本地服务未启动。macOS 可通过 brew install llama.cpp 安装。"
             draw_text.color: theme.color_label_inner_inactive
             draw_text.text_style.font_size: 9

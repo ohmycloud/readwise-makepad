@@ -71,7 +71,7 @@ script_mod! {
                 library_actions := View{
                     width: Fit height: Fit flow: Right spacing: 10
                     align: Align{y: 0.5}
-                library_view_list := RadioButtonTabFlat{
+                library_view_list := mod.widgets.AppRadioTab{
                     height: 32
                     padding: Inset{left: 12 right: 12 top: 0 bottom: 0}
                     align: Align{x: 0.5 y: 0.5}
@@ -79,7 +79,7 @@ script_mod! {
                     draw_bg.color: theme.color_bg_app
                     draw_bg.color_active: theme.color_bg_app
                 }
-                library_view_grid := RadioButtonTabFlat{
+                library_view_grid := mod.widgets.AppRadioTab{
                     height: 32
                     padding: Inset{left: 12 right: 12 top: 0 bottom: 0}
                     align: Align{x: 0.5 y: 0.5}

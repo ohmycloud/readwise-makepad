@@ -7,12 +7,12 @@ script_mod! {
     use mod.widgets.*
 
     let WordCardAction = ButtonFlat{
-        width: Fit height: 36
-        padding: Inset{left: 13 right: 13 top: 6 bottom: 6}
-        spacing: 7
-        icon_walk: Walk{width: 16 height: 16}
+        width: Fit height: 30
+        padding: Inset{left: 10 right: 10 top: 4 bottom: 4}
+        spacing: 5
+        icon_walk: Walk{width: 14 height: 14}
         draw_text.text_style.font_size: 11
-        draw_bg.border_radius: 10.0
+        draw_bg.border_radius: 8.0
     }
     let WordCardArrow = View{
         width: 24 height: 13
@@ -551,50 +551,50 @@ script_mod! {
                 flow: Overlay
                 word_card := RoundedShadowView{
                     visible: false
-                    width: 540 height: 340
+                    width: 480 height: 260
                     new_batch: true
                     flow: Down
                     draw_bg.color: theme.color_bg_container
                     draw_bg.border_color: theme.color_bg_highlight_inline
-                    draw_bg.border_radius: 16.0
+                    draw_bg.border_radius: 14.0
                     draw_bg.shadow_color: #0002
-                    draw_bg.shadow_radius: 22.0
-                    draw_bg.shadow_offset: vec2(0, 7)
+                    draw_bg.shadow_radius: 20.0
+                    draw_bg.shadow_offset: vec2(0, 6)
                     card_head := View{
                         width: Fill height: Fit
-                        padding: Inset{left: 22 right: 14 top: 18 bottom: 10}
-                        flow: Down spacing: 5
+                        padding: Inset{left: 18 right: 12 top: 12 bottom: 6}
+                        flow: Down spacing: 3
                         View{
                             width: Fill height: Fit
-                            spacing: 10 align: Align{y: 0.5}
+                            spacing: 8 align: Align{y: 0.5}
                             card_word := Label{
-                                width: Fit{max: FitBound.Abs(290)} text: ""
+                                width: Fit{max: FitBound.Abs(260)} text: ""
                                 max_lines: 2 text_overflow: Ellipsis
-                                draw_text.text_style: theme.font_bold{font_size: 26}
+                                draw_text.text_style: theme.font_bold{font_size: 22}
                             }
                             card_speak_btn := ButtonFlatter{
-                                width: 40 height: 40 text: ""
-                                icon_walk: Walk{width: 20 height: 20}
+                                width: 32 height: 32 text: ""
+                                icon_walk: Walk{width: 17 height: 17}
                                 draw_icon.svg: crate_resource("self:resources/icons/word_speak.svg")
                             }
                             card_pos_badge := RoundedView{
                                 visible: false
                                 width: Fit height: Fit
-                                padding: Inset{left: 10 right: 10 top: 5 bottom: 5}
+                                padding: Inset{left: 8 right: 8 top: 3 bottom: 3}
                                 new_batch: true
                                 draw_bg.color: #x397cf015
-                                draw_bg.border_radius: 7.0
+                                draw_bg.border_radius: 6.0
                                 card_pos := Label{
-                                    width: Fit{max: FitBound.Abs(95)}
+                                    width: Fit{max: FitBound.Abs(88)}
                                     max_lines: 1 text_overflow: Ellipsis
                                     text: "" draw_text.color: #x397cf0
-                                    draw_text.text_style.font_size: 11
+                                    draw_text.text_style.font_size: 10.5
                                 }
                             }
                             Filler{}
                             close_card_btn := ButtonFlatter{
-                                width: 40 height: 40 text: ""
-                                icon_walk: Walk{width: 20 height: 20}
+                                width: 32 height: 32 text: ""
+                                icon_walk: Walk{width: 17 height: 17}
                                 draw_icon.svg: crate_resource("self:resources/icons/word_close.svg")
                             }
                         }
@@ -602,22 +602,23 @@ script_mod! {
                             visible: false
                             width: Fill text: ""
                             draw_text.color: theme.color_label_inner_inactive
-                            draw_text.text_style.font_size: 12
+                            draw_text.text_style.font_size: 11.5
                         }
                     }
                     card_body := ScrollYView{
                         width: Fill height: Fill
                         new_batch: true
-                        flow: Down spacing: 14
-                        padding: Inset{left: 22 right: 22 top: 8 bottom: 18}
+                        flow: Down spacing: 8
+                        padding: Inset{left: 18 right: 18 top: 4 bottom: 10}
                         card_gloss := Label{
                             width: Fill text: ""
-                            draw_text.text_style.font_size: 12
+                            flow: Flow.Right{wrap: true}
+                            draw_text.text_style.font_size: 11.5
                         }
                         card_context_group := View{
                             visible: false
                             width: Fill height: Fit
-                            flow: Down spacing: 6
+                            flow: Down spacing: 3
                             card_context_title := Label{
                                 text: "书中原句"
                                 draw_text.color: theme.color_label_inner_inactive
@@ -625,8 +626,9 @@ script_mod! {
                             }
                             card_context := Label{
                                 width: Fill text: ""
+                                flow: Flow.Right{wrap: true}
                                 draw_text.color: theme.color_label_inner_inactive
-                                draw_text.text_style.font_size: 11
+                                draw_text.text_style.font_size: 10.5
                             }
                         }
                     }
@@ -636,11 +638,12 @@ script_mod! {
                     }
                     card_foot := View{
                         width: Fill height: Fit
-                        padding: Inset{left: 18 right: 18 top: 12 bottom: 12}
+                        padding: Inset{left: 14 right: 14 top: 8 bottom: 9}
                         flow: Down spacing: 6
                         card_actions := View{
                             width: Fill height: Fit
-                            flow: Flow.Right{wrap: true} spacing: 8
+                            flow: Right spacing: 6
+                            align: Align{y: 0.5}
                             know_btn := WordCardAction{text: "标为已认识"}
                             add_vocab_btn := WordCardAction{
                                 text: "加入生词本"
@@ -658,12 +661,13 @@ script_mod! {
                         card_more_menu := View{
                             visible: false
                             width: Fill height: Fit
-                            flow: Flow.Right{wrap: true} spacing: 8
+                            flow: Flow.Right{wrap: true} spacing: 6
                             card_copy_btn := WordCardAction{text: "复制单词"}
                         }
                         card_hint := Label{
                             visible: false
                             width: Fill text: ""
+                            flow: Flow.Right{wrap: true}
                             draw_text.color: theme.color_label_inner_inactive
                             draw_text.text_style.font_size: 9
                         }

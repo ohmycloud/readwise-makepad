@@ -725,10 +725,11 @@ impl App {
             top: 24.0,
             bottom: 24.0,
         };
-        for id in [id!(page_settings), id!(page_statistics), id!(page_vocab)] {
+        for id in [id!(page_statistics), id!(page_vocab)] {
             let mut page = self.ui.widget(cx, &[id]);
             script_apply_eval!(cx, page, {padding: #(scroll_padding)});
         }
+        self.sync_settings_page_layout(cx);
         let reader_safe_padding = Inset {
             left: safe_area_insets.left,
             right: safe_area_insets.right,
@@ -752,6 +753,116 @@ impl App {
         self.sync_reader_panel_layout(cx);
         self.ui.redraw(cx);
         true
+    }
+
+    pub(in crate::app) fn sync_settings_page_layout(&self, cx: &mut Cx) {
+        let size = if self.nav.responsive_window_size.x > 0.0 {
+            self.nav.responsive_window_size
+        } else {
+            cx.display_context.screen_size
+        };
+        if size.x <= 0.0 {
+            return;
+        }
+        let safe = self.nav.safe_area_insets;
+        let usable_width = (size.x - safe.left - safe.right).max(240.0);
+        let layout = settings_option_row_layout(
+            usable_width,
+            self.nav.compact_layout,
+            app_language() == AppLanguage::English,
+        );
+        let settings_padding = Inset {
+            left: safe.left + layout.page_pad_x,
+            right: safe.right + layout.page_pad_x,
+            top: if self.nav.compact_layout { 16.0 } else { 24.0 },
+            bottom: 24.0,
+        };
+        let mut settings_page = self.ui.widget(cx, ids!(page_settings));
+        script_apply_eval!(cx, settings_page, {padding: #(settings_padding)});
+
+        for row_id in [id!(reader_background_row), id!(reader_turn_mode_row)] {
+            if let Some(mut row) = self.ui.widget(cx, &[row_id]).borrow_mut::<View>() {
+                row.layout.flow = if layout.stack_label {
+                    Flow::Down
+                } else {
+                    Flow::right()
+                };
+                row.layout.spacing = layout.row_spacing;
+                row.layout.align = if layout.stack_label {
+                    Align { x: 0.0, y: 0.0 }
+                } else {
+                    Align { x: 0.0, y: 0.5 }
+                };
+            }
+        }
+        for group_id in [
+            id!(reader_background_options),
+            id!(reader_turn_mode_options),
+        ] {
+            if let Some(mut group) = self.ui.widget(cx, &[group_id]).borrow_mut::<View>() {
+                group.layout.flow = Flow::right();
+                group.layout.spacing = layout.option_spacing;
+                group.layout.align = Align { x: 0.0, y: 0.5 };
+            }
+        }
+        for row_id in [
+            id!(language_row),
+            id!(theme_row),
+            id!(reader_columns_row),
+            id!(line_spacing_row),
+        ] {
+            if let Some(mut row) = self.ui.widget(cx, &[row_id]).borrow_mut::<View>() {
+                row.layout.spacing = layout.row_spacing;
+            }
+        }
+        for label_id in [
+            id!(language_label),
+            id!(english_level_label),
+            id!(theme_label),
+            id!(reader_background_label),
+            id!(reader_turn_mode_label),
+            id!(reader_columns_label),
+            id!(font_family_label),
+            id!(line_spacing_label),
+            id!(font_size_title),
+            id!(gloss_size_title),
+        ] {
+            if let Some(mut label) = self.ui.label(cx, &[label_id]).borrow_mut() {
+                label.draw_text.text_style.font_size = layout.font_size;
+            }
+        }
+        let tab_padding = Inset {
+            left: layout.tab_pad_x,
+            right: layout.tab_pad_x,
+            top: layout.tab_pad_y,
+            bottom: layout.tab_pad_y,
+        };
+        for tab_id in [
+            id!(language_chinese),
+            id!(language_english),
+            id!(theme_dark),
+            id!(theme_light),
+            id!(reader_background_paper),
+            id!(reader_background_sepia),
+            id!(reader_background_sage),
+            id!(reader_background_night),
+            id!(reader_background_theme),
+            id!(reader_turn_curl),
+            id!(reader_turn_slide),
+            id!(reader_turn_scroll),
+            id!(reader_columns_one),
+            id!(reader_columns_two),
+            id!(reader_columns_auto),
+            id!(reader_spacing_default),
+            id!(reader_spacing_comfortable),
+            id!(reader_spacing_relaxed),
+        ] {
+            let mut tab = self.ui.widget(cx, &[tab_id]);
+            script_apply_eval!(cx, tab, {
+                padding: #(tab_padding)
+                draw_text +: { text_style +: { font_size: #(layout.font_size) } }
+            });
+        }
     }
 
     pub(in crate::app) fn text_input_has_focus(&self, cx: &Cx) -> bool {

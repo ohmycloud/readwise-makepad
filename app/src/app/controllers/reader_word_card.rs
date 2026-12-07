@@ -111,13 +111,13 @@ impl App {
             .read()
             .unwrap()
             .unwrap_or(READER_FONT_DEFAULT)
-            * 0.85)
-            .clamp(11.0, 13.0);
+            * 0.82)
+            .clamp(10.5, 12.0);
         for (id, font_size) in [
-            (id!(card_word), size * 2.3),
-            (id!(card_gloss), size * 1.1),
-            (id!(card_context), size),
-            (id!(card_phonetic), size * 1.1),
+            (id!(card_word), (size * 1.9).clamp(20.0, 23.0)),
+            (id!(card_gloss), size * 1.05),
+            (id!(card_context), size * 0.95),
+            (id!(card_phonetic), size * 1.0),
         ] {
             if let Some(mut label) = self.ui.label(cx, &[id]).borrow_mut() {
                 label.draw_text.text_style.font_size = font_size;
@@ -145,11 +145,20 @@ impl App {
             self.nav.safe_area_insets,
         );
         let card = self.ui.view(cx, ids!(word_card));
-        let card_height = word_card_height(viewport);
-        let (position, width) = word_card_geometry(viewport, anchor, card_height);
+        let width = word_card_width(viewport);
         let narrow = width < 400.0;
+        let action_style = word_card_action_style(width, app_language() == AppLanguage::English);
+        let body_font_size = (READER_FONT_SIZE
+            .read()
+            .unwrap()
+            .unwrap_or(READER_FONT_DEFAULT)
+            * 0.82)
+            .clamp(10.5, 12.0);
+        let mut meanings = String::new();
+        let mut phonetic_visible = false;
         if let Some((word, lemma, gloss)) = &self.overlays.card {
             let content = crate::reader_word_card::content(word, lemma, gloss);
+            meanings = content.meanings;
             self.ui
                 .widget(cx, ids!(card_pos_badge))
                 .set_visible(cx, !narrow && !content.part_of_speech.is_empty());
@@ -160,13 +169,66 @@ impl App {
             } else {
                 content.phonetic
             };
+            phonetic_visible = !phonetic.is_empty();
             self.ui
                 .label(cx, ids!(card_phonetic))
                 .set_text(cx, &phonetic);
             self.ui
                 .widget(cx, ids!(card_phonetic))
-                .set_visible(cx, !phonetic.is_empty());
+                .set_visible(cx, phonetic_visible);
         }
+        let hint_visible = self.ui.widget(cx, ids!(card_hint)).visible();
+        let card_height = word_card_content_height(
+            viewport,
+            width,
+            &meanings,
+            phonetic_visible,
+            &self.overlays.word_card_context,
+            self.overlays.word_card_more_open,
+            hint_visible,
+            body_font_size,
+            action_style,
+        );
+        let (position, width) = word_card_geometry(viewport, anchor, card_height);
+        let pad_x = if narrow { 14.0 } else { 18.0 };
+        if let Some(mut head) = self.ui.view(cx, ids!(card_head)).borrow_mut() {
+            head.layout.padding = Inset {
+                left: pad_x,
+                right: if narrow { 10.0 } else { 12.0 },
+                top: if narrow { 11.0 } else { 12.0 },
+                bottom: if narrow { 5.0 } else { 6.0 },
+            };
+        }
+        if let Some(mut body) = self.ui.view(cx, ids!(card_body)).borrow_mut() {
+            body.layout.padding = Inset {
+                left: pad_x,
+                right: pad_x,
+                top: 4.0,
+                bottom: 10.0,
+            };
+        }
+        if let Some(mut foot) = self.ui.view(cx, ids!(card_foot)).borrow_mut() {
+            foot.layout.padding = Inset {
+                left: action_style.foot_pad_x,
+                right: action_style.foot_pad_x,
+                top: action_style.foot_pad_y,
+                bottom: action_style.foot_pad_y,
+            };
+        }
+        if let Some(mut actions_row) = self.ui.view(cx, ids!(card_actions)).borrow_mut() {
+            actions_row.layout.spacing = action_style.row_spacing;
+        }
+        let button_padding = Inset {
+            left: action_style.button_pad_x,
+            right: action_style.button_pad_x,
+            top: 4.0,
+            bottom: 4.0,
+        };
+        let icon_walk = Walk {
+            width: Size::Fixed(action_style.icon_size),
+            height: Size::Fixed(action_style.icon_size),
+            ..Walk::default()
+        };
         for id in [
             id!(add_vocab_btn),
             id!(card_dictionary_btn),
@@ -175,26 +237,25 @@ impl App {
             id!(card_copy_btn),
         ] {
             let mut button = self.ui.widget(cx, &[id]);
-            let font_size = if narrow { 11.0 } else { 12.5 };
-            script_apply_eval!(cx, button, { draw_text.text_style.font_size: #(font_size) });
+            script_apply_eval!(cx, button, {
+                height: #(action_style.button_height)
+                padding: #(button_padding)
+                spacing: #(action_style.button_spacing)
+                icon_walk: #(icon_walk)
+                draw_text +: { text_style +: { font_size: #(action_style.font_size) } }
+            });
         }
         if let Some(mut label) = self.ui.label(cx, ids!(card_word)).borrow_mut() {
             label.walk.width = Size::Fit {
                 min: None,
                 max: Some(FitBound::Abs(
-                    (width - if narrow { 130.0 } else { 240.0 }).max(40.0),
+                    (width - if narrow { 112.0 } else { 200.0 }).max(40.0),
                 )),
             };
             label.draw_text.text_style.font_size = if narrow {
-                23.0
+                20.0
             } else {
-                (READER_FONT_SIZE
-                    .read()
-                    .unwrap()
-                    .unwrap_or(READER_FONT_DEFAULT)
-                    * 0.85)
-                    .clamp(11.0, 13.0)
-                    * 2.3
+                (body_font_size * 1.9).clamp(20.0, 23.0)
             };
         }
         let Some(mut inner) = card.borrow_mut() else {
@@ -205,10 +266,15 @@ impl App {
             Size::Fixed(value) => value,
             _ => -1.0,
         };
+        let old_height = match inner.walk.height {
+            Size::Fixed(value) => value,
+            _ => -1.0,
+        };
         let changed = old_position
             .map(|old| (old.x - position.x).abs() > 0.5 || (old.y - position.y).abs() > 0.5)
             .unwrap_or(true)
-            || (old_width - width).abs() > 0.5;
+            || (old_width - width).abs() > 0.5
+            || (old_height - card_height).abs() > 0.5;
         inner.walk.abs_pos = Some(position);
         inner.walk.width = Size::Fixed(width);
         inner.walk.height = Size::Fixed(card_height);
@@ -354,6 +420,10 @@ impl App {
                 };
                 self.ui.label(cx, ids!(card_hint)).set_text(cx, hint);
                 self.ui.widget(cx, ids!(card_hint)).set_visible(cx, true);
+                if self.overlays.word_card_anchor.is_some() {
+                    self.position_word_card(cx);
+                    self.ui.widget(cx, ids!(word_card_layer)).redraw(cx);
+                }
                 self.set_selection_hint(cx, hint);
                 if *added {
                     spawn_load_vocab();
@@ -598,6 +668,7 @@ impl App {
             controls
                 .widget(cx, ids!(card_more_menu))
                 .set_visible(cx, self.overlays.word_card_more_open);
+            self.position_word_card(cx);
             controls.widget(cx, ids!(word_card_layer)).redraw(cx);
         }
         if controls.button(cx, ids!(card_copy_btn)).clicked(actions) {
@@ -607,6 +678,8 @@ impl App {
                     .label(cx, ids!(card_hint))
                     .set_text(cx, localized("已复制", "Copied"));
                 controls.widget(cx, ids!(card_hint)).set_visible(cx, true);
+                self.position_word_card(cx);
+                controls.widget(cx, ids!(word_card_layer)).redraw(cx);
             }
         }
         if controls.button(cx, ids!(close_card_btn)).clicked(actions) {
@@ -622,6 +695,8 @@ impl App {
                     .label(cx, ids!(card_hint))
                     .set_text(cx, localized("加入中…", "Adding…"));
                 controls.widget(cx, ids!(card_hint)).set_visible(cx, true);
+                self.position_word_card(cx);
+                controls.widget(cx, ids!(word_card_layer)).redraw(cx);
                 spawn_add_vocab(lemma, word, gloss, book_id, context);
             }
         }

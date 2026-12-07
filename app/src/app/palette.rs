@@ -375,11 +375,15 @@ pub(in crate::app) fn apply_library_control_palette(
     let muted = palette.muted;
     let border = palette.border;
     let accent = palette.accent;
-    let hover = palette.hover;
+    let hover = if is_touch_platform() {
+        surface
+    } else {
+        palette.hover
+    };
     let pressed = palette.pressed;
-    // All library header controls belong to the page, not the popup layer.
-    // Apply every state after settings load/reapply; the initial template can
-    // otherwise retain the startup paper palette instead of the saved one.
+    // Reserve the accent border strictly for `active` so hover/focus states on
+    // touchscreens (where FingerHoverOut never fires) never impersonate an
+    // active selection on unselected controls.
     apply_widget_paint(
         cx,
         widget,
@@ -393,12 +397,12 @@ pub(in crate::app) fn apply_library_control_palette(
             (ids!(draw_bg.border_color), border),
             (ids!(draw_bg.border_color_active), accent),
             (ids!(draw_bg.border_color_2), border),
-            (ids!(draw_bg.border_color_hover), accent),
-            (ids!(draw_bg.border_color_2_hover), accent),
-            (ids!(draw_bg.border_color_focus), accent),
-            (ids!(draw_bg.border_color_2_focus), accent),
-            (ids!(draw_bg.border_color_down), accent),
-            (ids!(draw_bg.border_color_2_down), accent),
+            (ids!(draw_bg.border_color_hover), border),
+            (ids!(draw_bg.border_color_2_hover), border),
+            (ids!(draw_bg.border_color_focus), border),
+            (ids!(draw_bg.border_color_2_focus), border),
+            (ids!(draw_bg.border_color_down), border),
+            (ids!(draw_bg.border_color_2_down), border),
             (ids!(draw_bg.border_color_disabled), border),
             (ids!(draw_bg.border_color_2_disabled), border),
             (ids!(draw_bg.arrow_color), text),
@@ -406,6 +410,57 @@ pub(in crate::app) fn apply_library_control_palette(
             (ids!(draw_bg.arrow_color_focus), text),
             (ids!(draw_bg.arrow_color_down), text),
             (ids!(draw_bg.arrow_color_disabled), muted),
+            (ids!(draw_text.color), text),
+            (ids!(draw_text.color_active), accent),
+            (ids!(draw_text.color_hover), text),
+            (ids!(draw_text.color_focus), text),
+            (ids!(draw_text.color_down), text),
+            (ids!(draw_text.color_disabled), muted),
+        ],
+        &[],
+    );
+}
+
+pub(in crate::app) fn apply_radio_tab_palette(
+    cx: &mut Cx,
+    widget: WidgetRef,
+    palette: ReaderScenePalette,
+) {
+    let surface = palette.surface;
+    let text = palette.text;
+    let muted = palette.muted;
+    let border = palette.border;
+    let accent = palette.accent;
+    let hover = if is_touch_platform() {
+        surface
+    } else {
+        palette.hover
+    };
+    let pressed = palette.pressed;
+    // Give the selected tab a subtle accent-tinted fill alongside its accent
+    // border and text so active choices stand out clearly on every theme.
+    let active_fill = vec4(
+        surface.x + (accent.x - surface.x) * 0.10,
+        surface.y + (accent.y - surface.y) * 0.10,
+        surface.z + (accent.z - surface.z) * 0.10,
+        1.0,
+    );
+    apply_widget_paint(
+        cx,
+        widget,
+        &[
+            (ids!(draw_bg.color), surface),
+            (ids!(draw_bg.color_active), active_fill),
+            (ids!(draw_bg.color_focus), surface),
+            (ids!(draw_bg.color_disabled), surface),
+            (ids!(draw_bg.color_hover), hover),
+            (ids!(draw_bg.color_down), pressed),
+            (ids!(draw_bg.border_color), border),
+            (ids!(draw_bg.border_color_active), accent),
+            (ids!(draw_bg.border_color_hover), border),
+            (ids!(draw_bg.border_color_focus), border),
+            (ids!(draw_bg.border_color_down), border),
+            (ids!(draw_bg.border_color_disabled), border),
             (ids!(draw_text.color), text),
             (ids!(draw_text.color_active), accent),
             (ids!(draw_text.color_hover), text),
@@ -861,5 +916,72 @@ mod reader_scene_palette_tests {
                 expected
             );
         }
+    }
+
+    #[test]
+    fn radio_tabs_reserve_accent_border_for_active_and_mix_active_after_hover() {
+        // Every selectable radio tab across Settings, Library, and Vocabulary
+        // must use AppRadioTab rather than raw RadioButtonTabFlat.
+        for (name, source) in [
+            ("page_settings.rs", include_str!("ui/page_settings.rs")),
+            ("pages_library.rs", include_str!("ui/pages_library.rs")),
+            ("pages_study.rs", include_str!("ui/pages_study.rs")),
+        ] {
+            assert!(
+                !source.contains("RadioButtonTabFlat"),
+                "{name} must use mod.widgets.AppRadioTab instead of raw RadioButtonTabFlat"
+            );
+            assert!(
+                source.contains("mod.widgets.AppRadioTab"),
+                "{name} should reference mod.widgets.AppRadioTab"
+            );
+        }
+
+        // AppRadioTab must mix `active` AFTER `hover` and `down` in both
+        // draw_bg and draw_text so touch-retained hover never overrides active.
+        let templates = include_str!("ui/templates.rs");
+        let app_radio = templates
+            .split("mod.widgets.AppRadioTab = RadioButtonTabFlat{")
+            .nth(1)
+            .unwrap();
+        let draw_bg = app_radio.split("draw_text +:").next().unwrap();
+        let draw_text = app_radio.split("draw_text +:").nth(1).unwrap();
+        assert!(
+            draw_bg
+                .find(".mix(self.border_color_hover, self.hover)")
+                .unwrap()
+                < draw_bg
+                    .find(".mix(self.border_color_active, self.active)")
+                    .unwrap()
+        );
+        assert!(
+            draw_text
+                .find(".mix(self.color_hover, self.hover)")
+                .unwrap()
+                < draw_text
+                    .find(".mix(self.color_active, self.active)")
+                    .unwrap()
+        );
+
+        // Hover/focus borders must never use `accent` (which mimics active).
+        let palette_src = include_str!("palette.rs");
+        let control_fn = palette_src
+            .split("pub(in crate::app) fn apply_library_control_palette(")
+            .nth(1)
+            .unwrap()
+            .split("pub(in crate::app) fn apply_reader_surface_palette(")
+            .next()
+            .unwrap();
+        for forbidden in [
+            "(ids!(draw_bg.border_color_hover), accent)",
+            "(ids!(draw_bg.border_color_focus), accent)",
+            "(ids!(draw_bg.border_color_down), accent)",
+        ] {
+            assert!(
+                !control_fn.contains(forbidden),
+                "control palette must not paint hover/focus/down with accent: {forbidden}"
+            );
+        }
+        assert!(control_fn.contains("(ids!(draw_bg.border_color_active), accent)"));
     }
 }

@@ -39,19 +39,19 @@ script_mod! {
             vocab_filters := View{
                 width: Fit height: Fit
                 flow: Right spacing: 8
-                vocab_filter_all := RadioButtonTabFlat{
+                vocab_filter_all := mod.widgets.AppRadioTab{
                     height: 34
                     padding: Inset{left: 12 right: 12 top: 0 bottom: 0}
                     align: Align{x: 0.5 y: 0.5}
                     text: "全部"
                 }
-                vocab_filter_learning := RadioButtonTabFlat{
+                vocab_filter_learning := mod.widgets.AppRadioTab{
                     height: 34
                     padding: Inset{left: 12 right: 12 top: 0 bottom: 0}
                     align: Align{x: 0.5 y: 0.5}
                     text: "学习中"
                 }
-                vocab_filter_mastered := RadioButtonTabFlat{
+                vocab_filter_mastered := mod.widgets.AppRadioTab{
                     height: 34
                     padding: Inset{left: 12 right: 12 top: 0 bottom: 0}
                     align: Align{x: 0.5 y: 0.5}

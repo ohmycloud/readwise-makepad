@@ -296,13 +296,303 @@ pub(in crate::app) fn selection_popup_height(viewport: Rect, content_height: f64
         .min((viewport.size.y - SELECTION_POPUP_SIDE_INSET * 2.0).max(1.0))
 }
 
-pub(in crate::app) const WORD_CARD_MAX_WIDTH: f64 = 540.0;
+pub(in crate::app) const WORD_CARD_MAX_WIDTH: f64 = 480.0;
 pub(in crate::app) const WORD_CARD_SIDE_INSET: f64 = 12.0;
-pub(in crate::app) const WORD_CARD_GAP: f64 = 24.0;
-pub(in crate::app) const WORD_CARD_ESTIMATED_HEIGHT: f64 = 340.0;
+pub(in crate::app) const WORD_CARD_NARROW_SIDE_INSET: f64 = 8.0;
+pub(in crate::app) const WORD_CARD_GAP: f64 = 18.0;
+pub(in crate::app) const WORD_CARD_MIN_HEIGHT: f64 = 152.0;
+pub(in crate::app) const WORD_CARD_MAX_HEIGHT: f64 = 320.0;
+
+pub(in crate::app) fn word_card_horizontal_inset(viewport: Rect) -> f64 {
+    let preferred = if viewport.size.x < 420.0 {
+        WORD_CARD_NARROW_SIDE_INSET
+    } else {
+        WORD_CARD_SIDE_INSET
+    };
+    preferred.min(viewport.size.x.max(0.0) * 0.25)
+}
+
+pub(in crate::app) fn word_card_width(viewport: Rect) -> f64 {
+    let horizontal_inset = word_card_horizontal_inset(viewport);
+    WORD_CARD_MAX_WIDTH.min((viewport.size.x - horizontal_inset * 2.0).max(1.0))
+}
 
 pub(in crate::app) fn word_card_height(viewport: Rect) -> f64 {
-    WORD_CARD_ESTIMATED_HEIGHT.min((viewport.size.y - WORD_CARD_SIDE_INSET * 2.0).max(1.0))
+    WORD_CARD_MAX_HEIGHT.min((viewport.size.y - WORD_CARD_SIDE_INSET * 2.0).max(1.0))
+}
+
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub(in crate::app) struct WordCardActionStyle {
+    pub(in crate::app) foot_pad_x: f64,
+    pub(in crate::app) foot_pad_y: f64,
+    pub(in crate::app) row_spacing: f64,
+    pub(in crate::app) button_height: f64,
+    pub(in crate::app) button_pad_x: f64,
+    pub(in crate::app) button_spacing: f64,
+    pub(in crate::app) icon_size: f64,
+    pub(in crate::app) font_size: f32,
+}
+
+/// Keeps all four word-card footer actions on a single horizontal row across
+/// desktop, iOS, and Android widths without clipping or wrapping to two rows.
+pub(in crate::app) fn word_card_action_style(
+    card_width: f64,
+    english: bool,
+) -> WordCardActionStyle {
+    if english {
+        if card_width >= 460.0 {
+            WordCardActionStyle {
+                foot_pad_x: 12.0,
+                foot_pad_y: 8.0,
+                row_spacing: 5.0,
+                button_height: 30.0,
+                button_pad_x: 7.0,
+                button_spacing: 3.0,
+                icon_size: 12.0,
+                font_size: 9.5,
+            }
+        } else if card_width >= 355.0 {
+            WordCardActionStyle {
+                foot_pad_x: 6.0,
+                foot_pad_y: 7.0,
+                row_spacing: 4.0,
+                button_height: 28.0,
+                button_pad_x: 4.5,
+                button_spacing: 0.0,
+                icon_size: 0.0,
+                font_size: 8.5,
+            }
+        } else {
+            WordCardActionStyle {
+                foot_pad_x: 5.0,
+                foot_pad_y: 6.0,
+                row_spacing: 2.0,
+                button_height: 27.0,
+                button_pad_x: 3.0,
+                button_spacing: 0.0,
+                icon_size: 0.0,
+                font_size: 7.5,
+            }
+        }
+    } else if card_width >= 450.0 {
+        WordCardActionStyle {
+            foot_pad_x: 12.0,
+            foot_pad_y: 8.0,
+            row_spacing: 6.0,
+            button_height: 30.0,
+            button_pad_x: 9.0,
+            button_spacing: 5.0,
+            icon_size: 14.0,
+            font_size: 10.5,
+        }
+    } else if card_width >= 395.0 {
+        WordCardActionStyle {
+            foot_pad_x: 8.0,
+            foot_pad_y: 7.0,
+            row_spacing: 5.0,
+            button_height: 29.0,
+            button_pad_x: 7.0,
+            button_spacing: 3.0,
+            icon_size: 12.0,
+            font_size: 9.5,
+        }
+    } else if card_width >= 365.0 {
+        WordCardActionStyle {
+            foot_pad_x: 8.0,
+            foot_pad_y: 7.0,
+            row_spacing: 4.0,
+            button_height: 28.0,
+            button_pad_x: 6.0,
+            button_spacing: 3.0,
+            icon_size: 11.0,
+            font_size: 9.0,
+        }
+    } else if card_width >= 336.0 {
+        WordCardActionStyle {
+            foot_pad_x: 6.0,
+            foot_pad_y: 6.0,
+            row_spacing: 4.0,
+            button_height: 28.0,
+            button_pad_x: 5.0,
+            button_spacing: 2.0,
+            icon_size: 11.0,
+            font_size: 8.5,
+        }
+    } else {
+        WordCardActionStyle {
+            foot_pad_x: 6.0,
+            foot_pad_y: 6.0,
+            row_spacing: 3.0,
+            button_height: 27.0,
+            button_pad_x: 4.0,
+            button_spacing: 2.0,
+            icon_size: 10.0,
+            font_size: 8.0,
+        }
+    }
+}
+
+fn estimate_wrapped_lines(text: &str, max_width: f64, font_size: f64) -> usize {
+    let max_width = max_width.max(40.0);
+    let mut lines = 0usize;
+    for raw_line in text.split('\n') {
+        if raw_line.trim().is_empty() {
+            lines += 1;
+            continue;
+        }
+        let width: f64 = raw_line
+            .chars()
+            .map(|ch| {
+                if ch.is_ascii() {
+                    font_size * 0.65
+                } else {
+                    font_size * 1.28
+                }
+            })
+            .sum();
+        lines += (width / max_width).ceil().max(1.0) as usize;
+    }
+    lines.max(1)
+}
+
+#[allow(clippy::too_many_arguments)]
+pub(in crate::app) fn word_card_content_height(
+    viewport: Rect,
+    card_width: f64,
+    meanings: &str,
+    phonetic_visible: bool,
+    context: &str,
+    more_open: bool,
+    hint_visible: bool,
+    body_font_size: f32,
+    action_style: WordCardActionStyle,
+) -> f64 {
+    let max_height = word_card_height(viewport);
+    let narrow = card_width < 400.0;
+    let pad_x = if narrow { 14.0 } else { 18.0 };
+    let head_pad_y = if narrow { 16.0 } else { 18.0 };
+    let head_height = head_pad_y
+        + 32.0
+        + if phonetic_visible {
+            3.0 + (body_font_size as f64) * 1.45
+        } else {
+            0.0
+        };
+    let body_inner_w = (card_width - pad_x * 2.0).max(120.0);
+    let gloss_font = (body_font_size as f64) * 1.05;
+    let gloss_lines = estimate_wrapped_lines(meanings, body_inner_w, gloss_font);
+    let mut body_height = 4.0 + 10.0 + (gloss_lines as f64) * (gloss_font * 1.55);
+    if !context.trim().is_empty() {
+        let ctx_font = (body_font_size as f64) * 0.95;
+        let ctx_lines = estimate_wrapped_lines(context, body_inner_w, ctx_font);
+        body_height += 8.0 + 15.0 + 3.0 + (ctx_lines as f64) * (ctx_font * 1.5);
+    }
+    // Small cushion prevents an unnecessary scrollbar from subpixel text height differences.
+    body_height += 12.0;
+    let foot_height = action_style.foot_pad_y * 2.0
+        + action_style.button_height
+        + if more_open {
+            6.0 + action_style.button_height
+        } else {
+            0.0
+        }
+        + if hint_visible { 6.0 + 16.0 } else { 0.0 };
+    let desired = head_height + body_height + 1.0 + foot_height;
+    desired.clamp(WORD_CARD_MIN_HEIGHT.min(max_height), max_height)
+}
+
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub(in crate::app) struct SettingsOptionRowLayout {
+    pub(in crate::app) stack_label: bool,
+    pub(in crate::app) page_pad_x: f64,
+    pub(in crate::app) row_spacing: f64,
+    pub(in crate::app) option_spacing: f64,
+    pub(in crate::app) tab_pad_x: f64,
+    pub(in crate::app) tab_pad_y: f64,
+    pub(in crate::app) font_size: f32,
+}
+
+/// Computes symmetric single-row sizing for Settings option rows (`阅读背景`, `翻页方式`, etc.)
+/// so all 5 background choices and all 3 page-turn choices stay on one row across iOS, Android,
+/// and desktop viewports.
+pub(in crate::app) fn settings_option_row_layout(
+    usable_width: f64,
+    compact: bool,
+    english: bool,
+) -> SettingsOptionRowLayout {
+    let page_pad_x = if compact || usable_width < 520.0 {
+        if usable_width < 400.0 {
+            14.0
+        } else {
+            16.0
+        }
+    } else {
+        24.0
+    };
+    let content_width = (usable_width - page_pad_x * 2.0).max(240.0);
+    if english {
+        if content_width >= 560.0 {
+            SettingsOptionRowLayout {
+                stack_label: false,
+                page_pad_x,
+                row_spacing: 12.0,
+                option_spacing: 8.0,
+                tab_pad_x: 10.0,
+                tab_pad_y: 6.0,
+                font_size: 10.0,
+            }
+        } else if content_width >= 355.0 {
+            SettingsOptionRowLayout {
+                stack_label: true,
+                page_pad_x,
+                row_spacing: 6.0,
+                option_spacing: 5.0,
+                tab_pad_x: 6.5,
+                tab_pad_y: 5.5,
+                font_size: 9.0,
+            }
+        } else {
+            SettingsOptionRowLayout {
+                stack_label: true,
+                page_pad_x,
+                row_spacing: 6.0,
+                option_spacing: 4.0,
+                tab_pad_x: 4.5,
+                tab_pad_y: 5.0,
+                font_size: 8.0,
+            }
+        }
+    } else if content_width >= 430.0 {
+        SettingsOptionRowLayout {
+            stack_label: false,
+            page_pad_x,
+            row_spacing: 12.0,
+            option_spacing: 8.0,
+            tab_pad_x: 10.0,
+            tab_pad_y: 6.0,
+            font_size: 10.0,
+        }
+    } else if content_width >= 345.0 {
+        SettingsOptionRowLayout {
+            stack_label: false,
+            page_pad_x,
+            row_spacing: 7.0,
+            option_spacing: 5.0,
+            tab_pad_x: 7.0,
+            tab_pad_y: 5.5,
+            font_size: 9.5,
+        }
+    } else {
+        SettingsOptionRowLayout {
+            stack_label: content_width < 305.0,
+            page_pad_x,
+            row_spacing: 6.0,
+            option_spacing: 4.0,
+            tab_pad_x: 6.0,
+            tab_pad_y: 5.0,
+            font_size: 9.0,
+        }
+    }
 }
 pub(in crate::app) const LIBRARY_ACTION_MENU_MAX_WIDTH: f64 = 238.0;
 pub(in crate::app) const LIBRARY_ACTION_MENU_ESTIMATED_HEIGHT: f64 = 238.0;
@@ -364,9 +654,9 @@ pub(in crate::app) fn word_card_geometry(
     anchor: DVec2,
     card_height: f64,
 ) -> (DVec2, f64) {
-    let horizontal_inset = WORD_CARD_SIDE_INSET.min(viewport.size.x.max(0.0) * 0.25);
+    let horizontal_inset = word_card_horizontal_inset(viewport);
     let vertical_inset = WORD_CARD_SIDE_INSET.min(viewport.size.y.max(0.0) * 0.25);
-    let card_width = WORD_CARD_MAX_WIDTH.min((viewport.size.x - horizontal_inset * 2.0).max(1.0));
+    let card_width = word_card_width(viewport);
     let min_x = viewport.pos.x + horizontal_inset;
     let max_x = (viewport.pos.x + viewport.size.x - horizontal_inset - card_width).max(min_x);
     let x = (anchor.x - card_width * 0.5).clamp(min_x, max_x);
@@ -383,7 +673,7 @@ pub(in crate::app) fn word_card_geometry(
     } else {
         below.clamp(min_y, max_y)
     };
-    (dvec2(x, y), card_width)
+    (dvec2(x, y.clamp(min_y, max_y)), card_width)
 }
 
 pub(in crate::app) fn library_action_menu_geometry(
@@ -863,8 +1153,8 @@ mod selection_popup_tests {
             size: dvec2(800.0, 600.0),
         };
         let (position, width) = word_card_geometry(viewport, dvec2(500.0, 400.0), 116.0);
-        assert_eq!(width, 540.0);
-        assert_eq!(position, dvec2(230.0, 424.0));
+        assert_eq!(width, 480.0);
+        assert_eq!(position, dvec2(260.0, 418.0));
     }
 
     #[test]
@@ -874,8 +1164,8 @@ mod selection_popup_tests {
             size: dvec2(320.0, 500.0),
         };
         let (position, width) = word_card_geometry(viewport, dvec2(28.0, 55.0), 116.0);
-        assert_eq!(width, 296.0);
-        assert_eq!(position, dvec2(32.0, 79.0));
+        assert_eq!(width, 304.0);
+        assert_eq!(position, dvec2(28.0, 73.0));
     }
 
     #[test]
@@ -884,8 +1174,168 @@ mod selection_popup_tests {
             pos: dvec2(0.0, 0.0),
             size: dvec2(800.0, 700.0),
         };
-        let (position, _) = word_card_geometry(viewport, dvec2(400.0, 650.0), 340.0);
-        assert_eq!(position.y, 286.0);
+        let (position, _) = word_card_geometry(viewport, dvec2(400.0, 650.0), 320.0);
+        assert_eq!(position.y, 312.0);
+    }
+
+    #[test]
+    fn word_card_content_height_is_compact_for_short_entries_and_grows_for_rich_entries() {
+        let desktop = Rect {
+            pos: dvec2(0.0, 0.0),
+            size: dvec2(1280.0, 800.0),
+        };
+        let width = word_card_width(desktop);
+        let style = word_card_action_style(width, false);
+        let short = word_card_content_height(
+            desktop,
+            width,
+            "1. 网站（全球资讯网的主机站）",
+            false,
+            "Visit the official Zig website.",
+            false,
+            false,
+            11.5,
+            style,
+        );
+        // Short single-sense cards must stay compact instead of padding out to 340px.
+        assert!((160.0..=215.0).contains(&short), "short height={short}");
+
+        let rich = word_card_content_height(
+            desktop,
+            width,
+            "1. (摩尔斯讯号的)点\n\n2. [化] 小沙眼；小孔沙眼\n\n3. 补充释义示例条目",
+            true,
+            "one dit. The result is that every character takes nine dits of time to send.",
+            true,
+            true,
+            11.5,
+            style,
+        );
+        assert!(rich > short + 60.0, "rich={rich}, short={short}");
+        assert!(rich <= WORD_CARD_MAX_HEIGHT);
+    }
+
+    #[test]
+    fn word_card_four_actions_fit_one_row_across_phone_and_desktop_widths() {
+        let estimated_row_width = |style: WordCardActionStyle, english: bool| -> f64 {
+            let text_w = if english {
+                // "Mark as Known" + "Add to Vocabulary" + "Dictionary" + "More" = 44 chars
+                44.0 * (style.font_size as f64) * 0.78
+            } else {
+                // "标为已认识" + "加入生词本" + "在词典中查看" + "更多" = 18 CJK chars
+                18.0 * (style.font_size as f64) * 1.45
+            };
+            let icons_w = if style.icon_size > 0.0 {
+                3.0 * (style.icon_size + style.button_spacing)
+            } else {
+                0.0
+            };
+            let pads_w = 4.0 * style.button_pad_x * 2.0;
+            let gaps_w = 3.0 * style.row_spacing;
+            text_w + icons_w + pads_w + gaps_w
+        };
+
+        for screen_w in [320.0, 360.0, 375.0, 390.0, 430.0, 1280.0] {
+            let viewport = Rect {
+                pos: dvec2(0.0, 0.0),
+                size: dvec2(screen_w, 800.0),
+            };
+            let card_w = word_card_width(viewport);
+            for english in [false, true] {
+                let style = word_card_action_style(card_w, english);
+                let inner_w = card_w - style.foot_pad_x * 2.0;
+                let row_w = estimated_row_width(style, english);
+                assert!(
+                    row_w <= inner_w,
+                    "screen={screen_w} english={english} card_w={card_w} row_w={row_w:.1} > inner_w={inner_w:.1}"
+                );
+            }
+        }
+
+        // Structural guard: card_actions must stay single-row (`flow: Right`), never `wrap: true`.
+        let reader_ui = include_str!("ui/pages_reader.rs");
+        let actions_block = reader_ui
+            .split("card_actions := View{")
+            .nth(1)
+            .unwrap()
+            .split("know_btn :=")
+            .next()
+            .unwrap();
+        assert!(actions_block.contains("flow: Right"));
+        assert!(!actions_block.contains("wrap: true"));
+    }
+
+    #[test]
+    fn settings_background_and_turn_mode_rows_fit_one_row_on_ios_android_and_desktop() {
+        let estimated_zh_row_width =
+            |layout: SettingsOptionRowLayout, tabs: usize, total_cjk: usize| -> f64 {
+                let cjk = (layout.font_size as f64) * 1.45;
+                let options_w = (total_cjk - 4) as f64 * cjk
+                    + (tabs as f64) * (layout.tab_pad_x * 2.0)
+                    + ((tabs - 1) as f64) * layout.option_spacing;
+                if layout.stack_label {
+                    options_w
+                } else {
+                    4.0 * cjk + 6.0 + layout.row_spacing + options_w
+                }
+            };
+
+        for (width, compact) in [
+            (360.0, true),   // Android compact portrait
+            (375.0, true),   // iPhone SE / mini
+            (390.0, true),   // iPhone 14/15/16
+            (430.0, true),   // iPhone Pro Max
+            (1280.0, false), // Desktop
+        ] {
+            let zh = settings_option_row_layout(width, compact, false);
+            assert!(
+                !zh.stack_label,
+                "Chinese settings rows should stay inline on width={width}"
+            );
+            let content_w = width - zh.page_pad_x * 2.0;
+            // 阅读背景(4) + 纸白(2)+米黄(2)+浅绿(2)+夜间(2)+跟随主题(4) = 16 CJK chars, 5 tabs
+            let bg_w = estimated_zh_row_width(zh, 5, 16);
+            // 翻页方式(4) + 仿真翻页(4)+左右滑动(4)+上下滚动(4) = 16 CJK chars, 3 tabs
+            let turn_w = estimated_zh_row_width(zh, 3, 16);
+            assert!(
+                bg_w <= content_w,
+                "width={width}: background row {bg_w:.1} exceeds content_w={content_w:.1}"
+            );
+            assert!(
+                turn_w <= content_w,
+                "width={width}: turn-mode row {turn_w:.1} exceeds content_w={content_w:.1}"
+            );
+
+            let en = settings_option_row_layout(width, compact, true);
+            let en_content_w = width - en.page_pad_x * 2.0;
+            let en_bg_opts = 33.0 * (en.font_size as f64) * 0.78
+                + 5.0 * (en.tab_pad_x * 2.0)
+                + 4.0 * en.option_spacing;
+            let en_turn_opts = 40.0 * (en.font_size as f64) * 0.78
+                + 3.0 * (en.tab_pad_x * 2.0)
+                + 2.0 * en.option_spacing;
+            assert!(
+                en_bg_opts <= en_content_w,
+                "EN width={width}: bg options {en_bg_opts:.1} > {en_content_w:.1}"
+            );
+            assert!(
+                en_turn_opts <= en_content_w,
+                "EN width={width}: turn options {en_turn_opts:.1} > {en_content_w:.1}"
+            );
+        }
+
+        // Structural guards in page_settings.rs
+        let settings_ui = include_str!("ui/page_settings.rs");
+        assert!(settings_ui.contains("reader_background_options := View{"));
+        assert!(settings_ui.contains("reader_turn_mode_options := View{"));
+        let hint_block = settings_ui
+            .split("english_level_hint := Label{")
+            .nth(1)
+            .unwrap()
+            .split('}')
+            .next()
+            .unwrap();
+        assert!(hint_block.contains("wrap: true"));
     }
 
     #[test]

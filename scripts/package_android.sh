@@ -5,6 +5,64 @@ script_dir="$(cd "$(dirname "$0")" && pwd)"
 project_dir="$(cd "$script_dir/.." && pwd)"
 cd "$project_dir"
 
+install_apk=false
+launch_app=false
+install_only=false
+device_serial="${READWISE_ANDROID_SERIAL:-}"
+
+usage() {
+    cat <<'EOF'
+Usage: scripts/package_android.sh [options]
+
+Options:
+  --install         Install the signed APK onto a connected Android device via adb
+  --launch          Launch ReadWise on the device after installing (implies --install)
+  --install-only    Skip building and install the existing dist APK (implies --install)
+  --serial <id>     Target Android device serial (or set READWISE_ANDROID_SERIAL)
+  -h, --help        Show this help message
+EOF
+}
+
+while [[ $# -gt 0 ]]; do
+    case "$1" in
+        --install)
+            install_apk=true
+            shift
+            ;;
+        --launch)
+            install_apk=true
+            launch_app=true
+            shift
+            ;;
+        --install-only)
+            install_apk=true
+            install_only=true
+            shift
+            ;;
+        --serial)
+            if [[ $# -lt 2 ]]; then
+                echo "--serial requires a device serial argument" >&2
+                exit 1
+            fi
+            device_serial="$2"
+            shift 2
+            ;;
+        --serial=*)
+            device_serial="${1#*=}"
+            shift
+            ;;
+        -h|--help)
+            usage
+            exit 0
+            ;;
+        *)
+            echo "Unknown option: $1" >&2
+            usage >&2
+            exit 1
+            ;;
+    esac
+done
+
 # Ensure rustup's cargo/rustc (which has Android targets installed) takes
 # precedence over any Homebrew/system rustc in PATH.
 if [[ -d "$HOME/.cargo/bin" ]]; then
@@ -32,6 +90,77 @@ fi
 android_abi="${READWISE_ANDROID_ABI:-aarch64}"
 version_code="${READWISE_ANDROID_VERSION_CODE:-2}"
 dist_dir="$project_dir/target/dist"
+dist_apk="$dist_dir/ReadWise-android-$android_abi-$app_version.apk"
+android_package="org.ohmycloud.readwise"
+android_activity="org.ohmycloud.readwise/.MakepadApp"
+
+locate_android_sdk_dir() {
+    if [[ -n "${READWISE_ANDROID_SDK_PATH:-}" ]]; then
+        (cd "$READWISE_ANDROID_SDK_PATH" && pwd)
+        return 0
+    fi
+    local android_jar_guess
+    android_jar_guess="$(find "$HOME/.cargo/git/checkouts" -type f \
+        -path '*/tools/cargo_makepad/android_33_*/platforms/*/android.jar' \
+        -print -quit 2>/dev/null || true)"
+    if [[ -z "$android_jar_guess" ]]; then
+        return 1
+    fi
+    dirname "$(dirname "$(dirname "$android_jar_guess")")"
+}
+
+install_apk_to_device() {
+    local apk_path="$1"
+    if [[ ! -f "$apk_path" ]]; then
+        echo "APK not found for install: $apk_path" >&2
+        exit 1
+    fi
+    local sdk_dir=""
+    sdk_dir="$(locate_android_sdk_dir || true)"
+    local adb_bin=""
+    if [[ -n "$sdk_dir" && -x "$sdk_dir/platform-tools/adb" ]]; then
+        adb_bin="$sdk_dir/platform-tools/adb"
+    elif command -v adb >/dev/null 2>&1; then
+        adb_bin="$(command -v adb)"
+    else
+        echo "Could not locate adb; install Android platform-tools or set READWISE_ANDROID_SDK_PATH" >&2
+        exit 1
+    fi
+
+    local -a adb_cmd=("$adb_bin")
+    if [[ -n "$device_serial" ]]; then
+        adb_cmd+=(-s "$device_serial")
+    else
+        local -a connected=()
+        while IFS= read -r serial; do
+            [[ -n "$serial" ]] && connected+=("$serial")
+        done < <("$adb_bin" devices | awk 'NR > 1 && $2 == "device" { print $1 }')
+        if [[ ${#connected[@]} -eq 0 ]]; then
+            echo "No authorized Android device found via $adb_bin devices." >&2
+            echo "Enable USB debugging and authorize this computer on the phone, then retry." >&2
+            exit 1
+        elif [[ ${#connected[@]} -gt 1 ]]; then
+            echo "Multiple Android devices connected: ${connected[*]}" >&2
+            echo "Specify one with --serial <id> or READWISE_ANDROID_SERIAL." >&2
+            exit 1
+        fi
+        device_serial="${connected[0]}"
+        adb_cmd+=(-s "$device_serial")
+    fi
+
+    echo "Installing $apk_path to Android device $device_serial..."
+    "${adb_cmd[@]}" install -r "$apk_path"
+    echo "Installed ReadWise ($android_package) on $device_serial."
+    if [[ "$launch_app" == true ]]; then
+        echo "Launching $android_activity on $device_serial..."
+        "${adb_cmd[@]}" shell am start -n "$android_activity"
+    fi
+}
+
+if [[ "$install_only" == true ]]; then
+    install_apk_to_device "$dist_apk"
+    exit 0
+fi
 
 # Validate the workspace lockfile first. `cargo makepad android` builds via a
 # generated single-crate wrapper workspace that excludes `readwise-web`, so its
@@ -71,17 +200,9 @@ if [[ ! -f "$generated_activity" || ! -d "$java_classes" ]]; then
     exit 1
 fi
 
-if [[ -n "${READWISE_ANDROID_SDK_PATH:-}" ]]; then
-    android_sdk_dir="$(cd "$READWISE_ANDROID_SDK_PATH" && pwd)"
-else
-    android_jar_guess="$(find "$HOME/.cargo/git/checkouts" -type f \
-        -path '*/tools/cargo_makepad/android_33_*/platforms/*/android.jar' \
-        -print -quit 2>/dev/null)"
-    if [[ -z "$android_jar_guess" ]]; then
-        echo "Could not locate cargo-makepad's Android SDK; set READWISE_ANDROID_SDK_PATH" >&2
-        exit 1
-    fi
-    android_sdk_dir="$(dirname "$(dirname "$(dirname "$android_jar_guess")")")"
+if ! android_sdk_dir="$(locate_android_sdk_dir)"; then
+    echo "Could not locate cargo-makepad's Android SDK; set READWISE_ANDROID_SDK_PATH" >&2
+    exit 1
 fi
 
 android_jar="$(find "$android_sdk_dir/platforms" -type f -name android.jar -print -quit)"
@@ -236,6 +357,10 @@ test -s "$dist_apk"
 
 echo "Android APK: $dist_apk"
 echo "The APK uses cargo-makepad's development signature and is intended for device testing."
+
+if [[ "$install_apk" == true ]]; then
+    install_apk_to_device "$dist_apk"
+fi
 
 release_keystore="${READWISE_ANDROID_KEYSTORE:-}"
 if [[ -z "$release_keystore" ]]; then

@@ -387,6 +387,7 @@ impl ReaderControls<'_> {
         }
 
         self.refresh_swatch_names(cx, language);
+        self.sync_settings_page_layout(cx);
         self.ui
             .label(cx, ids!(settings_hint))
             .set_text(cx, crate::i18n::text(language, "reader_settings_saved"));
