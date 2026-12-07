@@ -143,12 +143,11 @@ impl Widget for ChapterImage {
                 palette.1,
             ) {
                 self.pixel_size = Some((prepared.width, prepared.height));
-                let bitmap = makepad_widgets::image_cache::ImageBuffer {
-                    width: prepared.width,
-                    height: prepared.height,
-                    data: prepared.data.clone(),
-                    animation: None,
-                };
+                let mut bitmap = makepad_widgets::image_cache::ImageBuffer::default();
+                bitmap.width = prepared.width;
+                bitmap.height = prepared.height;
+                bitmap.data = prepared.data.clone();
+                bitmap.animation = None;
                 let texture = bitmap.into_new_texture(cx);
                 img.set_texture(cx, Some(texture));
                 self.image_palette = Some(palette);

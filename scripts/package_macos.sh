@@ -5,6 +5,14 @@ script_dir="$(cd "$(dirname "$0")" && pwd)"
 project_dir="$(cd "$script_dir/.." && pwd)"
 cd "$project_dir"
 
+unset RUSTC CARGO
+if [[ -d "$HOME/.cargo/bin" ]]; then
+    export PATH="$HOME/.cargo/bin:$PATH"
+fi
+if [[ -d "$project_dir/target/release-tools/installed/bin" ]]; then
+    export PATH="$project_dir/target/release-tools/installed/bin:$PATH"
+fi
+
 if [[ "$(uname -s)" != "Darwin" ]]; then
     echo "This packaging script requires macOS (codesign, PlistBuddy, and ditto)." >&2
     exit 1

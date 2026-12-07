@@ -234,6 +234,7 @@ impl App {
                     if *request_id == request.0 =>
                 {
                     updates.extend(self.ai.stream.finish());
+                    updates.push(AiSseUpdate::Done);
                 }
                 _ => {}
             }
@@ -302,12 +303,7 @@ impl App {
             self.set_chat_status(cx, tr("model_name_required"));
             return;
         }
-        self.ai.backend = Some(OpenAiBackend::new(BackendConfig::OpenAI {
-            api_key,
-            model: model.clone(),
-            base_url: Some(endpoint.clone()),
-            reasoning_effort: None,
-        }));
+        self.ai.backend = Some(OpenAiClient::new(api_key, model.clone(), endpoint.clone()));
         let model_kind = if is_local {
             if app_language() == AppLanguage::English {
                 "Local model"
@@ -421,10 +417,10 @@ impl App {
                 .enumerate()
                 .map(|(index, message)| match message.role {
                     ChatRole::User if index + 1 == data.messages.len() => {
-                        Message::user(&request_text)
+                        AiMessage::user(&request_text)
                     }
-                    ChatRole::User => Message::user(&message.text),
-                    ChatRole::Assistant => Message::assistant(&message.text),
+                    ChatRole::User => AiMessage::user(&message.text),
+                    ChatRole::Assistant => AiMessage::assistant(&message.text),
                 })
                 .collect()
         };
@@ -435,7 +431,6 @@ impl App {
             AiRequest {
                 messages: request_messages,
                 system_prompt: Some(system_prompt),
-                ..Default::default()
             },
         ));
         if pending_skill.is_some() {

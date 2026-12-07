@@ -161,12 +161,11 @@ mod tests {
     use super::*;
 
     fn fixture(content: impl Fn(usize, usize) -> u32) -> ImageBuffer {
-        let mut image = ImageBuffer {
-            width: 96,
-            height: 96,
-            data: vec![0xffff_ffff; 96 * 96],
-            animation: None,
-        };
+        let mut image = ImageBuffer::default();
+        image.width = 96;
+        image.height = 96;
+        image.data = vec![0xffff_ffff; 96 * 96];
+        image.animation = None;
         for y in 12..84 {
             for x in 12..84 {
                 image.data[y * 96 + x] = content(x, y);

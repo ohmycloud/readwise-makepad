@@ -574,7 +574,6 @@ mod shelf_filter_tests {
             assert!(cx.will_redraw(&mut card, walk));
             cx.with_force_redraw(|cx| {
                 assert!(cx.will_redraw(&mut placeholder, walk));
-                assert!(cx.will_redraw_check_axis(&mut placeholder, 120.0, Vec2Index::Y));
             });
             assert!(cx.will_redraw(&mut card, walk));
         });

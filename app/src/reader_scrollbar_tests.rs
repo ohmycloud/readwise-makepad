@@ -23,6 +23,7 @@ fn down(x: f64, y: f64) -> Event {
 fn moved(x: f64, y: f64) -> Event {
     Event::MouseMove(MouseMoveEvent {
         abs: dvec2(x, y),
+        lock_delta: dvec2(0., 0.),
         time: 1.1,
         window_id: WindowId(0, 0),
         modifiers: Default::default(),

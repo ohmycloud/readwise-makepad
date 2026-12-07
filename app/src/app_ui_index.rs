@@ -45,7 +45,7 @@ impl AppUiIndex {
                 index.entry(name).or_insert_with(|| widget.clone());
                 // Match Makepad: the skipped node itself remains addressable,
                 // but paragraph/list item descendants are locally owned.
-                if widget.skip_widget_tree_search() {
+                if widget.search_scope() {
                     continue;
                 }
                 let mut children = Vec::new();
@@ -106,7 +106,7 @@ mod tests {
                 visit(*name, child.clone());
             }
         }
-        fn skip_widget_tree_search(&self) -> bool {
+        fn search_scope(&self) -> bool {
             self.skip
         }
         fn walk(&mut self, _: &mut Cx) -> Walk {

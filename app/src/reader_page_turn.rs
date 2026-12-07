@@ -14,8 +14,10 @@ script_mod! {
             let dpi = self.draw_pass.dpi_factor
             let size = ceil(self.rect_size * dpi) / dpi
             let origin = floor(self.rect_pos * dpi) / dpi
-            let uv = pos * self.rect_size / size + (self.rect_pos - origin) / size
-            return vec2(uv.x, mix(uv.y, 1.0 - uv.y, self.flip_y))
+            // Makepad 2.0 enforces top-down render textures on every backend
+            // (Metal, D3D11, Vulkan, GLES, and WebGL via `mp_clip_y_flip`),
+            // so offscreen page textures are sampled without a Y flip.
+            return pos * self.rect_size / size + (self.rect_pos - origin) / size
         }
 
         pixel: fn(){
@@ -27,7 +29,7 @@ script_mod! {
 
             if self.slide > 0.5 {
                 // Adjacent sheets translate together, with no scaling or
-                // mirroring. UV correction also handles GL render targets.
+                // mirroring.
                 let direction = mix(1.0, -1.0, self.backward)
                 let old_x = self.pos.x + direction * self.progress
                 if old_x >= 0.0 && old_x <= 1.0 {
@@ -84,8 +86,6 @@ pub struct DrawReaderPageTurn {
     backward: f32,
     #[live]
     paper: Vec4f,
-    #[live]
-    flip_y: f32,
     #[live]
     pub slide: f32,
 }
@@ -305,15 +305,6 @@ impl PageTurn {
         draw.progress = self.transition.present(cx.time(), ready);
         draw.backward = if self.transition.forward { 0.0 } else { 1.0 };
         draw.paper = paper;
-        draw.flip_y = if cfg!(any(
-            target_os = "android",
-            target_os = "linux",
-            target_arch = "wasm32"
-        )) {
-            1.0
-        } else {
-            0.0
-        };
         let old = if self.transition.busy() {
             1 - surface.current
         } else {

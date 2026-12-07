@@ -169,7 +169,6 @@ impl Widget for ReaderInlineCode {
         // Match Html's code-tag scope. Putting the custom tag *inside* <code>
         // would make Html draw empty code nodes around it as extra padded boxes.
         tf.push_size_rel_scale(0.85);
-        tf.combine_spaces.push(false);
         tf.fixed.push();
         tf.inline_code.push();
         let range = CAPTURE.with(|capture| capture.borrow().range);
@@ -256,7 +255,6 @@ impl Widget for ReaderInlineCode {
         }
         tf.inline_code.pop();
         tf.fixed.pop();
-        tf.combine_spaces.pop();
         tf.font_sizes.pop();
         DrawStep::done()
     }

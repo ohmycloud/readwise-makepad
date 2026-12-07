@@ -122,7 +122,7 @@ pub(in crate::app) struct VocabState {
 /// Remote AI chat streaming, local AI server session, and custom skill editing state.
 #[derive(Default)]
 pub(in crate::app) struct AiState {
-    pub(in crate::app) backend: Option<OpenAiBackend>,
+    pub(in crate::app) backend: Option<OpenAiClient>,
     pub(in crate::app) request: Option<RequestId>,
     pub(in crate::app) stream: AiSseDecoder,
     pub(in crate::app) timeout: Timer,

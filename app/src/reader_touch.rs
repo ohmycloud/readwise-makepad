@@ -99,6 +99,7 @@ impl DoubleTap {
                     TouchState::Start => self.begin(sample, rect),
                     TouchState::Move | TouchState::Stable => self.move_to(sample.uid, sample.abs),
                     TouchState::Stop => return self.release(sample, rect),
+                    TouchState::Cancel => self.cancel(),
                 }
             }
             Event::MouseDown(event) if event.button == MouseButton::PRIMARY => {
@@ -175,6 +176,7 @@ impl ListTap {
                     }
                     TouchState::Move | TouchState::Stable => self.move_to(touch.uid, touch.abs),
                     TouchState::Stop => return self.release(touch.uid, touch.abs, rect),
+                    TouchState::Cancel => self.cancel(),
                 }
                 false
             }
@@ -411,6 +413,7 @@ mod tests {
             handled_y: Default::default(),
             is_mouse: true,
             time: 1.25,
+            phase: makepad_widgets::makepad_platform::event::ScrollPhase::None,
         });
         for cancel in [
             multi,

@@ -867,6 +867,7 @@ impl ReaderList {
                                     width: Size::fill(),
                                     height: Size::fit(),
                                     metrics: Metrics::default(),
+                                    ..Walk::default()
                                 },
                                 layout,
                             );
@@ -882,6 +883,7 @@ impl ReaderList {
                                     width: Size::fit(),
                                     height: Size::fill(),
                                     metrics: Metrics::default(),
+                                    ..Walk::default()
                                 },
                                 layout,
                             );
@@ -927,6 +929,7 @@ impl ReaderList {
                                             width: Size::fill(),
                                             height: Size::fit(),
                                             metrics: Metrics::default(),
+                                            ..Walk::default()
                                         },
                                         layout,
                                     );
@@ -939,6 +942,7 @@ impl ReaderList {
                                             width: Size::fit(),
                                             height: Size::fill(),
                                             metrics: Metrics::default(),
+                                            ..Walk::default()
                                         },
                                         layout,
                                     );
@@ -975,6 +979,7 @@ impl ReaderList {
                                     width: Size::fill(),
                                     height: Size::fit(),
                                     metrics: Metrics::default(),
+                                    ..Walk::default()
                                 },
                                 layout,
                             );
@@ -990,6 +995,7 @@ impl ReaderList {
                                     width: Size::fit(),
                                     height: Size::fill(),
                                     metrics: Metrics::default(),
+                                    ..Walk::default()
                                 },
                                 layout,
                             );
@@ -1034,6 +1040,7 @@ impl ReaderList {
                                         width: Size::fill(),
                                         height: Size::fit(),
                                         metrics: Metrics::default(),
+                                        ..Walk::default()
                                     },
                                     layout,
                                 );
@@ -1070,6 +1077,7 @@ impl ReaderList {
                             width: Size::fill(),
                             height: Size::fit(),
                             metrics: Metrics::default(),
+                            ..Walk::default()
                         },
                         Layout::flow_down(),
                     );
@@ -1106,7 +1114,9 @@ impl ReaderList {
             // the template ref itself is exact; for a non-isolated (main-app) list it
             // yields MAIN_SPLASH_VM_ID, i.e. exactly `cx.with_vm`, so normal usage is
             // unchanged.
-            let vm_id = cx.script_ref_vm_id(template_ref);
+            let Some(vm_id) = cx.script_ref_vm_id(template_ref) else {
+                return (WidgetRef::empty(), false);
+            };
             match self.items.entry(entry_id) {
                 Entry::Occupied(mut occ) => {
                     if occ.get().template == template {
@@ -1749,7 +1759,7 @@ impl WidgetNode for ReaderList {
         }
     }
 
-    fn skip_widget_tree_search(&self) -> bool {
+    fn search_scope(&self) -> bool {
         self.skip_widget_tree_search
     }
 

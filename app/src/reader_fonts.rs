@@ -270,7 +270,7 @@ mod macos {
 #[cfg(target_os = "ios")]
 mod ios {
     use super::*;
-    use makepad_widgets::makepad_platform::os::apple::apple_sys::*;
+    use makepad_apple_sys::*;
     use std::ffi::c_void;
 
     #[link(name = "CoreText", kind = "framework")]
@@ -556,20 +556,55 @@ mod windows_fonts {
     pub fn prepare(font: ReaderFont) -> Option<ReaderFontFiles> {
         let faces = match font {
             ReaderFont::Original => return None,
-            ReaderFont::Georgia => quad_files("georgia.ttf", "georgiai.ttf", "georgiab.ttf", "georgiaz.ttf")?,
-            ReaderFont::TimesNewRoman => quad_files("times.ttf", "timesi.ttf", "timesbd.ttf", "timesbi.ttf")?,
+            ReaderFont::Georgia => quad_files(
+                "georgia.ttf",
+                "georgiai.ttf",
+                "georgiab.ttf",
+                "georgiaz.ttf",
+            )?,
+            ReaderFont::TimesNewRoman => {
+                quad_files("times.ttf", "timesi.ttf", "timesbd.ttf", "timesbi.ttf")?
+            }
             ReaderFont::Palatino => quad_files("pala.ttf", "palai.ttf", "palab.ttf", "palabi.ttf")?,
-            ReaderFont::SanFrancisco | ReaderFont::Seravek => {
-                quad_files("segoeui.ttf", "segoeuii.ttf", "segoeuib.ttf", "segoeuiz.ttf")?
-            }
-            ReaderFont::AvenirNext | ReaderFont::ProximaNova => {
-                quad_files("calibri.ttf", "calibrii.ttf", "calibrib.ttf", "calibriz.ttf")
-                    .or_else(|| quad_files("segoeui.ttf", "segoeuii.ttf", "segoeuib.ttf", "segoeuiz.ttf"))?
-            }
-            ReaderFont::Charter | ReaderFont::Iowan | ReaderFont::Athelas | ReaderFont::Canela | ReaderFont::Publico | ReaderFont::NewYork => {
-                quad_files("constan.ttf", "constani.ttf", "constanb.ttf", "constanz.ttf")
-                    .or_else(|| quad_files("georgia.ttf", "georgiai.ttf", "georgiab.ttf", "georgiaz.ttf"))?
-            }
+            ReaderFont::SanFrancisco | ReaderFont::Seravek => quad_files(
+                "segoeui.ttf",
+                "segoeuii.ttf",
+                "segoeuib.ttf",
+                "segoeuiz.ttf",
+            )?,
+            ReaderFont::AvenirNext | ReaderFont::ProximaNova => quad_files(
+                "calibri.ttf",
+                "calibrii.ttf",
+                "calibrib.ttf",
+                "calibriz.ttf",
+            )
+            .or_else(|| {
+                quad_files(
+                    "segoeui.ttf",
+                    "segoeuii.ttf",
+                    "segoeuib.ttf",
+                    "segoeuiz.ttf",
+                )
+            })?,
+            ReaderFont::Charter
+            | ReaderFont::Iowan
+            | ReaderFont::Athelas
+            | ReaderFont::Canela
+            | ReaderFont::Publico
+            | ReaderFont::NewYork => quad_files(
+                "constan.ttf",
+                "constani.ttf",
+                "constanb.ttf",
+                "constanz.ttf",
+            )
+            .or_else(|| {
+                quad_files(
+                    "georgia.ttf",
+                    "georgiai.ttf",
+                    "georgiab.ttf",
+                    "georgiaz.ttf",
+                )
+            })?,
         };
         prepare_quad(font, faces)
     }
@@ -648,28 +683,105 @@ mod linux_fonts {
         let faces = match font {
             ReaderFont::Original => return None,
             ReaderFont::Georgia => quad_by_names(
-                &["Georgia.ttf", "DejaVuSerif.ttf", "LiberationSerif-Regular.ttf"],
-                &["Georgia_Italic.ttf", "DejaVuSerif-Italic.ttf", "LiberationSerif-Italic.ttf"],
-                &["Georgia_Bold.ttf", "DejaVuSerif-Bold.ttf", "LiberationSerif-Bold.ttf"],
-                &["Georgia_Bold_Italic.ttf", "DejaVuSerif-BoldItalic.ttf", "LiberationSerif-BoldItalic.ttf"],
+                &[
+                    "Georgia.ttf",
+                    "DejaVuSerif.ttf",
+                    "LiberationSerif-Regular.ttf",
+                ],
+                &[
+                    "Georgia_Italic.ttf",
+                    "DejaVuSerif-Italic.ttf",
+                    "LiberationSerif-Italic.ttf",
+                ],
+                &[
+                    "Georgia_Bold.ttf",
+                    "DejaVuSerif-Bold.ttf",
+                    "LiberationSerif-Bold.ttf",
+                ],
+                &[
+                    "Georgia_Bold_Italic.ttf",
+                    "DejaVuSerif-BoldItalic.ttf",
+                    "LiberationSerif-BoldItalic.ttf",
+                ],
             )?,
             ReaderFont::TimesNewRoman => quad_by_names(
-                &["Times_New_Roman.ttf", "LiberationSerif-Regular.ttf", "NimbusRoman-Regular.otf"],
-                &["Times_New_Roman_Italic.ttf", "LiberationSerif-Italic.ttf", "NimbusRoman-Italic.otf"],
-                &["Times_New_Roman_Bold.ttf", "LiberationSerif-Bold.ttf", "NimbusRoman-Bold.otf"],
-                &["Times_New_Roman_Bold_Italic.ttf", "LiberationSerif-BoldItalic.ttf", "NimbusRoman-BoldItalic.otf"],
+                &[
+                    "Times_New_Roman.ttf",
+                    "LiberationSerif-Regular.ttf",
+                    "NimbusRoman-Regular.otf",
+                ],
+                &[
+                    "Times_New_Roman_Italic.ttf",
+                    "LiberationSerif-Italic.ttf",
+                    "NimbusRoman-Italic.otf",
+                ],
+                &[
+                    "Times_New_Roman_Bold.ttf",
+                    "LiberationSerif-Bold.ttf",
+                    "NimbusRoman-Bold.otf",
+                ],
+                &[
+                    "Times_New_Roman_Bold_Italic.ttf",
+                    "LiberationSerif-BoldItalic.ttf",
+                    "NimbusRoman-BoldItalic.otf",
+                ],
             )?,
-            ReaderFont::SanFrancisco | ReaderFont::Seravek | ReaderFont::AvenirNext | ReaderFont::ProximaNova => quad_by_names(
-                &["NotoSans-Regular.ttf", "Ubuntu-R.ttf", "DejaVuSans.ttf", "LiberationSans-Regular.ttf"],
-                &["NotoSans-Italic.ttf", "Ubuntu-RI.ttf", "DejaVuSans-Oblique.ttf", "LiberationSans-Italic.ttf"],
-                &["NotoSans-Bold.ttf", "Ubuntu-B.ttf", "DejaVuSans-Bold.ttf", "LiberationSans-Bold.ttf"],
-                &["NotoSans-BoldItalic.ttf", "Ubuntu-BI.ttf", "DejaVuSans-BoldOblique.ttf", "LiberationSans-BoldItalic.ttf"],
+            ReaderFont::SanFrancisco
+            | ReaderFont::Seravek
+            | ReaderFont::AvenirNext
+            | ReaderFont::ProximaNova => quad_by_names(
+                &[
+                    "NotoSans-Regular.ttf",
+                    "Ubuntu-R.ttf",
+                    "DejaVuSans.ttf",
+                    "LiberationSans-Regular.ttf",
+                ],
+                &[
+                    "NotoSans-Italic.ttf",
+                    "Ubuntu-RI.ttf",
+                    "DejaVuSans-Oblique.ttf",
+                    "LiberationSans-Italic.ttf",
+                ],
+                &[
+                    "NotoSans-Bold.ttf",
+                    "Ubuntu-B.ttf",
+                    "DejaVuSans-Bold.ttf",
+                    "LiberationSans-Bold.ttf",
+                ],
+                &[
+                    "NotoSans-BoldItalic.ttf",
+                    "Ubuntu-BI.ttf",
+                    "DejaVuSans-BoldOblique.ttf",
+                    "LiberationSans-BoldItalic.ttf",
+                ],
             )?,
-            ReaderFont::Canela | ReaderFont::Athelas | ReaderFont::Charter | ReaderFont::Iowan | ReaderFont::Palatino | ReaderFont::Publico | ReaderFont::NewYork => quad_by_names(
-                &["NotoSerif-Regular.ttf", "DejaVuSerif.ttf", "LiberationSerif-Regular.ttf"],
-                &["NotoSerif-Italic.ttf", "DejaVuSerif-Italic.ttf", "LiberationSerif-Italic.ttf"],
-                &["NotoSerif-Bold.ttf", "DejaVuSerif-Bold.ttf", "LiberationSerif-Bold.ttf"],
-                &["NotoSerif-BoldItalic.ttf", "DejaVuSerif-BoldItalic.ttf", "LiberationSerif-BoldItalic.ttf"],
+            ReaderFont::Canela
+            | ReaderFont::Athelas
+            | ReaderFont::Charter
+            | ReaderFont::Iowan
+            | ReaderFont::Palatino
+            | ReaderFont::Publico
+            | ReaderFont::NewYork => quad_by_names(
+                &[
+                    "NotoSerif-Regular.ttf",
+                    "DejaVuSerif.ttf",
+                    "LiberationSerif-Regular.ttf",
+                ],
+                &[
+                    "NotoSerif-Italic.ttf",
+                    "DejaVuSerif-Italic.ttf",
+                    "LiberationSerif-Italic.ttf",
+                ],
+                &[
+                    "NotoSerif-Bold.ttf",
+                    "DejaVuSerif-Bold.ttf",
+                    "LiberationSerif-Bold.ttf",
+                ],
+                &[
+                    "NotoSerif-BoldItalic.ttf",
+                    "DejaVuSerif-BoldItalic.ttf",
+                    "LiberationSerif-BoldItalic.ttf",
+                ],
             )?,
         };
         prepare_quad(font, faces)
@@ -704,7 +816,10 @@ mod android_fonts {
     pub fn prepare(font: ReaderFont) -> Option<ReaderFontFiles> {
         let faces = match font {
             ReaderFont::Original => return None,
-            ReaderFont::SanFrancisco | ReaderFont::Seravek | ReaderFont::AvenirNext | ReaderFont::ProximaNova => quad(
+            ReaderFont::SanFrancisco
+            | ReaderFont::Seravek
+            | ReaderFont::AvenirNext
+            | ReaderFont::ProximaNova => quad(
                 &["Roboto-Regular.ttf", "RobotoStatic-Regular.ttf"],
                 &["Roboto-Italic.ttf"],
                 &["Roboto-Bold.ttf"],

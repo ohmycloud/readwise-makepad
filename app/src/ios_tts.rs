@@ -2,8 +2,8 @@
 //!
 //! Uses Objective-C runtime lookup so no extra Cargo dependencies are needed.
 
+use makepad_apple_sys::*;
 use makepad_widgets::makepad_platform::makepad_objc_sys::runtime::objc_getClass;
-use makepad_widgets::makepad_platform::os::apple::apple_sys::*;
 use std::sync::atomic::{AtomicUsize, Ordering};
 use std::sync::Once;
 
@@ -15,7 +15,10 @@ fn ensure_avfoundation_loaded() {
         let cls = objc_getClass(b"AVSpeechSynthesizer\0".as_ptr() as *const _);
         if cls.is_null() {
             let path = b"/System/Library/Frameworks/AVFoundation.framework/AVFoundation\0";
-            let _ = libc::dlopen(path.as_ptr() as *const _, libc::RTLD_LAZY | libc::RTLD_LOCAL);
+            let _ = libc::dlopen(
+                path.as_ptr() as *const _,
+                libc::RTLD_LAZY | libc::RTLD_LOCAL,
+            );
         }
     });
 }

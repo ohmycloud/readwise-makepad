@@ -63,10 +63,14 @@ while [[ $# -gt 0 ]]; do
     esac
 done
 
-# Ensure rustup's cargo/rustc (which has Android targets installed) takes
+# Prefer the Cargo.lock-pinned cargo-makepad installed by scripts/install_release_tools.py,
+# and ensure rustup's cargo/rustc (which has Android targets installed) takes
 # precedence over any Homebrew/system rustc in PATH.
 if [[ -d "$HOME/.cargo/bin" ]]; then
     export PATH="$HOME/.cargo/bin:$PATH"
+fi
+if [[ -d "$project_dir/target/release-tools/installed/bin" ]]; then
+    export PATH="$project_dir/target/release-tools/installed/bin:$PATH"
 fi
 unset RUSTC CARGO
 
@@ -99,10 +103,20 @@ locate_android_sdk_dir() {
         (cd "$READWISE_ANDROID_SDK_PATH" && pwd)
         return 0
     fi
-    local android_jar_guess
-    android_jar_guess="$(find "$HOME/.cargo/git/checkouts" -type f \
-        -path '*/tools/cargo_makepad/android_33_*/platforms/*/android.jar' \
-        -print -quit 2>/dev/null || true)"
+    local android_jar_guess=""
+    local search_root
+    for search_root in \
+        "$HOME/.makepad" \
+        "$project_dir/target/release-tools" \
+        "$HOME/.cargo/git/checkouts"; do
+        [[ -d "$search_root" ]] || continue
+        android_jar_guess="$(find "$search_root" -type f \
+            -path '*/android_33_*/platforms/*/android.jar' \
+            -print -quit 2>/dev/null || true)"
+        if [[ -n "$android_jar_guess" ]]; then
+            break
+        fi
+    done
     if [[ -z "$android_jar_guess" ]]; then
         return 1
     fi
@@ -168,6 +182,12 @@ fi
 # directly; `--offline` still pins every dependency to the local lockfile/cache.
 cargo metadata --locked --offline --no-deps --format-version 1 >/dev/null
 
+# `cargo makepad android` (Makepad main) appends `-Z allow-features=` to
+# Android RUSTFLAGS assuming `RUSTC_BOOTSTRAP=1` (as in Makepad's own
+# `.cargo/config.toml`). Setting it here lets stable rustc accept that flag
+# while still disallowing all unstable features.
+export RUSTC_BOOTSTRAP="${RUSTC_BOOTSTRAP:-1}"
+
 # `cargo makepad android` generates a standalone wrapper Cargo.toml without the
 # root `[profile.release]` table; forward release size settings explicitly.
 export CARGO_PROFILE_RELEASE_OPT_LEVEL="${CARGO_PROFILE_RELEASE_OPT_LEVEL:-z}"
@@ -181,6 +201,8 @@ common_args=(
 
 if [[ -n "${READWISE_ANDROID_SDK_PATH:-}" ]]; then
     common_args+=("--sdk-path=$READWISE_ANDROID_SDK_PATH")
+elif detected_sdk_dir="$(locate_android_sdk_dir || true)" && [[ -n "$detected_sdk_dir" ]]; then
+    common_args+=("--sdk-path=$detected_sdk_dir")
 fi
 
 cargo makepad android "${common_args[@]}" build \
@@ -331,7 +353,7 @@ if [[ ! -x "$java_bin" ]]; then
 fi
 zipalign_bin="$(find "$android_sdk_dir/build-tools" -type f -name zipalign -print -quit)"
 apksigner_jar="$(find "$android_sdk_dir/build-tools" -type f -name apksigner.jar -print -quit)"
-debug_keystore="$(find "$HOME/.cargo/git/checkouts" -type f \
+debug_keystore="$(find "$project_dir/target/release-tools" "$HOME/.cargo/git/checkouts" -type f \
     -path '*/tools/cargo_makepad/debug.keystore' -print -quit 2>/dev/null || true)"
 
 if [[ -z "$zipalign_bin" || -z "$apksigner_jar" || -z "$debug_keystore" ]]; then

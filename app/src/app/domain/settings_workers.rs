@@ -184,7 +184,9 @@ mod customise_highlight_tests {
 
     #[test]
     fn appearance_scrolling_cannot_reach_the_chapter_but_reload_still_can() {
-        use makepad_widgets::makepad_platform::event::{ScrollEvent, TouchUpdateEvent};
+        use makepad_widgets::makepad_platform::event::{
+            ScrollEvent, ScrollPhase, TouchUpdateEvent,
+        };
         let scroll = Event::Scroll(ScrollEvent {
             window_id: WindowId(0, 0),
             scroll: dvec2(0.0, 120.0),
@@ -194,6 +196,7 @@ mod customise_highlight_tests {
             handled_y: Default::default(),
             is_mouse: true,
             time: 1.0,
+            phase: ScrollPhase::None,
         });
         let touch = Event::TouchUpdate(TouchUpdateEvent {
             window_id: WindowId(0, 0),

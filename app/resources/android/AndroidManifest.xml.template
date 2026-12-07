@@ -22,12 +22,16 @@
 
     <application
         android:allowBackup="false"
+        android:hardwareAccelerated="true"
+        android:enableOnBackInvokedCallback="true"
         android:icon="@mipmap/ic_launcher"
         android:label="{label}"
         android:largeHeap="true"
         android:supportsRtl="true"
         android:theme="@style/MakepadAppTheme"
         android:debuggable="{debuggable}">
+
+        <meta-data android:name="android.max_aspect" android:value="3.0" />
 
         <service
             android:name=".MakepadApp$LanTransferService"

@@ -12,9 +12,8 @@ version_code = 2
 min_sdk_version = 26
 
 [dependencies]
-makepad-ai = { git = "https://github.com/makepad/makepad", branch = "dev" }
-makepad-code-editor = { git = "https://github.com/makepad/makepad", branch = "dev" }
-makepad-widgets = { git = "https://github.com/makepad/makepad", branch = "dev" }
+makepad-code-editor = { git = "https://github.com/makepad/makepad", branch = "main" }
+makepad-widgets = { git = "https://github.com/makepad/makepad", branch = "main" }
 readwise-core = { path = "../core" }
 readwise-math = { path = "../math" }
 jieba-rs = "0.10"
@@ -26,6 +25,9 @@ uuid = { version = "1", features = ["v4"] }
 [target.'cfg(unix)'.dependencies]
 libc = "0.2"
 
+[target.'cfg(any(target_os = "macos", target_os = "ios"))'.dependencies]
+makepad-apple-sys = { git = "https://github.com/makepad/makepad", branch = "main" }
+
 [target.'cfg(target_os = "android")'.dependencies]
-makepad-android-state = "0.1.0"
-makepad-jni-sys = "0.4.0"
+makepad-android-state = { git = "https://github.com/makepad/makepad", branch = "main" }
+makepad-jni-sys = { git = "https://github.com/makepad/makepad", branch = "main" }

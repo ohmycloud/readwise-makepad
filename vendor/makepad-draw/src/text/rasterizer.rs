@@ -1,51 +1,139 @@
 use super::{
-    font::{Font, GlyphId},
+    font::{Font, FontId, GlyphId},
     font_atlas::{ColorAtlas, GlyphImageKey, GlyphImageKind, GrayscaleAtlas, MsdfAtlas},
-    geom::{Point, Rect, Size},
-    glyph_outline::{Command, GlyphOutline},
+    geom::{Point, Size},
+    glyph_outline::GlyphOutline,
     image::{Bgra, Image, R},
-    msdfer,
     msdfer::Msdfer,
-    sdfer,
     sdfer::Sdfer,
 };
 use fxhash::{FxHashMap, FxHashSet};
+pub use makepad_font_core::raster::{
+    AtlasKind, MsdfComplexitySettings, MsdfResolutionSettings, OutlineRasterizationMode,
+    OutlineSdf, RasterizedGlyph, Settings,
+};
+use makepad_font_core::raster::{
+    plan_color, plan_outline_msdf, plan_outline_sdf, AtlasPlane, AtlasSlot, MultiPlaneAllocator,
+    SdfPlan, COLOR_PADDING,
+};
+use std::rc::Rc;
 //use std::{fs::File, io::BufWriter, path::Path, slice};
 
 #[derive(Debug)]
 pub struct Rasterizer {
     sdfer: Sdfer,
     msdfer: Msdfer,
-    msdf_resolution: MsdfResolutionSettings,
-    msdf_complexity: MsdfComplexitySettings,
-    outline_rasterization_mode: OutlineRasterizationMode,
+    settings: Settings,
     atlas: ColorAtlas,
     allocator: MultiPlaneAllocator,
     cached_slots: FxHashMap<GlyphImageKey, AtlasSlot>,
     outline_msdf_ready: FxHashSet<GlyphImageKey>,
     outline_msdf_pending: FxHashSet<GlyphImageKey>,
     outline_msdf_failed: FxHashSet<GlyphImageKey>,
-    queued_msdf_jobs: Vec<QueuedMsdfJob>,
+    queued_msdf_jobs: Vec<QueuedOutlineJob>,
+    /// SDFs on their way, and whether one that finds no room may reset the atlas: a prewarm's can't,
+    /// and neither can a refill's, since a reset wouldn't make room for it.
+    outline_sdf_pending: FxHashMap<GlyphImageKey, bool>,
+    queued_sdf_jobs: Vec<QueuedOutlineJob>,
+    /// SDFs that found no room even in a grown atlas: they draw as slug curves until it resets.
+    outline_sdf_no_room: FxHashSet<GlyphImageKey>,
+    /// The fonts and sizes (as `f32` bits) whose printable ASCII we've already queued.
+    prewarm_sdf_sizes: FxHashSet<(FontId, u32)>,
+    /// The fonts and sizes whose printable ASCII we queue after this frame's own glyphs.
+    queued_sdf_prewarms: Vec<(Rc<Font>, f32)>,
     atlas_epoch: u64,
+    /// 0 means every glyph fit this frame.
+    pub(super) atlas_overflow_hash: u64,
+    /// Only `Fonts` raises this, so a worker's atlas never grows.
+    pub(super) max_atlas_height: usize,
+    /// `Fonts` sets this while it draws the frame that refills an atlas it just emptied.
+    pub(super) refilling: bool,
 }
 
 impl Rasterizer {
+    pub fn epoch(&self) -> u64 {
+        self.atlas_epoch
+    }
+
+    /// A kept glyph as it draws now: this rasteriser owns its atlas, a kept glyph is what it was.
+    pub fn refresh_glyph(&mut self, glyph: RasterizedGlyph) -> RasterizedGlyph {
+        glyph
+    }
+
+    /// As `refresh_glyph`, for slug curves.
+    pub fn refresh_slug_glyph(&mut self, glyph: super::slug_atlas::SlugGlyphInfo) -> super::slug_atlas::SlugGlyphInfo {
+        glyph
+    }
+
+    /// Glyphs here never leave the atlas while drawn: nothing to record per draw list.
+    pub fn take_glyph_uses(&mut self, _into: &mut Vec<[u32; 3]>) {}
+
+    pub(crate) fn export_glyph(&self, glyph: RasterizedGlyph) -> Option<PublishedGlyph> {
+        let key = self.cached_slots.iter().find_map(|(key, slot)| {
+            (slot.rect == glyph.atlas_image_bounds && slot.plane.index() == glyph.atlas_plane)
+                .then(|| key.clone())
+        })?;
+        let mut pixels = Vec::with_capacity(key.size.width * key.size.height);
+        for y in 0..key.size.height {
+            for x in 0..key.size.width {
+                pixels.push(self.atlas.image()[glyph.atlas_image_bounds.origin + Size::new(x, y)]);
+            }
+        }
+        Some(PublishedGlyph { key, glyph, pixels })
+    }
+
+    /// Install worker-rasterized pixels; this path never loads an outline or shapes text.
+    pub(crate) fn import_glyph(&mut self, published: &PublishedGlyph) -> Option<RasterizedGlyph> {
+        let (slot, fresh) = if published.glyph.atlas_kind == AtlasKind::Grayscale {
+            self.allocate_sdf_slot(published.key.clone())?
+        } else {
+            self.allocate_shared_slot(published.key.clone())?
+        };
+        if fresh {
+            let mut image = self.atlas.get_cached_glyph_image_mut(slot.rect);
+            let src_plane = AtlasPlane::from_index(published.glyph.atlas_plane as usize);
+            for y in 0..slot.rect.size.height {
+                for x in 0..slot.rect.size.width {
+                    let at = Point::new(x, y);
+                    let pixel = published.pixels[y * slot.rect.size.width + x];
+                    image[at] = if published.glyph.atlas_kind == AtlasKind::Grayscale {
+                        slot.plane.set(image[at], src_plane.get(pixel))
+                    } else {
+                        pixel
+                    };
+                }
+            }
+        }
+        Some(RasterizedGlyph {
+            source: Default::default(),
+            atlas_image_bounds: slot.rect,
+            atlas_plane: slot.plane.index(),
+            ..published.glyph
+        })
+    }
+
     pub fn new(settings: Settings) -> Self {
         let atlas_size = settings.atlas_size;
         Self {
             sdfer: Sdfer::new(settings.sdfer),
             msdfer: Msdfer::new(settings.msdfer),
-            msdf_resolution: settings.msdf_resolution,
-            msdf_complexity: settings.msdf_complexity,
-            outline_rasterization_mode: settings.outline_rasterization_mode,
-            atlas: ColorAtlas::new(atlas_size),
+            settings,
+            atlas: ColorAtlas::new_zeroed(atlas_size),
             allocator: MultiPlaneAllocator::new(atlas_size),
             cached_slots: FxHashMap::default(),
             outline_msdf_ready: FxHashSet::default(),
             outline_msdf_pending: FxHashSet::default(),
             outline_msdf_failed: FxHashSet::default(),
             queued_msdf_jobs: Vec::new(),
+            outline_sdf_pending: FxHashMap::default(),
+            queued_sdf_jobs: Vec::new(),
+            outline_sdf_no_room: FxHashSet::default(),
+            prewarm_sdf_sizes: FxHashSet::default(),
+            queued_sdf_prewarms: Vec::new(),
             atlas_epoch: 0,
+            atlas_overflow_hash: 0,
+            max_atlas_height: atlas_size.height,
+            refilling: false,
         }
     }
 
@@ -58,19 +146,19 @@ impl Rasterizer {
     }
 
     pub fn msdf_resolution(&self) -> MsdfResolutionSettings {
-        self.msdf_resolution
+        self.settings.msdf_resolution
     }
 
     pub fn msdf_complexity(&self) -> MsdfComplexitySettings {
-        self.msdf_complexity
+        self.settings.msdf_complexity
     }
 
     pub fn outline_rasterization_mode(&self) -> OutlineRasterizationMode {
-        self.outline_rasterization_mode
+        self.settings.outline_rasterization_mode
     }
 
     pub fn set_outline_rasterization_mode(&mut self, mode: OutlineRasterizationMode) {
-        self.outline_rasterization_mode = mode;
+        self.settings.outline_rasterization_mode = mode;
     }
 
     pub fn on_atlas_reset(&mut self) {
@@ -80,11 +168,66 @@ impl Rasterizer {
         self.outline_msdf_pending.clear();
         self.outline_msdf_failed.clear();
         self.queued_msdf_jobs.clear();
+        self.outline_sdf_pending.clear();
+        self.queued_sdf_jobs.clear();
+        self.outline_sdf_no_room.clear();
+        self.prewarm_sdf_sizes.clear();
+        self.queued_sdf_prewarms.clear();
         self.atlas_epoch = self.atlas_epoch.wrapping_add(1);
     }
 
-    pub fn take_queued_msdf_jobs(&mut self) -> Vec<QueuedMsdfJob> {
+    pub fn queued_outline_job_count(&self) -> usize {
+        self.queued_msdf_jobs.len() + self.queued_sdf_jobs.len()
+    }
+
+    pub fn take_queued_msdf_jobs(&mut self) -> Vec<QueuedOutlineJob> {
         std::mem::take(&mut self.queued_msdf_jobs)
+    }
+
+    /// Takes the SDF jobs queued since the last call, with the printable ASCII we prewarm last.
+    pub fn take_queued_sdf_jobs(&mut self) -> Vec<QueuedOutlineJob> {
+        for (font, dpxs_per_em) in std::mem::take(&mut self.queued_sdf_prewarms) {
+            let glyph_ids = font.with_ttf_parser_face(|face| {
+                (' '..='~')
+                    .filter_map(|ch| face.glyph_index(ch))
+                    .collect::<Vec<_>>()
+            });
+            for glyph_id in glyph_ids {
+                if let Some(plan) = plan_outline_sdf(&font, glyph_id.0, dpxs_per_em, &self.settings) {
+                    self.queue_glyph_outline_sdf(&plan, false);
+                }
+            }
+        }
+        std::mem::take(&mut self.queued_sdf_jobs)
+    }
+
+    pub fn apply_completed_outline_job(&mut self, job: CompletedOutlineJob) {
+        match job {
+            CompletedOutlineJob::Msdf(job) => self.apply_completed_msdf_job(job),
+            CompletedOutlineJob::Sdf(job) => self.apply_completed_sdf_job(job),
+        }
+    }
+
+    pub fn apply_completed_sdf_job(&mut self, job: CompletedSdfJob) {
+        if job.epoch != self.atlas_epoch {
+            return;
+        }
+        let Some(may_reset) = self.outline_sdf_pending.remove(&job.key) else {
+            return;
+        };
+        let overflow = self.atlas_overflow_hash;
+        let Some((slot, allocated)) = self.allocate_sdf_slot(job.key.clone()) else {
+            // it draws as slug curves until the atlas resets, and only a glyph on screen outside a
+            // refill counts toward that reset
+            if !may_reset {
+                self.atlas_overflow_hash = overflow;
+            }
+            self.outline_sdf_no_room.insert(job.key);
+            return;
+        };
+        if allocated {
+            self.write_sdf_image(slot, &job.sdf_image);
+        }
     }
 
     pub fn apply_completed_msdf_job(&mut self, job: CompletedMsdfJob) {
@@ -145,14 +288,33 @@ impl Rasterizer {
         self.cached_slots.get(key).copied()
     }
 
+    fn allocate_or_grow<T>(
+        &mut self,
+        key: &GlyphImageKey,
+        allocate: impl Fn(&mut MultiPlaneAllocator, Size<usize>) -> Option<T>,
+    ) -> Option<T> {
+        if let Some(slot) = allocate(&mut self.allocator, key.size) {
+            return Some(slot);
+        }
+        // Straight to the full height, since every step re-uploads all of it.
+        let height = self.max_atlas_height;
+        if height > self.atlas.size().height {
+            self.atlas.grow(height);
+            let used = self.cached_slots.iter().map(|(key, slot)| (slot.rect, (key.kind == GlyphImageKind::OutlineSdf).then_some(slot.plane)));
+            self.allocator.rebuild(self.atlas.size(), used);
+            if let Some(slot) = allocate(&mut self.allocator, key.size) {
+                return Some(slot);
+            }
+        }
+        self.atlas_overflow_hash = self.atlas_overflow_hash.wrapping_add(fxhash::hash64(key));
+        None
+    }
+
     fn allocate_sdf_slot(&mut self, key: GlyphImageKey) -> Option<(AtlasSlot, bool)> {
         if let Some(slot) = self.get_cached_slot(&key) {
             return Some((slot, false));
         }
-        let Some(slot) = self.allocator.allocate_sdf_slot(key.size) else {
-            self.atlas.request_reset();
-            return None;
-        };
+        let slot = self.allocate_or_grow(&key, MultiPlaneAllocator::allocate_sdf_slot)?;
         self.cached_slots.insert(key, slot);
         Some((slot, true))
     }
@@ -161,10 +323,7 @@ impl Rasterizer {
         if let Some(slot) = self.get_cached_slot(&key) {
             return Some((slot, false));
         }
-        let Some(rect) = self.allocator.allocate_shared_slot(key.size) else {
-            self.atlas.request_reset();
-            return None;
-        };
+        let rect = self.allocate_or_grow(&key, MultiPlaneAllocator::allocate_shared_slot)?;
         let slot = AtlasSlot {
             rect,
             plane: AtlasPlane::R,
@@ -207,31 +366,13 @@ impl Rasterizer {
         glyph_id: GlyphId,
         dpxs_per_em: f32,
     ) -> Option<RasterizedGlyph> {
+        let _phase = makepad_platform::thread::ui_phase(makepad_platform::thread::UiPhase::FontAtlas);
         if let Some(rasterized_glyph) =
             self.rasterize_glyph_raster_image(font, glyph_id, dpxs_per_em)
         {
             return Some(rasterized_glyph);
         }
         if let Some(rasterized_glyph) = self.rasterize_glyph_outline(font, glyph_id, dpxs_per_em) {
-            return Some(rasterized_glyph);
-        }
-        None
-    }
-
-    pub fn rasterize_glyph_stable_fallback(
-        &mut self,
-        font: &Font,
-        glyph_id: GlyphId,
-        dpxs_per_em: f32,
-    ) -> Option<RasterizedGlyph> {
-        if let Some(rasterized_glyph) =
-            self.rasterize_glyph_raster_image(font, glyph_id, dpxs_per_em)
-        {
-            return Some(rasterized_glyph);
-        }
-        if let Some(rasterized_glyph) =
-            self.rasterize_glyph_outline_sdf(font, glyph_id, dpxs_per_em)
-        {
             return Some(rasterized_glyph);
         }
         None
@@ -257,7 +398,7 @@ impl Rasterizer {
         glyph_id: GlyphId,
         dpxs_per_em: f32,
     ) -> Option<RasterizedGlyph> {
-        match self.outline_rasterization_mode {
+        match self.settings.outline_rasterization_mode {
             OutlineRasterizationMode::Sdf => {
                 self.rasterize_glyph_outline_sdf(font, glyph_id, dpxs_per_em)
             }
@@ -271,62 +412,78 @@ impl Rasterizer {
         &mut self,
         font: &Font,
         glyph_id: GlyphId,
-        mut dpxs_per_em: f32,
+        dpxs_per_em: f32,
     ) -> Option<RasterizedGlyph> {
-        debug_assert_eq!(
-            self.sdfer.settings().padding,
-            self.msdfer.settings().padding
-        );
-        dpxs_per_em = dpxs_per_em.max(self.msdf_resolution.min_dpxs_per_em);
-        let mut outline = None;
-        let bounds_in_ems = font.glyph_outline_bounds_in_ems(glyph_id, &mut outline)?;
-        let outline = outline.unwrap_or_else(|| font.glyph_outline(glyph_id).unwrap());
-        let atlas_image_size = glyph_outline_image_size(bounds_in_ems.size, dpxs_per_em);
-        let atlas_image_padding = self.sdfer.settings().padding;
-        let key = GlyphImageKey {
-            font_id: font.id(),
-            glyph_id,
-            size: atlas_image_size + Size::from(atlas_image_padding) * 2,
-            kind: GlyphImageKind::OutlineSdf,
-        };
-        let (slot, allocated) = self.allocate_sdf_slot(key.clone())?;
-        let atlas_image_bounds = if !allocated {
-            slot.rect
-        } else {
-            let mut image = self.atlas.get_cached_glyph_image_mut(slot.rect);
-            {
-                let mut coverage = Image::new(atlas_image_size);
-                outline.rasterize(
-                    dpxs_per_em,
-                    &mut coverage.subimage_mut(atlas_image_size.into()),
-                );
-                let sdf_image_size = atlas_image_size + Size::from(atlas_image_padding) * 2;
-                let mut sdf_image = Image::<R>::new(sdf_image_size);
-                self.sdfer.coverage_to_sdf(
-                    &coverage.subimage(atlas_image_size.into()),
-                    &mut sdf_image.subimage_mut(Rect::from(sdf_image_size)),
-                );
-                for y in 0..sdf_image_size.height {
-                    for x in 0..sdf_image_size.width {
-                        let v = sdf_image[Point::new(x, y)].r();
-                        let point = Point::new(x, y);
-                        let old = image[point];
-                        image[point] = slot.plane.set(old, v);
-                    }
-                }
-            }
-            slot.rect
-        };
+        let plan = plan_outline_sdf(font, glyph_id, dpxs_per_em, &self.settings)?;
+        let (slot, allocated) = self.allocate_sdf_slot(plan.key.clone())?;
+        if allocated {
+            let sdf_image = plan.render(&mut self.sdfer);
+            self.write_sdf_image(slot, &sdf_image);
+        }
+        Some(self.build_sdf_glyph(slot, &plan))
+    }
 
-        Some(RasterizedGlyph {
+    /// Returns the glyph's SDF if the atlas has it, or else queues it for the worker.
+    ///
+    /// The first time a font misses at some size, we also queue that font's printable ASCII.
+    pub fn get_or_queue_glyph_outline_sdf(
+        &mut self,
+        font: &Rc<Font>,
+        glyph_id: GlyphId,
+        dpxs_per_em: f32,
+    ) -> OutlineSdf {
+        let Some(plan) = plan_outline_sdf(font, glyph_id, dpxs_per_em, &self.settings) else {
+            return OutlineSdf::Unavailable;
+        };
+        if let Some(slot) = self.get_cached_slot(&plan.key) {
+            return OutlineSdf::Ready(self.build_sdf_glyph(slot, &plan));
+        }
+        if self.outline_sdf_no_room.contains(&plan.key) {
+            return OutlineSdf::Unavailable;
+        }
+        self.queue_glyph_outline_sdf(&plan, !self.refilling);
+        if self.prewarm_sdf_sizes.insert((font.id(), plan.dpxs_per_em.to_bits())) {
+            self.queued_sdf_prewarms.push((font.clone(), plan.dpxs_per_em));
+        }
+        OutlineSdf::Pending
+    }
+
+    fn queue_glyph_outline_sdf(&mut self, plan: &SdfPlan, may_reset: bool) {
+        if self.cached_slots.contains_key(&plan.key)
+            || self.outline_sdf_no_room.contains(&plan.key)
+            || self.outline_sdf_pending.contains_key(&plan.key)
+        {
+            return;
+        }
+        self.outline_sdf_pending.insert(plan.key.clone(), may_reset);
+        self.queued_sdf_jobs.push(QueuedOutlineJob {
+            key: plan.key.clone(),
+            outline: plan.outline(),
+            dpxs_per_em: plan.dpxs_per_em,
+            epoch: self.atlas_epoch,
+        });
+    }
+
+    fn write_sdf_image(&mut self, slot: AtlasSlot, sdf_image: &Image<R>) {
+        let mut image = self.atlas.get_cached_glyph_image_mut(slot.rect);
+        for y in 0..slot.rect.size.height {
+            for x in 0..slot.rect.size.width {
+                let point = Point::new(x, y);
+                image[point] = slot.plane.set(image[point], sdf_image[point].r());
+            }
+        }
+    }
+
+    fn build_sdf_glyph(&self, slot: AtlasSlot, plan: &SdfPlan) -> RasterizedGlyph {
+        RasterizedGlyph {
+            source: Default::default(),
             atlas_kind: AtlasKind::Grayscale,
-            atlas_size: self.atlas.size(),
-            atlas_image_bounds,
-            atlas_image_padding,
+            atlas_image_bounds: slot.rect,
+            atlas_image_padding: plan.padding,
             atlas_plane: slot.plane.index(),
-            origin_in_dpxs: bounds_in_ems.origin * dpxs_per_em,
-            dpxs_per_em,
-        })
+            origin_in_dpxs: plan.origin_in_dpxs,
+            dpxs_per_em: plan.dpxs_per_em,
+        }
     }
 
     fn rasterize_glyph_outline_msdf(
@@ -335,38 +492,24 @@ impl Rasterizer {
         glyph_id: GlyphId,
         dpxs_per_em: f32,
     ) -> Option<RasterizedGlyph> {
-        // Always keep small text on SDF, even if an MSDF slot already exists.
-        if dpxs_per_em <= self.msdf_resolution.min_request_dpxs_per_em {
+        // Small text and outlines too complex for the MSDF generator stay on SDF.
+        let Some(plan) = plan_outline_msdf(font, glyph_id, dpxs_per_em, &self.settings) else {
             return self.rasterize_glyph_outline_sdf(font, glyph_id, dpxs_per_em);
-        }
-        let mut outline = None;
-        let bounds_in_ems = font.glyph_outline_bounds_in_ems(glyph_id, &mut outline)?;
-        let outline = outline.unwrap_or_else(|| font.glyph_outline(glyph_id).unwrap());
-        let complexity = estimate_outline_complexity(&outline);
-        if !is_msdf_complexity_acceptable(self.msdf_complexity, complexity) {
-            return self.rasterize_glyph_outline_sdf(font, glyph_id, dpxs_per_em);
-        }
-        let dpxs_per_em = dpxs_per_em.max(self.msdf_resolution.min_dpxs_per_em);
-        let atlas_image_size = glyph_outline_image_size(bounds_in_ems.size, dpxs_per_em);
-        let atlas_image_padding = self.msdfer.settings().padding;
-        let key = GlyphImageKey {
-            font_id: font.id(),
-            glyph_id,
-            size: atlas_image_size + Size::from(atlas_image_padding) * 2,
-            kind: GlyphImageKind::OutlineMsdf,
         };
+        let key = plan.key.clone();
+        let dpxs_per_em = plan.dpxs_per_em;
         if self.outline_msdf_failed.contains(&key) {
             return self.rasterize_glyph_outline_sdf(font, glyph_id, dpxs_per_em);
         }
         if self.outline_msdf_ready.contains(&key) {
             if let Some(slot) = self.get_cached_slot(&key) {
                 return Some(RasterizedGlyph {
+            source: Default::default(),
                     atlas_kind: AtlasKind::Msdf,
-                    atlas_size: self.atlas.size(),
                     atlas_image_bounds: slot.rect,
-                    atlas_image_padding,
+                    atlas_image_padding: plan.padding,
                     atlas_plane: AtlasPlane::R.index(),
-                    origin_in_dpxs: bounds_in_ems.origin * dpxs_per_em,
+                    origin_in_dpxs: plan.origin_in_dpxs,
                     dpxs_per_em,
                 });
             }
@@ -385,9 +528,12 @@ impl Rasterizer {
             self.seed_msdf_slot_from_sdf(slot, sdf_glyph);
         }
         if self.outline_msdf_pending.insert(key.clone()) {
-            self.queued_msdf_jobs.push(QueuedMsdfJob {
+            // The job crosses a thread boundary, so it needs an owned copy of the
+            // outline. This deep clone happens at most once per glyph per atlas
+            // epoch, guarded by the pending set above.
+            self.queued_msdf_jobs.push(QueuedOutlineJob {
                 key,
-                outline,
+                outline: plan.outline(),
                 dpxs_per_em,
                 epoch: self.atlas_epoch,
             });
@@ -401,408 +547,26 @@ impl Rasterizer {
         glyph_id: GlyphId,
         dpxs_per_em: f32,
     ) -> Option<RasterizedGlyph> {
-        const PADDING: usize = 2;
-
-        font.with_glyph_raster_image(glyph_id, dpxs_per_em, |raster_image| {
-            let key = GlyphImageKey {
-                font_id: font.id(),
-                glyph_id,
-                size: raster_image.decode_size() + Size::from(2 * PADDING),
-                kind: GlyphImageKind::Color,
-            };
-            let (slot, allocated) = self.allocate_shared_slot(key)?;
-            let atlas_image_bounds = if !allocated {
-                slot.rect
-            } else {
-                let mut image = self.atlas.get_cached_glyph_image_mut(slot.rect);
-                {
-                    let size = image.size();
-                    image = image.subimage_mut(Rect::from(size).unpad(PADDING));
-                    raster_image.decode(&mut image);
-                }
-                slot.rect
-            };
-            Some(RasterizedGlyph {
-                atlas_kind: AtlasKind::Color,
-                atlas_size: self.atlas.size(),
-                atlas_image_bounds,
-                atlas_image_padding: PADDING,
-                atlas_plane: AtlasPlane::R.index(),
-                origin_in_dpxs: raster_image.origin_in_dpxs(),
-                dpxs_per_em: raster_image.dpxs_per_em(),
-            })
-        })?
-    }
-}
-
-#[derive(Clone, Copy, Debug)]
-struct AtlasSlot {
-    rect: Rect<usize>,
-    plane: AtlasPlane,
-}
-
-#[derive(Clone, Copy, Debug)]
-enum AtlasPlane {
-    R,
-    G,
-    B,
-    A,
-}
-
-impl AtlasPlane {
-    fn from_index(index: usize) -> Self {
-        match index & 3 {
-            0 => Self::R,
-            1 => Self::G,
-            2 => Self::B,
-            _ => Self::A,
+        let plan = plan_color(font, glyph_id, dpxs_per_em)?;
+        let (slot, allocated) = self.allocate_shared_slot(plan.key.clone())?;
+        if allocated {
+            plan.render(font, glyph_id, dpxs_per_em, self.atlas.get_cached_glyph_image_mut(slot.rect));
         }
-    }
-
-    fn index(self) -> u8 {
-        match self {
-            Self::R => 0,
-            Self::G => 1,
-            Self::B => 2,
-            Self::A => 3,
-        }
-    }
-
-    fn set(self, pixel: Bgra, value: u8) -> Bgra {
-        match self {
-            Self::R => Bgra::new(pixel.b(), pixel.g(), value, pixel.a()),
-            Self::G => Bgra::new(pixel.b(), value, pixel.r(), pixel.a()),
-            Self::B => Bgra::new(value, pixel.g(), pixel.r(), pixel.a()),
-            Self::A => Bgra::new(pixel.b(), pixel.g(), pixel.r(), value),
-        }
-    }
-
-    fn get(self, pixel: Bgra) -> u8 {
-        match self {
-            Self::R => pixel.r(),
-            Self::G => pixel.g(),
-            Self::B => pixel.b(),
-            Self::A => pixel.a(),
-        }
-    }
-}
-
-#[derive(Debug)]
-struct MultiPlaneAllocator {
-    planes: [RectPacker; 4],
-    plane_used_area: [usize; 4],
-    round_robin_cursor: usize,
-}
-
-impl MultiPlaneAllocator {
-    fn new(size: Size<usize>) -> Self {
-        Self {
-            planes: std::array::from_fn(|_| RectPacker::new(size)),
-            plane_used_area: [0; 4],
-            round_robin_cursor: 0,
-        }
-    }
-
-    fn reset(&mut self, size: Size<usize>) {
-        self.planes = std::array::from_fn(|_| RectPacker::new(size));
-        self.plane_used_area = [0; 4];
-        self.round_robin_cursor = 0;
-    }
-
-    fn allocate_sdf_slot(&mut self, size: Size<usize>) -> Option<AtlasSlot> {
-        let mut best_plane = None;
-        let mut best_rank = (usize::MAX, usize::MAX, usize::MAX, usize::MAX, usize::MAX);
-        for offset in 0..4 {
-            let plane = (self.round_robin_cursor + offset) & 3;
-            let Some(score) = self.planes[plane].peek_best_fit(size) else {
-                continue;
-            };
-            // Keep single-channel occupancy balanced while still using best-fit packing.
-            let rank = (
-                self.plane_used_area[plane],
-                offset,
-                score.short,
-                score.long,
-                score.area,
-            );
-            if rank < best_rank {
-                best_rank = rank;
-                best_plane = Some(plane);
-            }
-        }
-        let plane = best_plane?;
-        let rect = self.planes[plane].allocate(size)?;
-        let area = size.width.saturating_mul(size.height);
-        self.plane_used_area[plane] = self.plane_used_area[plane].saturating_add(area);
-        self.round_robin_cursor = (plane + 1) & 3;
-        Some(AtlasSlot {
-            rect,
-            plane: AtlasPlane::from_index(plane),
+        Some(RasterizedGlyph {
+            source: Default::default(),
+            atlas_kind: AtlasKind::Color,
+            atlas_image_bounds: slot.rect,
+            atlas_image_padding: COLOR_PADDING,
+            atlas_plane: AtlasPlane::R.index(),
+            origin_in_dpxs: plan.origin_in_dpxs,
+            dpxs_per_em: plan.dpxs_per_em,
         })
     }
-
-    fn allocate_shared_slot(&mut self, size: Size<usize>) -> Option<Rect<usize>> {
-        if size.width == 0 || size.height == 0 {
-            return None;
-        }
-        let mut candidates = self.planes[0].free_rects().to_vec();
-        for plane in 1..4 {
-            let mut next = Vec::new();
-            for a in candidates.iter().copied() {
-                for b in self.planes[plane].free_rects().iter().copied() {
-                    let Some(common) = rect_intersection(a, b) else {
-                        continue;
-                    };
-                    if common.size.width >= size.width && common.size.height >= size.height {
-                        next.push(common);
-                    }
-                }
-            }
-            prune_contained_rects(&mut next);
-            if next.is_empty() {
-                return None;
-            }
-            candidates = next;
-        }
-
-        let origin = choose_best_fit_origin(&candidates, size)?;
-        let placed = Rect::new(origin, size);
-        for plane in &mut self.planes {
-            if !plane.reserve(placed) {
-                return None;
-            }
-        }
-        let area = size.width.saturating_mul(size.height);
-        for used in &mut self.plane_used_area {
-            *used = used.saturating_add(area);
-        }
-        Some(placed)
-    }
 }
 
-#[derive(Clone, Copy, Debug)]
-struct PlacementScore {
-    origin: Point<usize>,
-    short: usize,
-    long: usize,
-    area: usize,
-}
-
+/// A glyph outline for the worker to build an SDF or MSDF image of, depending on its key's kind.
 #[derive(Clone, Debug)]
-struct RectPacker {
-    size: Size<usize>,
-    free_rects: Vec<Rect<usize>>,
-}
-
-impl RectPacker {
-    fn new(size: Size<usize>) -> Self {
-        Self {
-            size,
-            free_rects: vec![Rect::from(size)],
-        }
-    }
-
-    fn free_rects(&self) -> &[Rect<usize>] {
-        &self.free_rects
-    }
-
-    fn peek_best_fit(&self, size: Size<usize>) -> Option<PlacementScore> {
-        let mut best: Option<PlacementScore> = None;
-        let mut best_rank = (usize::MAX, usize::MAX, usize::MAX);
-        for free in self.free_rects.iter().copied() {
-            if size.width > free.size.width || size.height > free.size.height {
-                continue;
-            }
-            let leftover_w = free.size.width - size.width;
-            let leftover_h = free.size.height - size.height;
-            let short = leftover_w.min(leftover_h);
-            let long = leftover_w.max(leftover_h);
-            let area = free.size.width * free.size.height - size.width * size.height;
-            let rank = (short, long, area);
-            if rank < best_rank {
-                best_rank = rank;
-                best = Some(PlacementScore {
-                    origin: free.origin,
-                    short,
-                    long,
-                    area,
-                });
-            }
-        }
-        best
-    }
-
-    fn allocate(&mut self, size: Size<usize>) -> Option<Rect<usize>> {
-        let score = self.peek_best_fit(size)?;
-        let rect = Rect::new(score.origin, size);
-        if self.reserve(rect) {
-            Some(rect)
-        } else {
-            None
-        }
-    }
-
-    fn reserve(&mut self, used: Rect<usize>) -> bool {
-        if used.size.width == 0 || used.size.height == 0 {
-            return false;
-        }
-        if !Rect::from(self.size).contains_rect(used) {
-            return false;
-        }
-        if !self
-            .free_rects
-            .iter()
-            .copied()
-            .any(|free| free.contains_rect(used))
-        {
-            return false;
-        }
-        let mut next_free_rects = Vec::with_capacity(self.free_rects.len().saturating_mul(2));
-        for free in self.free_rects.drain(..) {
-            if !rects_intersect(free, used) {
-                next_free_rects.push(free);
-                continue;
-            }
-            split_free_rect(free, used, &mut next_free_rects);
-        }
-        self.free_rects = next_free_rects;
-        prune_contained_rects(&mut self.free_rects);
-        true
-    }
-}
-
-fn choose_best_fit_origin(rects: &[Rect<usize>], size: Size<usize>) -> Option<Point<usize>> {
-    let mut best_origin = None;
-    let mut best_rank = (usize::MAX, usize::MAX, usize::MAX);
-    for rect in rects.iter().copied() {
-        if size.width > rect.size.width || size.height > rect.size.height {
-            continue;
-        }
-        let leftover_w = rect.size.width - size.width;
-        let leftover_h = rect.size.height - size.height;
-        let short = leftover_w.min(leftover_h);
-        let long = leftover_w.max(leftover_h);
-        let area = rect.size.width * rect.size.height - size.width * size.height;
-        let rank = (short, long, area);
-        if rank < best_rank {
-            best_rank = rank;
-            best_origin = Some(rect.origin);
-        }
-    }
-    best_origin
-}
-
-fn prune_contained_rects(rects: &mut Vec<Rect<usize>>) {
-    let mut i = 0;
-    while i < rects.len() {
-        let mut remove_i = false;
-        let mut j = i + 1;
-        while j < rects.len() {
-            if rects[i].contains_rect(rects[j]) {
-                rects.swap_remove(j);
-                continue;
-            }
-            if rects[j].contains_rect(rects[i]) {
-                remove_i = true;
-                break;
-            }
-            j += 1;
-        }
-        if remove_i {
-            rects.swap_remove(i);
-        } else {
-            i += 1;
-        }
-    }
-}
-
-fn rect_intersection(a: Rect<usize>, b: Rect<usize>) -> Option<Rect<usize>> {
-    let min_x = a.origin.x.max(b.origin.x);
-    let min_y = a.origin.y.max(b.origin.y);
-    let a_max = a.max();
-    let b_max = b.max();
-    let max_x = a_max.x.min(b_max.x);
-    let max_y = a_max.y.min(b_max.y);
-    if max_x <= min_x || max_y <= min_y {
-        return None;
-    }
-    Some(Rect::new(
-        Point::new(min_x, min_y),
-        Size::new(max_x - min_x, max_y - min_y),
-    ))
-}
-
-fn rects_intersect(a: Rect<usize>, b: Rect<usize>) -> bool {
-    let a_max = a.max();
-    let b_max = b.max();
-    a.origin.x < b_max.x && a_max.x > b.origin.x && a.origin.y < b_max.y && a_max.y > b.origin.y
-}
-
-fn split_free_rect(free: Rect<usize>, used: Rect<usize>, out: &mut Vec<Rect<usize>>) {
-    let free_max = free.max();
-    let used_max = used.max();
-
-    if used.origin.x < free_max.x && used_max.x > free.origin.x {
-        if used.origin.y > free.origin.y {
-            push_non_empty_rect(
-                out,
-                Rect::new(
-                    free.origin,
-                    Size::new(free.size.width, used.origin.y - free.origin.y),
-                ),
-            );
-        }
-        if used_max.y < free_max.y {
-            push_non_empty_rect(
-                out,
-                Rect::new(
-                    Point::new(free.origin.x, used_max.y),
-                    Size::new(free.size.width, free_max.y - used_max.y),
-                ),
-            );
-        }
-    }
-
-    if used.origin.y < free_max.y && used_max.y > free.origin.y {
-        if used.origin.x > free.origin.x {
-            push_non_empty_rect(
-                out,
-                Rect::new(
-                    free.origin,
-                    Size::new(used.origin.x - free.origin.x, free.size.height),
-                ),
-            );
-        }
-        if used_max.x < free_max.x {
-            push_non_empty_rect(
-                out,
-                Rect::new(
-                    Point::new(used_max.x, free.origin.y),
-                    Size::new(free_max.x - used_max.x, free.size.height),
-                ),
-            );
-        }
-    }
-}
-
-fn push_non_empty_rect(out: &mut Vec<Rect<usize>>, rect: Rect<usize>) {
-    if rect.size.width != 0 && rect.size.height != 0 {
-        out.push(rect);
-    }
-}
-
-#[derive(Clone, Copy, Debug)]
-pub struct Settings {
-    pub sdfer: sdfer::Settings,
-    pub msdfer: msdfer::Settings,
-    pub msdf_resolution: MsdfResolutionSettings,
-    pub msdf_complexity: MsdfComplexitySettings,
-    pub outline_rasterization_mode: OutlineRasterizationMode,
-    pub atlas_size: Size<usize>,
-}
-
-#[derive(Clone, Debug)]
-pub struct QueuedMsdfJob {
+pub struct QueuedOutlineJob {
     pub key: GlyphImageKey,
     pub outline: GlyphOutline,
     pub dpxs_per_em: f32,
@@ -816,90 +580,22 @@ pub struct CompletedMsdfJob {
     pub epoch: u64,
 }
 
-#[derive(Clone, Copy, Debug)]
-pub struct MsdfResolutionSettings {
-    pub min_request_dpxs_per_em: f32,
-    pub min_dpxs_per_em: f32,
-    pub base_dpxs_per_em: f32,
-    pub max_dpxs_per_em: f32,
-    pub target_feature_texels: f32,
-    pub dpx_quantum: f32,
-    pub min_feature_floor_ems: f32,
+#[derive(Clone, Debug)]
+pub struct CompletedSdfJob {
+    pub key: GlyphImageKey,
+    pub sdf_image: Image<R>,
+    pub epoch: u64,
 }
 
-#[derive(Clone, Copy, Debug)]
-pub struct MsdfComplexitySettings {
-    pub max_outline_commands: usize,
-    pub max_estimated_segments: usize,
+#[derive(Clone, Debug)]
+pub enum CompletedOutlineJob {
+    Msdf(CompletedMsdfJob),
+    Sdf(CompletedSdfJob),
 }
 
-#[derive(Clone, Copy, Debug)]
-pub struct RasterizedGlyph {
-    pub atlas_kind: AtlasKind,
-    pub atlas_size: Size<usize>,
-    pub atlas_image_bounds: Rect<usize>,
-    pub atlas_image_padding: usize,
-    pub atlas_plane: u8,
-    pub origin_in_dpxs: Point<f32>,
-    pub dpxs_per_em: f32,
-}
-
-#[derive(Clone, Copy, Debug, Eq, PartialEq)]
-pub enum AtlasKind {
-    Grayscale,
-    Color,
-    Msdf,
-}
-
-#[derive(Clone, Copy, Debug, Eq, Hash, PartialEq)]
-pub enum OutlineRasterizationMode {
-    Sdf,
-    Msdf,
-}
-
-fn glyph_outline_image_size(size_in_ems: Size<f32>, dpxs_per_em: f32) -> Size<usize> {
-    let size_in_dpxs = size_in_ems * dpxs_per_em;
-    Size::new(
-        size_in_dpxs.width.ceil() as usize,
-        size_in_dpxs.height.ceil() as usize,
-    )
-}
-
-#[derive(Clone, Copy, Debug)]
-struct OutlineComplexity {
-    outline_commands: usize,
-    estimated_segments: usize,
-}
-
-fn estimate_outline_complexity(outline: &GlyphOutline) -> OutlineComplexity {
-    const QUAD_COMPLEXITY_SEGMENTS: usize = 8;
-    const CUBIC_COMPLEXITY_SEGMENTS: usize = 12;
-
-    let mut estimated_segments = 0usize;
-    for command in outline.commands().iter().copied() {
-        match command {
-            Command::MoveTo(_) => {}
-            Command::LineTo(_) => estimated_segments = estimated_segments.saturating_add(1),
-            Command::QuadTo(_, _) => {
-                estimated_segments = estimated_segments.saturating_add(QUAD_COMPLEXITY_SEGMENTS);
-            }
-            Command::CurveTo(_, _, _) => {
-                estimated_segments = estimated_segments.saturating_add(CUBIC_COMPLEXITY_SEGMENTS);
-            }
-            Command::Close => estimated_segments = estimated_segments.saturating_add(1),
-        }
-    }
-
-    OutlineComplexity {
-        outline_commands: outline.commands().len(),
-        estimated_segments,
-    }
-}
-
-fn is_msdf_complexity_acceptable(
-    settings: MsdfComplexitySettings,
-    complexity: OutlineComplexity,
-) -> bool {
-    complexity.outline_commands <= settings.max_outline_commands
-        && complexity.estimated_segments <= settings.max_estimated_segments
+#[derive(Debug)]
+pub(crate) struct PublishedGlyph {
+    key: GlyphImageKey,
+    glyph: RasterizedGlyph,
+    pixels: Vec<Bgra>,
 }

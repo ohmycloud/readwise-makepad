@@ -2,6 +2,7 @@
 //!
 //! Everything under `domain` runs independently of UI widget trees.
 
+pub(in crate::app) mod ai_client;
 pub(in crate::app) mod ai_workers;
 pub(in crate::app) mod book;
 pub(in crate::app) mod library_workers;
@@ -13,6 +14,7 @@ pub(in crate::app) mod reader_workers;
 pub(in crate::app) mod settings_workers;
 pub(in crate::app) mod vocab_workers;
 
+pub(in crate::app) use ai_client::*;
 pub(in crate::app) use ai_workers::*;
 pub(in crate::app) use book::*;
 pub(in crate::app) use library_workers::*;

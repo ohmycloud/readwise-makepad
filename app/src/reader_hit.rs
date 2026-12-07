@@ -1019,7 +1019,7 @@ mod tests {
         assert_eq!(
             links,
             vec![
-                (None, Some(String::new())),
+                (None, None),
                 (Some("note.xhtml".into()), Some("note title".into()))
             ]
         );
@@ -1142,20 +1142,27 @@ mod tests {
         use makepad_widgets::makepad_draw::text::{
             geom::{Point, Size},
             layouter::LaidoutRow,
+            line_break::PrecedingContext,
         };
         let layout = Rc::new(LaidoutText {
             text: "M".into(),
             size_in_lpxs: Size::new(12., 16.),
+            has_missing_glyph: false,
             is_truncated: false,
+            line_break_before_next_run: PrecedingContext::PARAGRAPH_START,
+            is_trailing_glue_reserved: false,
             rows: vec![LaidoutRow {
                 origin_in_lpxs: Point::new(0., 12.),
                 text: "M".into(),
                 newline: false,
                 width_in_lpxs: 12.,
+                hanging_width_in_lpxs: 0.,
                 ascender_in_lpxs: 12.,
                 descender_in_lpxs: -4.,
                 line_gap_in_lpxs: 0.,
+                cap_height_in_lpxs: 9.,
                 line_spacing_scale: 1.,
+                flow_wrap_spacing_in_lpxs: None,
                 glyphs: Vec::new(),
             }],
         });

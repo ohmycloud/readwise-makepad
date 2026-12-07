@@ -99,6 +99,7 @@ impl ChapterList {
                     return (tapped && self.reader_rect(cx).contains(touch.abs))
                         .then_some(touch.abs);
                 }
+                TouchState::Cancel => self.toolbar_tap.cancel(),
                 TouchState::Stable => {}
             }
         }
@@ -627,6 +628,7 @@ impl ChapterList {
                             self.finish_selection();
                         }
                     }
+                    TouchState::Cancel => self.finish_selection(),
                     TouchState::Start | TouchState::Stable => {}
                 }
             }

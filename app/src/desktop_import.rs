@@ -6,7 +6,7 @@
 //! `DesktopImportAction`.
 
 #[cfg(target_os = "macos")]
-use makepad_widgets::makepad_platform::os::apple::apple_sys::*;
+use makepad_apple_sys::*;
 use makepad_widgets::Cx;
 use std::sync::atomic::{AtomicBool, Ordering};
 
@@ -73,69 +73,87 @@ pub fn open_epub_picker(title: &str, prompt: &str) -> Result<(), String> {
     if PICKER_OPEN.swap(true, Ordering::AcqRel) {
         return Err("文件选择器已经打开".to_string());
     }
+    let title = title.to_string();
+    let prompt = prompt.to_string();
     unsafe {
-        let app: ObjcId = msg_send![class!(NSApplication), sharedApplication];
-        let mut window: ObjcId = msg_send![app, keyWindow];
-        if window == nil {
-            window = msg_send![app, mainWindow];
-        }
-        if window == nil {
-            PICKER_OPEN.store(false, Ordering::Release);
-            return Err("无法找到书库窗口".to_string());
-        }
-        let panel: ObjcId = msg_send![class!(NSOpenPanel), openPanel];
-        if panel == nil {
-            PICKER_OPEN.store(false, Ordering::Release);
-            return Err("无法创建 macOS 文件选择器".to_string());
-        }
-
-        let _: () = msg_send![panel, setCanChooseFiles: YES];
-        let _: () = msg_send![panel, setCanChooseDirectories: NO];
-        let _: () = msg_send![panel, setAllowsMultipleSelection: YES];
-        let _: () = msg_send![panel, setAllowsOtherFileTypes: NO];
-        let _: () = msg_send![panel, setResolvesAliases: YES];
-        let _: () = msg_send![panel, setTitle: str_to_nsstring(title)];
-        let _: () = msg_send![panel, setPrompt: str_to_nsstring(prompt)];
-
-        // `setAllowedFileTypes:` is deprecated by newer SDKs but remains
-        // available at runtime across every macOS version supported by the
-        // locked Makepad revision, without adding a UniformTypeIdentifiers
-        // framework dependency.
-        let types = [str_to_nsstring("epub"), str_to_nsstring("pdf")];
-        let file_types: ObjcId =
-            msg_send![class!(NSArray), arrayWithObjects: types.as_ptr() count: types.len()];
-        let _: () = msg_send![panel, setAllowedFileTypes: file_types];
-
-        // The callback can run after this function returns. Keep the panel
-        // alive until its result has been copied into an owned action.
-        let _: ObjcId = msg_send![panel, retain];
-        let panel_addr = panel as usize;
-        let window_addr = window as usize;
-        let completion = objc_block!(move |response: i64| {
-            let panel = panel_addr as ObjcId;
-            let window = window_addr as ObjcId;
-            let action = if response == 1 {
-                unsafe { selected_epub_paths(panel) }
-            } else {
-                DesktopImportAction::Cancelled
-            };
-            unsafe {
-                // AppKit may call this while the sheet is still onscreen.
-                // Dismiss it before returning key focus to Makepad's window.
-                let _: () = msg_send![panel, orderOut: nil];
-                let visible: BOOL = msg_send![window, isVisible];
-                if visible == YES {
-                    let _: () = msg_send![window, makeKeyAndOrderFront: nil];
-                }
-            }
-            PICKER_OPEN.store(false, Ordering::Release);
-            Cx::post_action(action);
-            let _: () = unsafe { msg_send![panel, autorelease] };
+        let block = objc_block!(move || {
+            open_epub_picker_on_main_thread(&title, &prompt);
         });
-        let _: () =
-            msg_send![panel, beginSheetModalForWindow: window completionHandler: &completion];
-        Ok(())
+        let main_queue: ObjcId = msg_send![class!(NSOperationQueue), mainQueue];
+        if main_queue == nil {
+            PICKER_OPEN.store(false, Ordering::Release);
+            return Err("无法取得 macOS 主队列".to_string());
+        }
+        let _: () = msg_send![main_queue, addOperationWithBlock: &block];
     }
+    Ok(())
+}
+
+#[cfg(target_os = "macos")]
+unsafe fn open_epub_picker_on_main_thread(title: &str, prompt: &str) {
+    let app: ObjcId = msg_send![class!(NSApplication), sharedApplication];
+    let mut window: ObjcId = msg_send![app, keyWindow];
+    if window == nil {
+        window = msg_send![app, mainWindow];
+    }
+    if window == nil {
+        PICKER_OPEN.store(false, Ordering::Release);
+        Cx::post_action(DesktopImportAction::Error("无法找到书库窗口".to_string()));
+        return;
+    }
+    let panel: ObjcId = msg_send![class!(NSOpenPanel), openPanel];
+    if panel == nil {
+        PICKER_OPEN.store(false, Ordering::Release);
+        Cx::post_action(DesktopImportAction::Error(
+            "无法创建 macOS 文件选择器".to_string(),
+        ));
+        return;
+    }
+
+    let _: () = msg_send![panel, setCanChooseFiles: YES];
+    let _: () = msg_send![panel, setCanChooseDirectories: NO];
+    let _: () = msg_send![panel, setAllowsMultipleSelection: YES];
+    let _: () = msg_send![panel, setAllowsOtherFileTypes: NO];
+    let _: () = msg_send![panel, setResolvesAliases: YES];
+    let _: () = msg_send![panel, setTitle: str_to_nsstring(title)];
+    let _: () = msg_send![panel, setPrompt: str_to_nsstring(prompt)];
+
+    // `setAllowedFileTypes:` is deprecated by newer SDKs but remains
+    // available at runtime across every macOS version supported by the
+    // locked Makepad revision, without adding a UniformTypeIdentifiers
+    // framework dependency.
+    let types = [str_to_nsstring("epub"), str_to_nsstring("pdf")];
+    let file_types: ObjcId =
+        msg_send![class!(NSArray), arrayWithObjects: types.as_ptr() count: types.len()];
+    let _: () = msg_send![panel, setAllowedFileTypes: file_types];
+
+    // The callback can run after this function returns. Keep the panel
+    // alive until its result has been copied into an owned action.
+    let _: ObjcId = msg_send![panel, retain];
+    let panel_addr = panel as usize;
+    let window_addr = window as usize;
+    let completion = objc_block!(move |response: i64| {
+        let panel = panel_addr as ObjcId;
+        let window = window_addr as ObjcId;
+        let action = if response == 1 {
+            unsafe { selected_epub_paths(panel) }
+        } else {
+            DesktopImportAction::Cancelled
+        };
+        unsafe {
+            // AppKit may call this while the sheet is still onscreen.
+            // Dismiss it before returning key focus to Makepad's window.
+            let _: () = msg_send![panel, orderOut: nil];
+            let visible: BOOL = msg_send![window, isVisible];
+            if visible == YES {
+                let _: () = msg_send![window, makeKeyAndOrderFront: nil];
+            }
+        }
+        PICKER_OPEN.store(false, Ordering::Release);
+        Cx::post_action(action);
+        let _: () = unsafe { msg_send![panel, autorelease] };
+    });
+    let _: () = msg_send![panel, beginSheetModalForWindow: window completionHandler: &completion];
 }
 
 #[cfg(target_os = "linux")]
@@ -208,9 +226,7 @@ fn run_linux_picker(title: &str) -> DesktopImportAction {
             } else if out.status.code() == Some(1) {
                 DesktopImportAction::Cancelled
             } else {
-                DesktopImportAction::Error(
-                    String::from_utf8_lossy(&out.stderr).trim().to_string(),
-                )
+                DesktopImportAction::Error(String::from_utf8_lossy(&out.stderr).trim().to_string())
             }
         }
         Err(err) if err.kind() == std::io::ErrorKind::NotFound => DesktopImportAction::Error(

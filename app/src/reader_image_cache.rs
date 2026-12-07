@@ -288,12 +288,12 @@ mod tests {
         }
     }
     fn image(pixels: usize) -> Arc<ImageBuffer> {
-        Arc::new(ImageBuffer {
-            width: pixels,
-            height: 1,
-            data: vec![0; pixels],
-            animation: None,
-        })
+        let mut buffer = ImageBuffer::default();
+        buffer.width = pixels;
+        buffer.height = 1;
+        buffer.data = vec![0; pixels];
+        buffer.animation = None;
+        Arc::new(buffer)
     }
     #[test]
     fn prepared_cache_is_lru_byte_bounded_and_oversized_entries_do_not_evict() {

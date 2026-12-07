@@ -4,17 +4,21 @@
 //! constraint through AppKit lets the native edge-resize gesture stop at the
 //! boundary instead of racing an application-driven resize on every geometry
 //! event.
+//!
+//! Under `makepad-hal`, `App::handle_event` runs on the `makepad-app` thread
+//! rather than the AppKit main thread, so all AppKit calls are dispatched to
+//! `NSOperationQueue.mainQueue`.
 
-use makepad_widgets::makepad_platform::os::apple::apple_sys::*;
+use makepad_apple_sys::*;
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::OnceLock;
 
 static READER_MINIMUM_CONFIGURED: AtomicBool = AtomicBool::new(false);
-static READER_WINDOW_DELEGATE: OnceLock<&'static Class> = OnceLock::new();
+static READER_WINDOW_DELEGATE: OnceLock<usize> = OnceLock::new();
 
 #[link(name = "objc")]
 extern "C" {
-    fn object_setClass(object: ObjcId, class: *const Class) -> *const Class;
+    fn object_getClass(object: ObjcId) -> *const Class;
 }
 
 extern "C" fn reader_window_should_zoom(
@@ -58,27 +62,71 @@ unsafe fn install_reader_window_delegate(window: ObjcId) {
     if delegate == nil {
         return;
     }
-    let class = READER_WINDOW_DELEGATE.get_or_init(|| {
-        let mut declaration =
-            ClassDecl::new("ReadWiseRenderWindowDelegate", class!(RenderWindowDelegate))
-                .expect("ReadWise window delegate should be registered once");
+    let current_class = object_getClass(delegate);
+    if current_class.is_null() {
+        return;
+    }
+    let subclass = *READER_WINDOW_DELEGATE.get_or_init(|| {
+        let mut declaration = ClassDecl::new("ReadWiseHalWindowDelegate", &*current_class)
+            .expect("ReadWise window delegate should be registered once");
         declaration.add_method(
             sel!(windowShouldZoom:toFrame:),
             reader_window_should_zoom as extern "C" fn(&Object, Sel, ObjcId, NSRect) -> BOOL,
         );
-        declaration.register()
-    });
-    object_setClass(delegate, *class as *const Class);
+        declaration.register() as *const Class as usize
+    }) as *const Class;
+    if current_class != subclass {
+        object_setClass(delegate, subclass as ObjcId);
+    }
 }
 
 fn is_reader_window_title(title: &str) -> bool {
     title == "ReadWise"
 }
 
-/// Installs a native minimum content width on the main reader window.
+unsafe fn configure_reader_window_on_main_thread(minimum_width: f64) {
+    if READER_MINIMUM_CONFIGURED.load(Ordering::Acquire) {
+        return;
+    }
+    let application: ObjcId = msg_send![class!(NSApplication), sharedApplication];
+    if application == nil {
+        return;
+    }
+    let windows: ObjcId = msg_send![application, windows];
+    if windows == nil {
+        return;
+    }
+    let count: usize = msg_send![windows, count];
+    for index in 0..count {
+        let window: ObjcId = msg_send![windows, objectAtIndex: index];
+        if window == nil {
+            continue;
+        }
+        let title: ObjcId = msg_send![window, title];
+        if title == nil || !is_reader_window_title(&nsstring_to_string(title)) {
+            continue;
+        }
+
+        let current_minimum: NSSize = msg_send![window, contentMinSize];
+        let minimum = NSSize {
+            width: current_minimum.width.max(minimum_width),
+            height: current_minimum.height.max(0.0),
+        };
+        let _: () = msg_send![window, setContentMinSize: minimum];
+        install_reader_window_delegate(window);
+        let applied: NSSize = msg_send![window, contentMinSize];
+        debug_assert!(applied.width + 0.5 >= minimum_width);
+        READER_MINIMUM_CONFIGURED.store(true, Ordering::Release);
+        log::info!("Configured macOS reader minimum content width: {minimum_width}px");
+        return;
+    }
+}
+
+/// Schedules a native minimum content width on the main reader window on the
+/// AppKit main queue.
 ///
-/// Returns `false` when AppKit has not created the window yet; callers may
-/// safely retry on the next startup/window-geometry event.
+/// Returns `true` once the constraint has been applied; callers may safely
+/// retry on subsequent startup / window-geometry events until then.
 pub fn ensure_reader_minimum_content_width(minimum_width: f64) -> bool {
     if READER_MINIMUM_CONFIGURED.load(Ordering::Acquire) {
         return true;
@@ -88,40 +136,15 @@ pub fn ensure_reader_minimum_content_width(minimum_width: f64) -> bool {
     }
 
     unsafe {
-        let application: ObjcId = msg_send![class!(NSApplication), sharedApplication];
-        if application == nil {
-            return false;
-        }
-        let windows: ObjcId = msg_send![application, windows];
-        if windows == nil {
-            return false;
-        }
-        let count: usize = msg_send![windows, count];
-        for index in 0..count {
-            let window: ObjcId = msg_send![windows, objectAtIndex: index];
-            if window == nil {
-                continue;
-            }
-            let title: ObjcId = msg_send![window, title];
-            if title == nil || !is_reader_window_title(&nsstring_to_string(title)) {
-                continue;
-            }
-
-            let current_minimum: NSSize = msg_send![window, contentMinSize];
-            let minimum = NSSize {
-                width: current_minimum.width.max(minimum_width),
-                height: current_minimum.height.max(0.0),
-            };
-            let _: () = msg_send![window, setContentMinSize: minimum];
-            install_reader_window_delegate(window);
-            let applied: NSSize = msg_send![window, contentMinSize];
-            debug_assert!(applied.width + 0.5 >= minimum_width);
-            READER_MINIMUM_CONFIGURED.store(true, Ordering::Release);
-            log::info!("Configured macOS reader minimum content width: {minimum_width}px");
-            return true;
+        let block = objc_block!(move || {
+            configure_reader_window_on_main_thread(minimum_width);
+        });
+        let main_queue: ObjcId = msg_send![class!(NSOperationQueue), mainQueue];
+        if main_queue != nil {
+            let () = msg_send![main_queue, addOperationWithBlock: &block];
         }
     }
-    false
+    READER_MINIMUM_CONFIGURED.load(Ordering::Acquire)
 }
 
 #[cfg(test)]

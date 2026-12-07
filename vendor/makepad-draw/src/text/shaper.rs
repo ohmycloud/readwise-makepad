@@ -1,20 +1,34 @@
 use {
     super::{
         font::{Font, GlyphId},
+        font_family::FontDiagnostics,
         slice::SliceExt,
         substr::Substr,
     },
+    crate::makepad_platform::font_policy::needs_emoji_presentation,
     fxhash::FxHashMap,
     rustybuzz,
     rustybuzz::UnicodeBuffer,
     std::{
-        collections::VecDeque,
+        collections::{BTreeMap, HashSet},
         hash::{Hash, Hasher},
         mem,
+        ops::Range,
         rc::Rc,
+        sync::Mutex,
     },
+    unicode_script::{Script, UnicodeScript},
     unicode_segmentation::UnicodeSegmentation,
 };
+
+pub(crate) static WARNED_MISSING_GLYPHS: Mutex<Option<HashSet<char>>> = Mutex::new(None);
+
+pub(crate) fn mark_missing_glyph_for_warning(warned: &Mutex<Option<HashSet<char>>>, ch: char) -> bool {
+    let Ok(mut warned) = warned.try_lock() else {
+        return false;
+    };
+    warned.get_or_insert_with(HashSet::new).insert(ch)
+}
 
 /// Returns `true` if `text` is guaranteed to contain no right-to-left
 /// characters, so that the Unicode Bidirectional Algorithm can be skipped
@@ -94,8 +108,18 @@ pub struct Shaper {
     cached_features_source: Vec<(u32, u32)>,
     cached_rb_features: Vec<rustybuzz::Feature>,
     cache_size: usize,
-    cached_params: VecDeque<ShapeParams>,
-    cached_results: FxHashMap<ShapeParams, Rc<ShapedText>>,
+    cache_tick: u64,
+    cached_results: FxHashMap<ShapeParams, CachedShape>,
+    cache_lru_order: BTreeMap<u64, ShapeParams>,
+}
+
+/// A shaping cache entry, tracked with the tick it was last used at.
+///
+/// Hits only update `last_used`, so its registration in `Shaper::cache_lru_order` can be older.
+#[derive(Debug)]
+struct CachedShape {
+    result: Rc<ShapedText>,
+    last_used: u64,
 }
 
 impl Shaper {
@@ -106,34 +130,112 @@ impl Shaper {
             cached_features_source: Vec::new(),
             cached_rb_features: Vec::new(),
             cache_size: settings.cache_size,
-            cached_params: VecDeque::with_capacity(settings.cache_size),
+            cache_tick: 0,
             cached_results: FxHashMap::with_capacity_and_hasher(
                 settings.cache_size,
                 Default::default(),
             ),
+            cache_lru_order: BTreeMap::new(),
         }
     }
 
     pub fn get_or_shape(&mut self, params: ShapeParams) -> Rc<ShapedText> {
+        self.get_or_shape_with(params, |_, _| None)
+    }
+
+    /// Like [`Self::get_or_shape`], but `get_shaped_text` gets the first try at what isn't cached.
+    pub(crate) fn get_or_shape_with(
+        &mut self,
+        params: ShapeParams,
+        get_shaped_text: impl FnOnce(&mut Self, &ShapeParams) -> Option<Rc<ShapedText>>,
+    ) -> Rc<ShapedText> {
         if self.cache_size == 0 {
-            return Rc::new(self.shape(params));
+            return get_shaped_text(self, &params).unwrap_or_else(|| Rc::new(self.shape(params)));
         }
-        if let Some(result) = self.cached_results.get(&params) {
-            return result.clone();
+        if let Some(entry) = self.cached_results.get_mut(&params) {
+            // Refresh recency so the hot working set of words survives
+            // eviction while scrolling through varied text.
+            self.cache_tick += 1;
+            entry.last_used = self.cache_tick;
+            return entry.result.clone();
         }
-        if self.cached_params.len() == self.cache_size {
-            let params = self.cached_params.pop_front().unwrap();
-            self.cached_results.remove(&params);
+        while self.cached_results.len() >= self.cache_size {
+            let Some((tick, key)) = self.cache_lru_order.pop_first() else {
+                break;
+            };
+            if let Some(entry) = self.cached_results.get(&key) {
+                // It was used since we registered it, so it goes back in under its last use.
+                if entry.last_used != tick {
+                    self.cache_lru_order.insert(entry.last_used, key);
+                    continue;
+                }
+            }
+            self.cached_results.remove(&key);
         }
         let cache_key = params.clone();
-        let result = Rc::new(self.shape(params));
-        self.cached_params.push_back(cache_key.clone());
-        self.cached_results.insert(cache_key, result.clone());
+        let result = get_shaped_text(self, &params).unwrap_or_else(|| Rc::new(self.shape(params)));
+        self.cache_tick += 1;
+        self.cache_lru_order.insert(self.cache_tick, cache_key.clone());
+        self.cached_results.insert(
+            cache_key,
+            CachedShape {
+                result: result.clone(),
+                last_used: self.cache_tick,
+            },
+        );
         result
+    }
+
+    /// Returns whether `params` is in the cache, without counting that as a use.
+    pub(crate) fn is_cached(&self, params: &ShapeParams) -> bool {
+        self.cached_results.contains_key(params)
+    }
+
+    /// Shapes `params.text` so its pieces can take their glyphs from it, unless they can't.
+    ///
+    /// They can't if the text might go right to left or needs a fallback font, since a piece could
+    /// then shape differently on its own.
+    pub(crate) fn shape_with_pieces(&mut self, params: ShapeParams) -> Option<ShapedText> {
+        let font = params.fonts.first()?.clone();
+        let text: &str = &params.text;
+        // Text fonts have ASCII, and the check after shaping catches one that doesn't.
+        let has_glyphs = || {
+            font.with_ttf_parser_face(|face| {
+                text.chars().all(|c| {
+                    c.is_ascii() || face.glyph_index(c).is_some_and(|glyph_id| glyph_id.0 != 0)
+                })
+            })
+        };
+        if !is_definitely_ltr(text) || !has_glyphs() {
+            return None;
+        }
+        let shaped_text = self.shape(params);
+        shaped_text
+            .glyphs
+            .iter()
+            .all(|glyph| glyph.id != 0 && Rc::ptr_eq(&glyph.font, &font))
+            .then_some(shaped_text)
     }
 
     fn shape(&mut self, params: ShapeParams) -> ShapedText {
         let mut glyphs = Vec::new();
+        // Tracking pulls a ligature's letters apart, but a ligature is one glyph with one advance:
+        // the spacing lands after the pair and the ligature draws wrong or not at all. As in CSS,
+        // letter-spacing turns the optional ligatures off, so every letter is its own glyph.
+        let spaced_features: Vec<(u32, u32)>;
+        let features: &[(u32, u32)] = if params.letter_spacing.0 != 0.0 {
+            let mut f = params.features.to_vec();
+            for tag in [*b"liga", *b"clig", *b"dlig", *b"hlig", *b"calt"] {
+                let tag = u32::from_be_bytes(tag);
+                if !f.iter().any(|(t, _)| *t == tag) {
+                    f.push((tag, 0));
+                }
+            }
+            spaced_features = f;
+            &spaced_features
+        } else {
+            &params.features
+        };
         if params.fonts.is_empty() {
             println!("WARNING: encountered empty font family");
         } else {
@@ -144,16 +246,7 @@ impl Shaper {
             // pass and vec allocations for the common case of ASCII / Latin /
             // Greek / Cyrillic / CJK / emoji text.
             if is_definitely_ltr(text) {
-                self.shape_recursive(
-                    text,
-                    &params.fonts[0],
-                    &params.fonts,
-                    &params.features,
-                    Direction::Ltr,
-                    0,
-                    text.len(),
-                    &mut glyphs,
-                );
+                self.shape_run(&params, features, Direction::Ltr, 0..text.len(), &mut glyphs);
             } else {
                 // The text contains at least one possibly-RTL character, so
                 // run the Unicode Bidirectional Algorithm to resolve embedding
@@ -170,16 +263,7 @@ impl Shaper {
                     // (e.g. isolated presentation-form characters), so a
                     // single LTR shape call is still correct and avoids the
                     // visual_runs allocation.
-                    self.shape_recursive(
-                        text,
-                        &params.fonts[0],
-                        &params.fonts,
-                        &params.features,
-                        Direction::Ltr,
-                        0,
-                        text.len(),
-                        &mut glyphs,
-                    );
+                    self.shape_run(&params, features, Direction::Ltr, 0..text.len(), &mut glyphs);
                 } else {
                     // `visual_runs` returns level runs in visual (left-to-right)
                     // order, so appending each run's shaped glyphs in iteration
@@ -191,16 +275,7 @@ impl Shaper {
                         } else {
                             Direction::Ltr
                         };
-                        self.shape_recursive(
-                            text,
-                            &params.fonts[0],
-                            &params.fonts,
-                            &params.features,
-                            direction,
-                            run.start,
-                            run.end,
-                            &mut glyphs,
-                        );
+                        self.shape_run(&params, features, direction, run.clone(), &mut glyphs);
                     }
                 }
             }
@@ -227,12 +302,94 @@ impl Shaper {
     }
 
     #[allow(clippy::too_many_arguments)]
+    /// Logs one warning per unique codepoint that no loaded font can render,
+    /// so ".notdef" boxes in the UI are explained in the log instead of being
+    /// silently drawn (a missing arrow/symbol glyph is otherwise very hard to
+    /// distinguish from a layout bug).
+    fn warn_missing_glyph_once(
+        text: &str,
+        cluster: usize,
+        diagnostics: &FontDiagnostics,
+    ) {
+        let Some(ch) = text.get(cluster..).and_then(|s| s.chars().next()) else {
+            return;
+        };
+        // These misses are expected while their deferred policy face is in
+        // flight. The family arrival has one aggregate log line instead.
+        if crate::makepad_platform::LazyFontFamily::Cjk.contains(ch)
+            || crate::makepad_platform::LazyFontFamily::Emoji.contains(ch)
+        {
+            return;
+        }
+        // The OS font lookup says it, once it failed too (`super::system_fallback`).
+        if super::system_fallback::reports_miss(ch) {
+            return;
+        }
+        if mark_missing_glyph_for_warning(&WARNED_MISSING_GLYPHS, ch) {
+            crate::makepad_platform::log!("{}", missing_glyph_message(ch, diagnostics));
+        }
+    }
+
+    fn shape_run(
+        &mut self,
+        params: &ShapeParams,
+        features: &[(u32, u32)],
+        direction: Direction,
+        range: Range<usize>,
+        out: &mut Vec<ShapedGlyph>,
+    ) {
+        let text = params.text.as_str();
+        let shape_text = |shaper: &mut Self, span: Range<usize>, out: &mut Vec<ShapedGlyph>| {
+            if !span.is_empty() {
+                shaper.shape_recursive(text, &params.fonts[0], &params.fonts, features,
+                    &params.diagnostics, direction, span.start, span.end, out);
+            }
+        };
+        let mut remaining = range.clone();
+        let run = &text[range.clone()];
+        if params.fonts.len() > 1 && !run.is_ascii() && params.fonts.iter().any(|f| f.has_color_bitmaps()) {
+            let mut trial = self.reusable_glyphs.pop().unwrap_or_default();
+            let mut try_emoji = |(index, cluster): (usize, &str)| {
+                if !needs_emoji_presentation(cluster) {
+                    return;
+                }
+                let start = range.start + index;
+                let end = start + cluster.len();
+                for font in params.fonts.iter().filter(|font| font.has_color_bitmaps()) {
+                    // Check the shaped glyphs: a flag or keycap may only have a colour
+                    // bitmap after substitution. This reads the strike, without decoding it.
+                    self.shape_step(text, font, features, direction, start, end, &mut trial);
+                    if trial.iter().all(|g| g.id != 0) && trial.iter().any(|g| {
+                        font.with_glyph_raster_image(g.id, u16::MAX as f32, |_| ()).is_some()
+                    }) {
+                        let preceding = match direction {
+                            Direction::Ltr => mem::replace(&mut remaining.start, end)..start,
+                            Direction::Rtl => end..mem::replace(&mut remaining.end, start),
+                        };
+                        shape_text(self, preceding, out);
+                        out.append(&mut trial);
+                        return;
+                    }
+                    trial.clear();
+                }
+            };
+            let clusters = run.grapheme_indices(true);
+            match direction {
+                Direction::Ltr => clusters.for_each(&mut try_emoji),
+                Direction::Rtl => clusters.rev().for_each(&mut try_emoji),
+            }
+            self.reusable_glyphs.push(trial);
+        }
+        shape_text(self, remaining, out);
+    }
+
     fn shape_recursive(
         &mut self,
         text: &str,
         primary_font: &Rc<Font>,
         fonts: &[Rc<Font>],
         features: &[(u32, u32)],
+        diagnostics: &FontDiagnostics,
         direction: Direction,
         start: usize,
         end: usize,
@@ -241,6 +398,11 @@ impl Shaper {
         let (font, remaining_fonts) = fonts.split_first().unwrap();
         let mut glyphs = self.reusable_glyphs.pop().unwrap_or_default();
         self.shape_step(text, font, features, direction, start, end, &mut glyphs);
+        if !glyphs.iter().any(|glyph| glyph.id == 0) {
+            out_glyphs.append(&mut glyphs);
+            self.reusable_glyphs.push(glyphs);
+            return;
+        }
 
         // Collect glyph groups (runs of glyphs sharing a cluster) in the order
         // produced by the shaper, which is the visual order for `direction`.
@@ -301,6 +463,7 @@ impl Shaper {
                         primary_font,
                         remaining_fonts,
                         features,
+                        diagnostics,
                         direction,
                         missing_start,
                         missing_end,
@@ -318,6 +481,11 @@ impl Shaper {
                 }
             } else {
                 let glyph_group = glyph_groups[i];
+                if remaining_fonts.is_empty() {
+                    for glyph in glyph_group.iter().filter(|glyph| glyph.id == 0) {
+                        Self::warn_missing_glyph_once(text, glyph.cluster, diagnostics);
+                    }
+                }
                 // If we've exhausted all fallback fonts and still have
                 // unmapped glyphs (id == 0), use the primary font's .notdef
                 // so a visible placeholder is rendered instead of nothing.
@@ -384,22 +552,29 @@ impl Shaper {
                     )
                 }));
         }
-        let rb_features = &self.cached_rb_features;
-        let glyph_buffer =
-            font.with_rustybuzz_face(|face| rustybuzz::shape(face, rb_features, unicode_buffer));
+        let glyph_buffer = font.shape(&self.cached_rb_features, unicode_buffer);
         let units_per_em = font.units_per_em();
+        // HarfBuzz keeps a script in its own direction, even under an override like LRO before
+        // Hebrew, so the order of the clusters it returns tells us which way the glyphs go.
+        let glyph_infos = glyph_buffer.glyph_infos();
+        let direction = match (glyph_infos.first(), glyph_infos.last()) {
+            (Some(first), Some(last)) if first.cluster > last.cluster => Direction::Rtl,
+            (Some(first), Some(last)) if first.cluster < last.cluster => Direction::Ltr,
+            _ => direction,
+        };
         out_glyphs.extend(
-            glyph_buffer
-                .glyph_infos()
+            glyph_infos
                 .iter()
                 .zip(glyph_buffer.glyph_positions())
                 .map(|(glyph_info, glyph_position)| ShapedGlyph {
                     font: font.clone(),
                     id: glyph_info.glyph_id as u16,
                     cluster: glyph_info.cluster as usize,
+                    direction,
                     advance_in_ems: glyph_position.x_advance as f32 / units_per_em,
                     offset_in_ems: glyph_position.x_offset as f32 / units_per_em,
                     y_offset_in_ems: glyph_position.y_offset as f32 / units_per_em,
+                    is_unsafe_to_break: glyph_info.unsafe_to_break(),
                 }),
         );
 
@@ -407,12 +582,22 @@ impl Shaper {
     }
 }
 
+pub(crate) fn missing_glyph_message(ch: char, diagnostics: &FontDiagnostics) -> String {
+    format!(
+        "font miss U+{:04X} role={} set={} tried=[{}]",
+        ch as u32,
+        diagnostics.role,
+        diagnostics.set,
+        diagnostics.tried.join(",")
+    )
+}
+
 #[derive(Clone, Copy, Debug)]
 pub struct Settings {
     pub cache_size: usize,
 }
 
-#[derive(Clone, Debug, Eq, Hash, PartialEq)]
+#[derive(Clone, Debug, Eq, PartialEq)]
 pub struct ShapeParams {
     pub text: Substr,
     pub fonts: Rc<[Rc<Font>]>,
@@ -421,6 +606,14 @@ pub struct ShapeParams {
     pub word_spacing: Ems,
     /// OpenType feature tag/value pairs for shaping.
     pub features: Rc<Vec<(u32, u32)>>,
+    pub diagnostics: Rc<FontDiagnostics>,
+}
+
+// The text alone tells keys apart well enough, and the rest takes longer to hash than it saves.
+impl Hash for ShapeParams {
+    fn hash<H: Hasher>(&self, state: &mut H) {
+        self.text.hash(state);
+    }
 }
 
 #[derive(Clone, Debug)]
@@ -430,12 +623,121 @@ pub struct ShapedText {
     pub glyphs: Vec<ShapedGlyph>,
 }
 
+impl ShapedText {
+    /// Returns `piece`, at `start` in a text from [`Shaper::shape_with_pieces`], shaped on its own.
+    ///
+    /// That's our glyphs for it where HarfBuzz says breaking the text at both of its ends is safe
+    /// and it has our script. Elsewhere it returns `None`.
+    pub(crate) fn get_piece(&self, piece: &Substr, start: usize) -> Option<ShapedText> {
+        let end = start + piece.len();
+        let start_index = self.glyphs.partition_point(|glyph| glyph.cluster < start);
+        let end_index = self.glyphs.partition_point(|glyph| glyph.cluster < end);
+        let is_safe_to_break_at = |index: usize, cluster: usize| {
+            cluster == 0
+                || cluster == self.text.len()
+                || self.glyphs.get(index).is_some_and(|glyph| {
+                    glyph.cluster == cluster && !glyph.is_unsafe_to_break
+                })
+        };
+        if !is_safe_to_break_at(start_index, start)
+            || !is_safe_to_break_at(end_index, end)
+            || guess_script(piece) != guess_script(&self.text)
+        {
+            return None;
+        }
+        let glyphs: Vec<ShapedGlyph> = self.glyphs[start_index..end_index]
+            .iter()
+            .map(|glyph| ShapedGlyph {
+                cluster: glyph.cluster - start,
+                ..glyph.clone()
+            })
+            .collect();
+        Some(ShapedText {
+            text: piece.clone(),
+            width_in_ems: glyphs.iter().map(|glyph| glyph.advance_in_ems).sum(),
+            glyphs,
+        })
+    }
+}
+
+/// Returns the script HarfBuzz picks for `text`, from the first char that has one of its own.
+fn guess_script(text: &str) -> Option<Script> {
+    text.chars()
+        .map(|c| c.script())
+        .find(|script| !matches!(script, Script::Common | Script::Inherited | Script::Unknown))
+}
+
 #[derive(Clone, Debug)]
 pub struct ShapedGlyph {
     pub font: Rc<Font>,
     pub id: GlyphId,
     pub cluster: usize,
+    pub direction: Direction,
     pub advance_in_ems: f32,
     pub offset_in_ems: f32,
     pub y_offset_in_ems: f32,
+    /// Whether the text before and after this glyph's cluster could shape differently on their own.
+    pub is_unsafe_to_break: bool,
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    /// "Offline" drew as "Of ine" under letter-spacing: the fl ligature is one glyph, and the
+    /// tracking split what it covers. With spacing every letter is a glyph of its own.
+    #[test]
+    fn letter_spacing_keeps_every_letter_a_glyph() {
+        use crate::text::{font::{Font, FontId}, font_face::FontFace, layouter, loader::FontData, rasterizer::Rasterizer};
+        use std::{cell::RefCell, rc::Rc};
+        let path = std::path::PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("../widgets/resources/NotoSans-Regular.ttf");
+        let data: FontData = makepad_platform::HostBuf::from_file_mmap_or_read(path).expect("font bytes");
+        let font = Rc::new(Font::new(
+            FontId::from(0xE0E3_u64),
+            Rc::new(RefCell::new(Rasterizer::new(layouter::Settings::default().loader.rasterizer))),
+            FontFace::from_data_and_index(data, 0).expect("face"),
+            0.0,
+            0.0,
+        ));
+        let mut shaper = Shaper::new(Settings { cache_size: 4 });
+        let shape = |shaper: &mut Shaper, spacing: f32| {
+            shaper.shape(ShapeParams {
+                text: "Offline".into(),
+                fonts: Rc::from(vec![font.clone()]),
+                direction: Direction::Ltr,
+                letter_spacing: Ems(spacing),
+                word_spacing: Ems(0.0),
+                features: Rc::new(Vec::new()),
+                diagnostics: Rc::new(FontDiagnostics { role: String::new(), set: String::new(), tried: Vec::new() }),
+            })
+        };
+        let plain = shape(&mut shaper, 0.0);
+        let spaced = shape(&mut shaper, 0.05);
+        assert_eq!(spaced.glyphs.len(), 7, "one glyph per letter under spacing");
+        assert!(plain.glyphs.len() < 7, "the font ligates fl without spacing (the test's premise)");
+        let clusters: Vec<usize> = spaced.glyphs.iter().map(|g| g.cluster).collect();
+        assert_eq!(clusters, [0, 1, 2, 3, 4, 5, 6]);
+    }
+
+    #[test]
+    fn missing_glyph_diagnostic_has_frozen_contract_fields() {
+        let diagnostics = FontDiagnostics {
+            role: "regular".to_string(),
+            set: "Latin".to_string(),
+            tried: vec!["ibm_plex_text".to_string()],
+        };
+        assert_eq!(
+            missing_glyph_message('中', &diagnostics),
+            "font miss U+4E2D role=regular set=Latin tried=[ibm_plex_text]"
+        );
+    }
+
+    #[test]
+    fn missing_glyph_warning_is_emitted_once_per_codepoint() {
+        let warned = Mutex::new(None);
+        assert!(mark_missing_glyph_for_warning(&warned, '⌘'));
+        assert!(!mark_missing_glyph_for_warning(&warned, '⌘'));
+        assert!(mark_missing_glyph_for_warning(&warned, '⇧'));
+        assert_eq!(warned.lock().unwrap().as_ref().unwrap().len(), 2);
+    }
 }

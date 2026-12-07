@@ -1,533 +1,78 @@
+//! Text clips like quads: per-instance clip ∩ list clip after the view transform.
+//!
+//! As in `DrawQuad::clip_and_transform_vertex`, `view_clip` is expressed in
+//! list coordinates (callers inverse-transform a screen clip), and applies
+//! after `view_shift`, before the matrix transform. All text vertex variants
+//! use that same intersection. Sampling uses the clipped vertex translated
+//! back by `view_shift`, relative to the original glyph rectangle; clipping
+//! crops glyphs without moving or stretching their atlas/curve coordinates.
+
 use {
     crate::{
         cx_2d::Cx2d,
         cx_draw::CxDraw,
         draw_list_2d::ManyInstances,
+        glyph_capture::CapturedGlyph,
         makepad_platform::*,
+        makepad_platform::font_policy::needs_emoji_presentation,
+        makepad_platform::recording_buffer::RecordingBuffer,
         text::{
             color::Color,
             font::FontId,
-            font_family::FontFamilyId,
+            font_family::{FontDiagnostics, FontFamilyId},
             fonts::Fonts,
             geom::{Point, Rect as TextRect, Size, Transform},
             layouter::{
-                BorrowedLayoutParams, LaidoutGlyph, LaidoutRow, LaidoutText, LayoutOptions, Style,
+                get_hyphen, BorrowedLayoutParams, LaidoutGlyph, LaidoutRow, LaidoutText,
+                LayoutOptions, Style,
             },
+            line_break::{FollowingContext, PrecedingContext},
             loader::{FontDefinition, FontFamilyDefinition},
-            rasterizer::{AtlasKind, RasterizedGlyph},
+            rasterizer::{AtlasKind, OutlineSdf, RasterizedGlyph},
+            shaper::{Direction, ShapedText},
             slug_atlas::SlugGlyphCacheResult,
+            system_faces::{self, SystemFaceKey, SystemFaceState},
         },
         turtle::*,
         turtle::{Align, Walk},
     },
+    unicode_segmentation::UnicodeSegmentation,
     std::{
-        cell::RefCell,
+        cell::{Cell, RefCell},
         collections::hash_map::DefaultHasher,
         hash::{Hash, Hasher},
         rc::Rc,
     },
 };
 
-#[cfg(any(target_os = "linux", target_os = "windows"))]
-fn register_draw_text_slug(vm: &mut ScriptVm) {
-    let slug_shader = DrawTextSlug::script_shader(vm);
-    let script_mod = script! {
-        use mod.pod.*
-        use mod.math.*
-        use mod.shader.*
-        use mod.draw
-        use mod.geom
-        use mod.res.*
+#[derive(Default)]
+struct StockTextShader {
+    generation: Option<u64>,
+    shader: Option<DrawShaderId>,
+}
 
-        mod.std.set_type_default() do #(slug_shader){
-            async_compile: true
-
-            vertex_pos: vertex_position(vec4f)
-            fb0: fragment_output(0, vec4f)
-
-            draw_call: uniform_buffer(draw.DrawCallUniforms)
-            draw_pass: uniform_buffer(draw.DrawPassUniforms)
-            draw_list: uniform_buffer(draw.DrawListUniforms)
-
-            geom: vertex_buffer(geom.QuadVertex, geom.QuadGeom)
-
-            curve_texture: texture_2d(float)
-            band_texture: texture_2d(float)
-
-            color: #fff
-            hover: instance(0.0)
-            focus: instance(0.0)
-            down: instance(0.0)
-            disabled: instance(0.0)
-            empty: instance(0.0)
-            active: instance(0.0)
-            drag: instance(0.0)
-            pressed: instance(0.0)
-            opened: instance(0.0)
-            focussed: instance(0.0)
-            is_even: instance(0.0)
-            is_folder: instance(0.0)
-            scale: instance(1.0)
-
-            color_hover: uniform(#fff)
-            color_focus: uniform(#fff)
-            color_down: uniform(#fff)
-            color_disabled: uniform(#fff)
-            color_empty: uniform(#fff)
-            color_empty_hover: uniform(#fff)
-            color_empty_focus: uniform(#fff)
-            color_active: uniform(#fff)
-            color_drag: uniform(#fff)
-            color_pressed: uniform(#fff)
-
-            color_2: uniform(vec4(-1.0, -1.0, -1.0, -1.0))
-            color_2_hover: uniform(#fff)
-            color_2_focus: uniform(#fff)
-            color_2_down: uniform(#fff)
-            color_2_disabled: uniform(#fff)
-            color_2_empty: uniform(#fff)
-            color_2_empty_hover: uniform(#fff)
-            color_2_empty_focus: uniform(#fff)
-            color_2_active: uniform(#fff)
-            color_2_drag: uniform(#fff)
-            color_2_pressed: uniform(#fff)
-            use_color_2: uniform(0.0)
-
-            color_dither: uniform(0.0)
-            gradient_fill_horizontal: uniform(0.0)
-            total_chars: instance(1000000.0)
-            aa_pad_px: uniform(float(1.0))
-            slug_visibility: uniform(1.0)
-            slug_matrix_0: uniform(vec4(1.0, 0.0, 0.0, 0.0))
-            slug_matrix_1: uniform(vec4(0.0, 1.0, 0.0, 0.0))
-            slug_matrix_3: uniform(vec4(0.0, 0.0, 0.0, 1.0))
-            slug_viewport_px: uniform(vec2(1.0, 1.0))
-
-            pos: varying(vec2f)
-            world: varying(vec4f)
-
-            saturate: fn(v: float) -> float {
-                return clamp(v, 0.0, 1.0)
-            }
-
-            slug_dilate: fn(pos: vec2, tex: vec2, jac: vec4, normal: vec2) -> vec4 {
-                let n = normalize(normal)
-                let s = dot(self.slug_matrix_3.xy, pos) + self.slug_matrix_3.w
-                let t = dot(self.slug_matrix_3.xy, n)
-
-                let u = (
-                    s * dot(self.slug_matrix_0.xy, n)
-                        - t * (dot(self.slug_matrix_0.xy, pos) + self.slug_matrix_0.w)
-                ) * self.slug_viewport_px.x
-                let v = (
-                    s * dot(self.slug_matrix_1.xy, n)
-                        - t * (dot(self.slug_matrix_1.xy, pos) + self.slug_matrix_1.w)
-                ) * self.slug_viewport_px.y
-
-                let s2 = s * s
-                let st = s * t
-                let uv = u * u + v * v
-                let d = normal * (
-                    s2 * (st + sqrt(uv)) / max(uv - st * st, 0.0000001)
-                ) * self.aa_pad_px
-
-                let vpos = pos + d
-                let vtex = vec2(tex.x + dot(d, jac.xy), tex.y + dot(d, jac.zw))
-                return vec4(vtex.x, vtex.y, vpos.x, vpos.y)
-            }
-
-            vertex: fn() {
-                let p = mix(self.rect_pos, self.rect_pos + self.rect_size, self.geom.pos)
-                let p_clipped = clamp(p, self.draw_clip.xy, self.draw_clip.zw)
-                let pad_lpx = self.aa_pad_px / max(self.draw_pass.dpi_factor, 0.0001)
-                let content_rect_pos = self.rect_pos + vec2(pad_lpx, pad_lpx)
-                let content_rect_size = vec2(
-                    max(self.rect_size.x - 2.0 * pad_lpx, 0.0001),
-                    max(self.rect_size.y - 2.0 * pad_lpx, 0.0001)
-                )
-                self.pos = vec2(
-                    (p_clipped.x - content_rect_pos.x) / content_rect_size.x,
-                    (p_clipped.y - content_rect_pos.y) / content_rect_size.y
-                )
-                self.world = self.draw_list.view_transform * vec4(
-                    p_clipped.x,
-                    p_clipped.y,
-                    self.glyph_depth + self.draw_call.zbias,
-                    1.
-                )
-                self.vertex_pos = self.draw_pass.camera_projection * (self.draw_pass.camera_view * self.world)
-            }
-
-            fetch_curve_texel: fn(texel_idx: float) -> vec4 {
-                let tex_size = self.curve_texture.size()
-                let row = floor(texel_idx / tex_size.x)
-                let col = texel_idx - row * tex_size.x
-                let uv = vec2(
-                    (col + 0.5) / tex_size.x,
-                    (row + 0.5) / tex_size.y
-                )
-                return self.curve_texture.sample_nearest(uv)
-            }
-
-            fetch_band_texel: fn(texel_idx: float) -> vec4 {
-                let tex_size = self.band_texture.size()
-                let row = floor(texel_idx / tex_size.x)
-                let col = texel_idx - row * tex_size.x
-                let uv = vec2(
-                    (col + 0.5) / tex_size.x,
-                    (row + 0.5) / tex_size.y
-                )
-                return self.band_texture.sample_nearest(uv)
-            }
-
-            pick_channel: fn(v: vec4, channel: float) -> float {
-                if channel < 0.5 {
-                    return v.x
-                }
-                if channel < 1.5 {
-                    return v.y
-                }
-                if channel < 2.5 {
-                    return v.z
-                }
-                return v.w
-            }
-
-            slug_curve_offset: fn() -> float {
-                return self.t_min.x
-            }
-
-            slug_curve_count: fn() -> float {
-                return self.t_min.y
-            }
-
-            slug_band_offset: fn() -> float {
-                return self.t_max.x
-            }
-
-            slug_band_count: fn() -> float {
-                return self.t_max.y
-            }
-
-            slug_fill_flags: fn() -> float {
-                return self.atlas_plane
-            }
-
-            calc_root_code: fn(y1: float, y2: float, y3: float) -> u32 {
-                let i1 = asuint(y1) >> u32(31)
-                let i2 = asuint(y2) >> u32(30)
-                let i3 = asuint(y3) >> u32(29)
-
-                let shift = (i1 & u32(1)) | (i2 & u32(2)) | (i3 & u32(4))
-                return (u32(11892) >> shift) & u32(257)
-            }
-
-            solve_horiz_poly: fn(p12: vec4, p3: vec2) -> vec2 {
-                let a = p12.xy - p12.zw * 2.0 + p3
-                let b = p12.xy - p12.zw
-                let ra = 1.0 / a.y
-                let rb = 0.5 / b.y
-
-                let d = sqrt(max(b.y * b.y - a.y * p12.y, 0.0))
-                let mut t1 = (b.y - d) * ra
-                let mut t2 = (b.y + d) * ra
-                if abs(a.y) < 1.0 / 65536.0 {
-                    t1 = p12.y * rb
-                    t2 = t1
-                }
-                return vec2(
-                    (a.x * t1 - b.x * 2.0) * t1 + p12.x,
-                    (a.x * t2 - b.x * 2.0) * t2 + p12.x
-                )
-            }
-
-            solve_vert_poly: fn(p12: vec4, p3: vec2) -> vec2 {
-                let a = p12.xy - p12.zw * 2.0 + p3
-                let b = p12.xy - p12.zw
-                let ra = 1.0 / a.x
-                let rb = 0.5 / b.x
-
-                let d = sqrt(max(b.x * b.x - a.x * p12.x, 0.0))
-                let mut t1 = (b.x - d) * ra
-                let mut t2 = (b.x + d) * ra
-                if abs(a.x) < 1.0 / 65536.0 {
-                    t1 = p12.x * rb
-                    t2 = t1
-                }
-                return vec2(
-                    (a.y * t1 - b.y * 2.0) * t1 + p12.y,
-                    (a.y * t2 - b.y * 2.0) * t2 + p12.y
-                )
-            }
-
-            scan_horizontal_list: fn(list_offset: float, list_count: float, sample: vec2, px_size: float) -> vec2 {
-                let limit = floor(list_count + 0.5)
-                var coverage = 0.0
-                var weight = 0.0
-
-                var j = 0.0
-                loop {
-                    if j >= limit { break }
-
-                    let packed_idx = floor(j * 0.25)
-                    let channel = j - packed_idx * 4.0
-                    let idx_data = self.fetch_band_texel(list_offset + packed_idx)
-                    let curve_idx = self.pick_channel(idx_data, channel)
-
-                    let p12 = self.fetch_curve_texel(curve_idx * 2.0) - vec4(sample.x, sample.y, sample.x, sample.y)
-                    let p3 = self.fetch_curve_texel(curve_idx * 2.0 + 1.0).xy - sample
-                    if max(max(p12.x, p12.z), p3.x) / px_size < -0.5 { break }
-
-                    let code = self.calc_root_code(p12.y, p12.w, p3.y)
-                    if code != u32(0) {
-                        let r = self.solve_horiz_poly(p12, p3) / px_size
-                        if (code & u32(1)) != u32(0) {
-                            coverage = coverage + self.saturate(r.x + 0.5)
-                            weight = max(weight, self.saturate(1.0 - abs(r.x) * 2.0))
-                        }
-                        if code > u32(1) {
-                            coverage = coverage - self.saturate(r.y + 0.5)
-                            weight = max(weight, self.saturate(1.0 - abs(r.y) * 2.0))
-                        }
-                    }
-
-                    j = j + 1.0
-                }
-
-                return vec2(coverage, weight)
-            }
-
-            scan_vertical_list: fn(list_offset: float, list_count: float, sample: vec2, px_size: float) -> vec2 {
-                let limit = floor(list_count + 0.5)
-                var coverage = 0.0
-                var weight = 0.0
-
-                var j = 0.0
-                loop {
-                    if j >= limit { break }
-
-                    let packed_idx = floor(j * 0.25)
-                    let channel = j - packed_idx * 4.0
-                    let idx_data = self.fetch_band_texel(list_offset + packed_idx)
-                    let curve_idx = self.pick_channel(idx_data, channel)
-
-                    let p12 = self.fetch_curve_texel(curve_idx * 2.0) - vec4(sample.x, sample.y, sample.x, sample.y)
-                    let p3 = self.fetch_curve_texel(curve_idx * 2.0 + 1.0).xy - sample
-                    if max(max(p12.y, p12.w), p3.y) / px_size < -0.5 { break }
-
-                    let code = self.calc_root_code(p12.x, p12.z, p3.x)
-                    if code != u32(0) {
-                        let r = self.solve_vert_poly(p12, p3) / px_size
-                        if (code & u32(1)) != u32(0) {
-                            coverage = coverage - self.saturate(r.x + 0.5)
-                            weight = max(weight, self.saturate(1.0 - abs(r.x) * 2.0))
-                        }
-                        if code > u32(1) {
-                            coverage = coverage + self.saturate(r.y + 0.5)
-                            weight = max(weight, self.saturate(1.0 - abs(r.y) * 2.0))
-                        }
-                    }
-
-                    j = j + 1.0
-                }
-
-                return vec2(coverage, weight)
-            }
-
-            scan_horizontal_all: fn(sample: vec2, px_size: float) -> vec2 {
-                let limit = floor(self.slug_curve_count() + 0.5)
-                var coverage = 0.0
-                var weight = 0.0
-
-                var i = 0.0
-                loop {
-                    if i >= limit { break }
-
-                    let curve_idx = self.slug_curve_offset() + i
-                    let p12 = self.fetch_curve_texel(curve_idx * 2.0) - vec4(sample.x, sample.y, sample.x, sample.y)
-                    let p3 = self.fetch_curve_texel(curve_idx * 2.0 + 1.0).xy - sample
-                    let code = self.calc_root_code(p12.y, p12.w, p3.y)
-                    if code != u32(0) {
-                        let r = self.solve_horiz_poly(p12, p3) / px_size
-                        if (code & u32(1)) != u32(0) {
-                            coverage = coverage + self.saturate(r.x + 0.5)
-                            weight = max(weight, self.saturate(1.0 - abs(r.x) * 2.0))
-                        }
-                        if code > u32(1) {
-                            coverage = coverage - self.saturate(r.y + 0.5)
-                            weight = max(weight, self.saturate(1.0 - abs(r.y) * 2.0))
-                        }
-                    }
-
-                    i = i + 1.0
-                }
-
-                return vec2(coverage, weight)
-            }
-
-            scan_vertical_all: fn(sample: vec2, px_size: float) -> vec2 {
-                let limit = floor(self.slug_curve_count() + 0.5)
-                var coverage = 0.0
-                var weight = 0.0
-
-                var i = 0.0
-                loop {
-                    if i >= limit { break }
-
-                    let curve_idx = self.slug_curve_offset() + i
-                    let p12 = self.fetch_curve_texel(curve_idx * 2.0) - vec4(sample.x, sample.y, sample.x, sample.y)
-                    let p3 = self.fetch_curve_texel(curve_idx * 2.0 + 1.0).xy - sample
-                    let code = self.calc_root_code(p12.x, p12.z, p3.x)
-                    if code != u32(0) {
-                        let r = self.solve_vert_poly(p12, p3) / px_size
-                        if (code & u32(1)) != u32(0) {
-                            coverage = coverage - self.saturate(r.x + 0.5)
-                            weight = max(weight, self.saturate(1.0 - abs(r.x) * 2.0))
-                        }
-                        if code > u32(1) {
-                            coverage = coverage + self.saturate(r.y + 0.5)
-                            weight = max(weight, self.saturate(1.0 - abs(r.y) * 2.0))
-                        }
-                    }
-
-                    i = i + 1.0
-                }
-
-                return vec2(coverage, weight)
-            }
-
-            calc_coverage: fn(xcov: float, ycov: float, xwgt: float, ywgt: float) -> float {
-                let coverage = max(
-                    abs(xcov * xwgt + ycov * ywgt) / max(xwgt + ywgt, 1.0 / 65536.0),
-                    min(abs(xcov), abs(ycov))
-                )
-                if self.slug_fill_flags() >= 4096.0 {
-                    return 1.0 - abs(1.0 - fract(coverage * 0.5) * 2.0)
-                }
-                return self.saturate(coverage)
-            }
-
-            alpha_at: fn(sample: vec2, px_x: float, px_y: float) -> float {
-                // Linux uses the shared helper shader for SLUG fallback promotion.
-                // Prefer the simpler full-curve scan here to avoid correctness issues
-                // in the helper's band-accelerated path for some glyph shapes.
-                let x_scan = self.scan_horizontal_all(sample, px_x)
-                let y_scan = self.scan_vertical_all(sample, px_y)
-                return self.calc_coverage(x_scan.x, y_scan.x, x_scan.y, y_scan.y)
-            }
-
-            fragment: fn() {
-                self.fb0 = depth_clip(self.world, self.pixel(), self.depth_clip)
-            }
-
-            get_color: fn() {
-                let mut color = self.color
-                let mut color_hover = self.color_hover
-                let mut color_focus = self.color_focus
-                let mut color_down = self.color_down
-                let mut color_disabled = self.color_disabled
-                let mut color_empty = self.color_empty
-                let mut color_empty_hover = self.color_empty_hover
-                let mut color_empty_focus = self.color_empty_focus
-                let mut color_active = self.color_active
-                let mut color_drag = self.color_drag
-                let mut color_pressed = self.color_pressed
-
-                if (self.use_color_2 > 0.5) {
-                    let mut gradient_fill_dir = self.pos.y
-                    if (self.gradient_fill_horizontal > 0.5) {
-                        gradient_fill_dir = self.pos.x
-                    }
-                    color = mix(self.color, self.color_2, gradient_fill_dir)
-                    color_hover = mix(self.color_hover, self.color_2_hover, gradient_fill_dir)
-                    color_focus = mix(self.color_focus, self.color_2_focus, gradient_fill_dir)
-                    color_down = mix(self.color_down, self.color_2_down, gradient_fill_dir)
-                    color_disabled = mix(self.color_disabled, self.color_2_disabled, gradient_fill_dir)
-                    color_empty = mix(self.color_empty, self.color_2_empty, gradient_fill_dir)
-                    color_empty_hover = mix(self.color_empty_hover, self.color_2_empty_hover, gradient_fill_dir)
-                    color_empty_focus = mix(self.color_empty_focus, self.color_2_empty_focus, gradient_fill_dir)
-                    color_active = mix(self.color_active, self.color_2_active, gradient_fill_dir)
-                    color_drag = mix(self.color_drag, self.color_2_drag, gradient_fill_dir)
-                    color_pressed = mix(self.color_pressed, self.color_2_pressed, gradient_fill_dir)
-                }
-
-                return color
-                    .mix(
-                        color_empty
-                            .mix(color_empty_hover, self.hover)
-                            .mix(color_empty_focus, max(self.focus, self.focussed)),
-                        self.empty
-                    )
-                    .mix(color_focus, max(self.focus, self.focussed) * (1.0 - self.empty))
-                    .mix(color_active, max(self.active, self.opened))
-                    .mix(color_hover, self.hover)
-                    .mix(color_down, self.down)
-                    .mix(color_drag, self.drag)
-                    .mix(color_pressed, self.pressed)
-                    .mix(color_disabled, self.disabled)
-            }
-
-            sample_slug_pixel: fn() {
-                if self.slug_curve_count() < 0.5 {
-                    return vec4(0.0, 0.0, 0.0, 0.0)
-                }
-
-                let sample = self.pos
-                let px_x = max(abs(dFdx(sample.x)) + abs(dFdy(sample.x)), 0.00001)
-                let px_y = max(abs(dFdx(sample.y)) + abs(dFdy(sample.y)), 0.00001)
-                let alpha_base = if self.aa_4x4 > 0.5 {
-                    let x0 = px_x * 0.125
-                    let x1 = px_x * 0.375
-                    let y0 = px_y * 0.125
-                    let y1 = px_y * 0.375
-                    let a0 = self.alpha_at(sample + vec2(-x1, -y1), px_x, px_y)
-                    let a1 = self.alpha_at(sample + vec2(-x0, -y1), px_x, px_y)
-                    let a2 = self.alpha_at(sample + vec2( x0, -y1), px_x, px_y)
-                    let a3 = self.alpha_at(sample + vec2( x1, -y1), px_x, px_y)
-                    let a4 = self.alpha_at(sample + vec2(-x1, -y0), px_x, px_y)
-                    let a5 = self.alpha_at(sample + vec2(-x0, -y0), px_x, px_y)
-                    let a6 = self.alpha_at(sample + vec2( x0, -y0), px_x, px_y)
-                    let a7 = self.alpha_at(sample + vec2( x1, -y0), px_x, px_y)
-                    let a8 = self.alpha_at(sample + vec2(-x1,  y0), px_x, px_y)
-                    let a9 = self.alpha_at(sample + vec2(-x0,  y0), px_x, px_y)
-                    let a10 = self.alpha_at(sample + vec2( x0,  y0), px_x, px_y)
-                    let a11 = self.alpha_at(sample + vec2( x1,  y0), px_x, px_y)
-                    let a12 = self.alpha_at(sample + vec2(-x1,  y1), px_x, px_y)
-                    let a13 = self.alpha_at(sample + vec2(-x0,  y1), px_x, px_y)
-                    let a14 = self.alpha_at(sample + vec2( x0,  y1), px_x, px_y)
-                    let a15 = self.alpha_at(sample + vec2( x1,  y1), px_x, px_y)
-                    clamp(
-                        (a0 + a1 + a2 + a3 + a4 + a5 + a6 + a7 + a8 + a9 + a10 + a11 + a12 + a13 + a14 + a15)
-                            * 0.0625,
-                        0.0,
-                        1.0
-                    )
-                } else if self.aa_2x2 > 0.5 {
-                    let offset = vec2(px_x * 0.25, px_y * 0.25)
-                    let a0 = self.alpha_at(sample + vec2(-offset.x, -offset.y), px_x, px_y)
-                    let a1 = self.alpha_at(sample + vec2(offset.x, -offset.y), px_x, px_y)
-                    let a2 = self.alpha_at(sample + vec2(-offset.x, offset.y), px_x, px_y)
-                    let a3 = self.alpha_at(sample + vec2(offset.x, offset.y), px_x, px_y)
-                    clamp((a0 + a1 + a2 + a3) * 0.25, 0.0, 1.0)
-                } else {
-                    self.alpha_at(sample, px_x, px_y)
-                }
-                let darken = clamp(max(px_x, px_y) * self.stem_darken, 0.0, self.stem_darken_max)
-                let edge_weight = clamp(1.0 - abs(alpha_base * 2.0 - 1.0), 0.0, 1.0)
-                let alpha = clamp(alpha_base + darken * edge_weight, 0.0, 1.0)
-                let color = self.get_color()
-                return vec4(color.rgb * color.a * alpha, color.a * alpha)
-            }
-
-            pixel: fn() {
-                return self.sample_slug_pixel() * self.slug_visibility
-            }
-        }
+/// The shader compiled by the registered `DrawText` type default. Objects that
+/// only set values share it; objects with their own shader functions have another
+/// shader and stay in the pixels during capture, since a writer cannot paint them
+/// as flat text. Cached until a reload; made again after one. Where the script VM is
+/// held (a caller inside a script call) it answers what it had, or `None`: then no
+/// glyph is left out of the pixels, and the text is still captured.
+pub fn stock_text_shader(cx: &mut Cx) -> Option<DrawShaderId> {
+    let generation = cx.reload_generation;
+    let cached = cx.global::<StockTextShader>();
+    if cached.generation == Some(generation) {
+        return cached.shader;
+    }
+    let previous = cached.shader;
+    let Some(made) = cx.try_with_vm(|vm| DrawText::script_new_with_default(vm)) else {
+        log!("stock_text_shader: the script VM is held, answering the shader made before ({previous:?})");
+        return previous;
     };
-    vm.eval(script_mod);
+    let shader = made.draw_vars.draw_shader_id;
+    *cx.global::<StockTextShader>() = StockTextShader { generation: Some(generation), shader };
+    shader
 }
 
-#[cfg(any(target_os = "linux", target_os = "windows"))]
 script_mod! {
     use mod.pod.*
     use mod.math.*
@@ -545,7 +90,7 @@ script_mod! {
         TextStyle: mod.std.set_type_default() do #(TextStyle::script_api(vm)){
             font_size: 10
             font_family: text.FontFamily{
-                latin := text.FontMember{res: crate_resource("self:../../widgets/resources/IBMPlexSans-Text.ttf") asc:-0.1 desc:0.0}
+                latin := text.FontMember{res: crate_resource("self:../widgets/resources/IBMPlexSans-Text.ttf") asc:-0.1 desc:0.0}
             }
             line_spacing: 1.2
         }
@@ -553,8 +98,10 @@ script_mod! {
 
     use mod.text.*
 
-
     mod.draw.DrawText = mod.std.set_type_default() do #(DrawText::script_shader(vm)){
+        ..mod.glyph_coverage.SlugCoverage,
+        ..mod.glyph_coverage.AtlasCoverage
+
 
         vertex_pos: vertex_position(vec4f)
         fb0: fragment_output(0, vec4f)
@@ -571,165 +118,13 @@ script_mod! {
 
         pos: varying(vec2f)
         t: varying(vec2f)
-        world: varying(vec4f)
-
-        radius: uniform(float)
-        cutoff: uniform(float)
-        total_chars: instance(1000000.0)
-
-        grayscale_texture: texture_2d(float)
-        color_texture: texture_2d(float)
-        msdf_texture: texture_2d(float)
-
-        vertex: fn() {
-            let p = mix(self.rect_pos, self.rect_pos + self.rect_size, self.geom.pos)
-            let p_clipped = clamp(p, self.draw_clip.xy, self.draw_clip.zw)
-            let p_normalized = (p_clipped - self.rect_pos) / self.rect_size
-
-            self.pos = p_normalized
-            self.t = mix(self.t_min, self.t_max, p_normalized.xy)
-            self.world = self.draw_list.view_transform * vec4(
-                p_clipped.x,
-                p_clipped.y,
-                self.glyph_depth + self.draw_call.zbias,
-                1.
-            )
-            self.vertex_pos = self.draw_pass.camera_projection * (self.draw_pass.camera_view * (self.world))
-        }
-
-        sdf: fn(scale, p, color) {
-            let sampled = self.grayscale_texture.sample_as_bgra(p)
-            let s = if self.atlas_plane < 0.5 {
-                sampled.r
-            } else if self.atlas_plane < 1.5 {
-                sampled.g
-            } else if self.atlas_plane < 2.5 {
-                sampled.b
-            } else {
-                sampled.a
-            }
-            let safe_scale = max(scale, 0.0001)
-            let luma = dot(color.rgb, vec3(0.299, 0.587, 0.114))
-            var a = clamp(
-                (s - (1.0 - self.cutoff)) * self.radius / safe_scale * self.sdf_sharpness + 0.5,
-                0.0,
-                1.0,
-            )
-            let bias = (0.5 - luma) * self.sdf_luma_bias
-            a = clamp(a - bias, 0.0, 1.0)
-            return a
-        }
-
-        msdf: fn(scale, p, color) {
-            let s = self.msdf_texture.sample_as_bgra(p)
-            let dist = s.a
-            let safe_scale = max(scale, 0.0001)
-            let luma = dot(color.rgb, vec3(0.299, 0.587, 0.114))
-            var a = clamp(
-                (dist - (1.0 - self.cutoff)) * self.radius / safe_scale * self.sdf_sharpness + 0.5,
-                0.0,
-                1.0,
-            )
-            let bias = (0.5 - luma) * self.sdf_luma_bias
-            if a > self.sdf_luma_bias * 0.5 {
-                a = clamp(a - bias, 0.0, 1.0)
-            }
-            return a
-        }
-
-        get_color: fn() {
-            return self.color
-        }
-
-        fragment: fn() {
-            self.fb0 = depth_clip(self.world, self.pixel(), self.depth_clip)
-        }
-
-        sample_text_pixel: fn() {
-            let dxt = length(dFdx(self.t))
-            let dyt = length(dFdy(self.t))
-            if self.texture_index < 0.5 {
-                let c = self.get_color()
-                let scale = (dxt + dyt) * self.grayscale_texture.size().x * 0.5
-                let tex_size = self.grayscale_texture.size()
-                let half_texel = vec2(0.5 / tex_size.x, 0.5 / tex_size.y)
-                let p = clamp(self.t.xy, self.t_min + half_texel, self.t_max - half_texel)
-                let s = self.sdf(scale, p, c)
-                return s * vec4(c.rgb * c.a, c.a)
-            } else if self.texture_index < 1.5 {
-                let tex_size = self.color_texture.size()
-                let half_texel = vec2(0.5 / tex_size.x, 0.5 / tex_size.y)
-                let p = clamp(self.t.xy, self.t_min + half_texel, self.t_max - half_texel)
-                let c = self.color_texture.sample_as_bgra(p)
-                return vec4(c.rgb * c.a, c.a)
-            } else {
-                let c = self.get_color()
-                let scale = (dxt + dyt) * self.msdf_texture.size().x * 0.5
-                let tex_size = self.msdf_texture.size()
-                let half_texel = vec2(0.5 / tex_size.x, 0.5 / tex_size.y)
-                let p = clamp(self.t.xy, self.t_min + half_texel, self.t_max - half_texel)
-                let s = self.msdf(scale, p, c)
-                return s * vec4(c.rgb * c.a, c.a)
-            }
-        }
-
-        pixel: fn() {
-            return self.sample_text_pixel()
-        }
-    }
-}
-
-#[cfg(not(any(target_os = "linux", target_os = "windows")))]
-script_mod! {
-    use mod.pod.*
-    use mod.math.*
-    use mod.shader.*
-    use mod.draw
-    use mod.geom
-    use mod.res.*
-
-    mod.text = {
-        let text = me
-        FontFamily: mod.std.set_type_default() do #(FontFamily::script_component(vm))
-        FontMember: mod.std.set_type_default() do #(FontMember::script_api(vm))
-        TextOverflow: mod.std.set_type_default() do #(TextOverflow::script_api(vm)),
-        ..me.TextOverflow,
-        TextStyle: mod.std.set_type_default() do #(TextStyle::script_api(vm)){
-            font_size: 10
-            font_family: text.FontFamily{
-                latin := text.FontMember{res: crate_resource("self:../../widgets/resources/IBMPlexSans-Text.ttf") asc:-0.1 desc:0.0}
-            }
-            line_spacing: 1.2
-        }
-    }
-
-    use mod.text.*
-
-    mod.draw.DrawText = mod.std.set_type_default() do #(DrawText::script_shader(vm)){
-
-        vertex_pos: vertex_position(vec4f)
-        fb0: fragment_output(0, vec4f)
-
-        draw_call: uniform_buffer(draw.DrawCallUniforms)
-        draw_pass: uniform_buffer(draw.DrawPassUniforms)
-        draw_list: uniform_buffer(draw.DrawListUniforms)
-
-        geom: vertex_buffer(geom.QuadVertex, geom.QuadGeom)
-
-        color: #fff
-        sdf_sharpness: 1.0
-        sdf_luma_bias: 0.03
-
-        pos: varying(vec2f)
-        t: varying(vec2f)
+        t_min: varying(vec2f)
+        t_max: varying(vec2f)
         world: varying(vec4f)
 
         radius: uniform(float)
         cutoff: uniform(float)
         aa_pad_px: uniform(float(1.0))
-        slug_matrix_0: uniform(vec4(1.0, 0.0, 0.0, 0.0))
-        slug_matrix_1: uniform(vec4(0.0, 1.0, 0.0, 0.0))
-        slug_matrix_3: uniform(vec4(0.0, 0.0, 0.0, 1.0))
         slug_viewport_px: uniform(vec2(1.0, 1.0))
         total_chars: instance(1000000.0)
 
@@ -739,45 +134,27 @@ script_mod! {
         curve_texture: texture_2d(float)
         band_texture: texture_2d(float)
 
-        saturate: fn(v: float) -> float {
-            return clamp(v, 0.0, 1.0)
-        }
 
-        slug_dilate: fn(pos: vec2, tex: vec2, jac: vec4, normal: vec2) -> vec4 {
-            let n = normalize(normal)
-            let s = dot(self.slug_matrix_3.xy, pos) + self.slug_matrix_3.w
-            let t = dot(self.slug_matrix_3.xy, n)
-
-            let u = (
-                s * dot(self.slug_matrix_0.xy, n)
-                    - t * (dot(self.slug_matrix_0.xy, pos) + self.slug_matrix_0.w)
-            ) * self.slug_viewport_px.x
-            let v = (
-                s * dot(self.slug_matrix_1.xy, n)
-                    - t * (dot(self.slug_matrix_1.xy, pos) + self.slug_matrix_1.w)
-            ) * self.slug_viewport_px.y
-
-            let s2 = s * s
-            let st = s * t
-            let uv = u * u + v * v
-            let d = normal * (
-                s2 * (st + sqrt(uv)) / max(uv - st * st, 0.0000001)
-            ) * self.aa_pad_px
-
-            let vpos = pos + d
-            let vtex = vec2(tex.x + dot(d, jac.xy), tex.y + dot(d, jac.zw))
-            return vec4(vtex.x, vtex.y, vpos.x, vpos.y)
-        }
 
         vertex: fn() {
             let use_slug = if self.texture_index > 2.5 {1.0} else {0.0}
 
-            let p_raster = mix(self.rect_pos, self.rect_pos + self.rect_size, self.geom.pos)
-            let p_clipped_raster = clamp(p_raster, self.draw_clip.xy, self.draw_clip.zw)
-            let p_normalized_raster = (p_clipped_raster - self.rect_pos) / self.rect_size
+            // The baseline on a device pixel, where it lands after layout and scrolling: the
+            // glyph moves by less than half a device pixel, and a row's glyphs all alike.
+            let dpi = max(self.draw_pass.dpi_factor, 0.0001)
+            let baseline = self.rect_pos.y + self.baseline_y + self.draw_list.view_shift.y
+            let quad_pos = vec2(self.rect_pos.x, self.rect_pos.y + floor(baseline * dpi + 0.5) / dpi - baseline)
 
-            let pad_lpx = self.aa_pad_px / max(self.draw_pass.dpi_factor, 0.0001)
-            let content_rect_pos = self.rect_pos + vec2(pad_lpx, pad_lpx)
+            let p_raster = mix(quad_pos, quad_pos + self.rect_size, self.geom.pos)
+            let p_clipped_raster = clamp(
+                clamp(p_raster, self.draw_clip.xy, self.draw_clip.zw) + self.draw_list.view_shift,
+                self.draw_list.view_clip.xy,
+                self.draw_list.view_clip.zw
+            )
+            let p_normalized_raster = (p_clipped_raster - self.draw_list.view_shift - quad_pos) / self.rect_size
+
+            let pad_lpx = self.aa_pad_px / dpi
+            let content_rect_pos = quad_pos + vec2(pad_lpx, pad_lpx)
             let content_rect_size = vec2(
                 max(self.rect_size.x - 2.0 * pad_lpx, 0.0001),
                 max(self.rect_size.y - 2.0 * pad_lpx, 0.0001)
@@ -791,14 +168,19 @@ script_mod! {
                 vec2(1.0, 0.0)
             }
             let dilated = self.slug_dilate(p_slug, self.geom.pos, jac, normal)
-            let p_clipped_slug = clamp(dilated.zw, self.draw_clip.xy, self.draw_clip.zw)
+            let p_clipped_slug = clamp(
+                clamp(dilated.zw, self.draw_clip.xy, self.draw_clip.zw) + self.draw_list.view_shift,
+                self.draw_list.view_clip.xy,
+                self.draw_list.view_clip.zw
+            )
+            let p_sample_slug = p_clipped_slug - self.draw_list.view_shift
             let pos_slug = vec2(
-                dilated.x + (p_clipped_slug.x - dilated.z) * jac.x,
-                dilated.y + (p_clipped_slug.y - dilated.w) * jac.w
+                dilated.x + (p_sample_slug.x - dilated.z) * jac.x,
+                dilated.y + (p_sample_slug.y - dilated.w) * jac.w
             )
 
             self.pos = mix(p_normalized_raster, pos_slug, use_slug)
-            self.t = mix(self.t_min, self.t_max, p_normalized_raster.xy)
+            self.set_atlas_uvs(p_normalized_raster.xy)
             let final_pos = mix(p_clipped_raster, p_clipped_slug, use_slug)
             self.world = self.draw_list.view_transform * vec4(
                 final_pos.x,
@@ -809,345 +191,48 @@ script_mod! {
             self.vertex_pos = self.draw_pass.camera_projection * (self.draw_pass.camera_view * self.world)
         }
 
-        sdf: fn(scale, p, color) {
-            let sampled = self.grayscale_texture.sample_as_bgra(p);
-            let s = if self.atlas_plane < 0.5 {
-                sampled.r
-            } else if self.atlas_plane < 1.5 {
-                sampled.g
-            } else if self.atlas_plane < 2.5 {
-                sampled.b
-            } else {
-                sampled.a
-            };
-            // Convert sampled SDF to coverage (0..1). scale is source texels per screen pixel.
-            let safe_scale = max(scale, 0.0001);
-            let luma = dot(color.rgb, vec3(0.299, 0.587, 0.114));
-            var a = clamp(
-                (s - (1.0 - self.cutoff)) * self.radius / safe_scale * self.sdf_sharpness + 0.5,
-                0.0,
-                1.0,
-            );
-            // Polarity compensation:
-            // dark text on light backgrounds usually appears softer than the inverse,
-            // so we bias coverage slightly by text luminance.
-            let bias = (0.5 - luma) * self.sdf_luma_bias;
-            a = clamp(a - bias, 0.0, 1.0);
-            return a
-        }
 
-        msdf: fn(scale, p, color) {
-            let s = self.msdf_texture.sample_as_bgra(p);
-            // Use alpha as the coverage source to keep parity with SDF while RGB stores MSDF.
-            let dist = s.a;
-            let safe_scale = max(scale, 0.0001);
-            let luma = dot(color.rgb, vec3(0.299, 0.587, 0.114));
-            var a = clamp(
-                (dist - (1.0 - self.cutoff)) * self.radius / safe_scale * self.sdf_sharpness + 0.5,
-                0.0,
-                1.0,
-            );
-            let bias = (0.5 - luma) * self.sdf_luma_bias;
-            // Avoid lifting near-zero background alpha into visible gray quads on light text.
-            if a > self.sdf_luma_bias * 0.5 {
-                a = clamp(a - bias, 0.0, 1.0);
-            }
-            return a
-        }
 
-        fetch_curve_texel: fn(texel_idx: float) -> vec4 {
-            let tex_size = self.curve_texture.size()
-            let row = floor(texel_idx / tex_size.x)
-            let col = texel_idx - row * tex_size.x
-            let uv = vec2(
-                (col + 0.5) / tex_size.x,
-                (row + 0.5) / tex_size.y
-            )
-            return self.curve_texture.sample_nearest(uv)
-        }
 
-        fetch_band_texel: fn(texel_idx: float) -> vec4 {
-            let tex_size = self.band_texture.size()
-            let row = floor(texel_idx / tex_size.x)
-            let col = texel_idx - row * tex_size.x
-            let uv = vec2(
-                (col + 0.5) / tex_size.x,
-                (row + 0.5) / tex_size.y
-            )
-            return self.band_texture.sample_nearest(uv)
-        }
 
-        pick_channel: fn(v: vec4, channel: float) -> float {
-            if channel < 0.5 {
-                return v.x
-            }
-            if channel < 1.5 {
-                return v.y
-            }
-            if channel < 2.5 {
-                return v.z
-            }
-            return v.w
+
+        // The glyph's atlas texels as UVs of the atlas as it is now, so a draw recorded before
+        // the atlas grew still samples its glyph. `t`, `t_min` and `t_max` are UVs.
+        set_atlas_uvs: fn(p: vec2) {
+            let atlas_size = self.color_texture.size()
+            self.t_min = self.atlas_min / atlas_size
+            self.t_max = self.atlas_max / atlas_size
+            self.t = mix(self.t_min, self.t_max, p)
         }
 
         slug_curve_offset: fn() -> float {
-            return self.t_min.x
+            return self.atlas_min.x
         }
 
         slug_curve_count: fn() -> float {
-            return self.t_min.y
+            return self.atlas_min.y
         }
 
         slug_band_offset: fn() -> float {
-            return self.t_max.x
+            return self.atlas_max.x
         }
 
         slug_band_count: fn() -> float {
-            return self.t_max.y
+            return self.atlas_max.y
         }
 
         slug_fill_flags: fn() -> float {
             return self.atlas_plane
         }
 
-        calc_root_code: fn(y1: float, y2: float, y3: float) -> u32 {
-            let i1 = asuint(y1) >> u32(31)
-            let i2 = asuint(y2) >> u32(30)
-            let i3 = asuint(y3) >> u32(29)
 
-            let shift = (i1 & u32(1)) | (i2 & u32(2)) | (i3 & u32(4))
-            return (u32(11892) >> shift) & u32(257)
-        }
 
-        solve_horiz_poly: fn(p12: vec4, p3: vec2) -> vec2 {
-            let a = p12.xy - p12.zw * 2.0 + p3
-            let b = p12.xy - p12.zw
-            let ra = 1.0 / a.y
-            let rb = 0.5 / b.y
 
-            let d = sqrt(max(b.y * b.y - a.y * p12.y, 0.0))
-            let mut t1 = (b.y - d) * ra
-            let mut t2 = (b.y + d) * ra
-            if abs(a.y) < 1.0 / 65536.0 {
-                t1 = p12.y * rb
-                t2 = t1
-            }
-            return vec2(
-                (a.x * t1 - b.x * 2.0) * t1 + p12.x,
-                (a.x * t2 - b.x * 2.0) * t2 + p12.x
-            )
-        }
 
-        solve_vert_poly: fn(p12: vec4, p3: vec2) -> vec2 {
-            let a = p12.xy - p12.zw * 2.0 + p3
-            let b = p12.xy - p12.zw
-            let ra = 1.0 / a.x
-            let rb = 0.5 / b.x
 
-            let d = sqrt(max(b.x * b.x - a.x * p12.x, 0.0))
-            let mut t1 = (b.x - d) * ra
-            let mut t2 = (b.x + d) * ra
-            if abs(a.x) < 1.0 / 65536.0 {
-                t1 = p12.x * rb
-                t2 = t1
-            }
-            return vec2(
-                (a.y * t1 - b.y * 2.0) * t1 + p12.y,
-                (a.y * t2 - b.y * 2.0) * t2 + p12.y
-            )
-        }
 
-        scan_horizontal_list: fn(list_offset: float, list_count: float, sample: vec2, px_size: float) -> vec2 {
-            let limit = floor(list_count + 0.5)
-            var coverage = 0.0
-            var weight = 0.0
 
-            var j = 0.0
-            loop {
-                if j >= limit { break }
 
-                let packed_idx = floor(j * 0.25)
-                let channel = j - packed_idx * 4.0
-                let idx_data = self.fetch_band_texel(list_offset + packed_idx)
-                let curve_idx = self.pick_channel(idx_data, channel)
-
-                let p12 = self.fetch_curve_texel(curve_idx * 2.0) - vec4(sample.x, sample.y, sample.x, sample.y)
-                let p3 = self.fetch_curve_texel(curve_idx * 2.0 + 1.0).xy - sample
-                if max(max(p12.x, p12.z), p3.x) / px_size < -0.5 { break }
-
-                let code = self.calc_root_code(p12.y, p12.w, p3.y)
-                if code != u32(0) {
-                    let r = self.solve_horiz_poly(p12, p3) / px_size
-                    if (code & u32(1)) != u32(0) {
-                        coverage = coverage + self.saturate(r.x + 0.5)
-                        weight = max(weight, self.saturate(1.0 - abs(r.x) * 2.0))
-                    }
-                    if code > u32(1) {
-                        coverage = coverage - self.saturate(r.y + 0.5)
-                        weight = max(weight, self.saturate(1.0 - abs(r.y) * 2.0))
-                    }
-                }
-
-                j = j + 1.0
-            }
-
-            return vec2(coverage, weight)
-        }
-
-        scan_vertical_list: fn(list_offset: float, list_count: float, sample: vec2, px_size: float) -> vec2 {
-            let limit = floor(list_count + 0.5)
-            var coverage = 0.0
-            var weight = 0.0
-
-            var j = 0.0
-            loop {
-                if j >= limit { break }
-
-                let packed_idx = floor(j * 0.25)
-                let channel = j - packed_idx * 4.0
-                let idx_data = self.fetch_band_texel(list_offset + packed_idx)
-                let curve_idx = self.pick_channel(idx_data, channel)
-
-                let p12 = self.fetch_curve_texel(curve_idx * 2.0) - vec4(sample.x, sample.y, sample.x, sample.y)
-                let p3 = self.fetch_curve_texel(curve_idx * 2.0 + 1.0).xy - sample
-                if max(max(p12.y, p12.w), p3.y) / px_size < -0.5 { break }
-
-                let code = self.calc_root_code(p12.x, p12.z, p3.x)
-                if code != u32(0) {
-                    let r = self.solve_vert_poly(p12, p3) / px_size
-                    if (code & u32(1)) != u32(0) {
-                        coverage = coverage - self.saturate(r.x + 0.5)
-                        weight = max(weight, self.saturate(1.0 - abs(r.x) * 2.0))
-                    }
-                    if code > u32(1) {
-                        coverage = coverage + self.saturate(r.y + 0.5)
-                        weight = max(weight, self.saturate(1.0 - abs(r.y) * 2.0))
-                    }
-                }
-
-                j = j + 1.0
-            }
-
-            return vec2(coverage, weight)
-        }
-
-        scan_horizontal_all: fn(sample: vec2, px_size: float) -> vec2 {
-            let limit = floor(self.slug_curve_count() + 0.5)
-            var coverage = 0.0
-            var weight = 0.0
-
-            var i = 0.0
-            loop {
-                if i >= limit { break }
-
-                let curve_idx = self.slug_curve_offset() + i
-                let p12 = self.fetch_curve_texel(curve_idx * 2.0) - vec4(sample.x, sample.y, sample.x, sample.y)
-                let p3 = self.fetch_curve_texel(curve_idx * 2.0 + 1.0).xy - sample
-                let code = self.calc_root_code(p12.y, p12.w, p3.y)
-                if code != u32(0) {
-                    let r = self.solve_horiz_poly(p12, p3) / px_size
-                    if (code & u32(1)) != u32(0) {
-                        coverage = coverage + self.saturate(r.x + 0.5)
-                        weight = max(weight, self.saturate(1.0 - abs(r.x) * 2.0))
-                    }
-                    if code > u32(1) {
-                        coverage = coverage - self.saturate(r.y + 0.5)
-                        weight = max(weight, self.saturate(1.0 - abs(r.y) * 2.0))
-                    }
-                }
-
-                i = i + 1.0
-            }
-
-            return vec2(coverage, weight)
-        }
-
-        scan_vertical_all: fn(sample: vec2, px_size: float) -> vec2 {
-            let limit = floor(self.slug_curve_count() + 0.5)
-            var coverage = 0.0
-            var weight = 0.0
-
-            var i = 0.0
-            loop {
-                if i >= limit { break }
-
-                let curve_idx = self.slug_curve_offset() + i
-                let p12 = self.fetch_curve_texel(curve_idx * 2.0) - vec4(sample.x, sample.y, sample.x, sample.y)
-                let p3 = self.fetch_curve_texel(curve_idx * 2.0 + 1.0).xy - sample
-                let code = self.calc_root_code(p12.x, p12.z, p3.x)
-                if code != u32(0) {
-                    let r = self.solve_vert_poly(p12, p3) / px_size
-                    if (code & u32(1)) != u32(0) {
-                        coverage = coverage - self.saturate(r.x + 0.5)
-                        weight = max(weight, self.saturate(1.0 - abs(r.x) * 2.0))
-                    }
-                    if code > u32(1) {
-                        coverage = coverage + self.saturate(r.y + 0.5)
-                        weight = max(weight, self.saturate(1.0 - abs(r.y) * 2.0))
-                    }
-                }
-
-                i = i + 1.0
-            }
-
-            return vec2(coverage, weight)
-        }
-
-        calc_coverage: fn(xcov: float, ycov: float, xwgt: float, ywgt: float) -> float {
-            let coverage = max(
-                abs(xcov * xwgt + ycov * ywgt) / max(xwgt + ywgt, 1.0 / 65536.0),
-                min(abs(xcov), abs(ycov))
-            )
-            if self.slug_fill_flags() >= 4096.0 {
-                return 1.0 - abs(1.0 - fract(coverage * 0.5) * 2.0)
-            }
-            return self.saturate(coverage)
-        }
-
-        alpha_at: fn(sample: vec2, px_x: float, px_y: float) -> float {
-            var coverage_x = 0.0
-            var coverage_y = 0.0
-            var weight_x = 0.0
-            var weight_y = 0.0
-
-            if self.slug_band_count() > 0.5 {
-                let num_bands = max(floor(self.slug_band_count() + 0.5), 1.0)
-                let h_band_idx = clamp(floor(sample.y * num_bands), 0.0, num_bands - 1.0)
-                let v_band_idx = clamp(floor(sample.x * num_bands), 0.0, num_bands - 1.0)
-
-                let h_band_info = self.fetch_band_texel(self.slug_band_offset() + h_band_idx)
-                let h_band = self.scan_horizontal_list(
-                    floor(h_band_info.x + 0.5),
-                    h_band_info.y,
-                    sample,
-                    px_x,
-                )
-                coverage_x = h_band.x
-                weight_x = h_band.y
-
-                let v_band_info = self.fetch_band_texel(
-                    self.slug_band_offset() + num_bands + v_band_idx
-                )
-                let v_band = self.scan_vertical_list(
-                    floor(v_band_info.x + 0.5),
-                    v_band_info.y,
-                    sample,
-                    px_y,
-                )
-                coverage_y = v_band.x
-                weight_y = v_band.y
-            } else {
-                let x_scan = self.scan_horizontal_all(sample, px_x)
-                coverage_x = x_scan.x
-                weight_x = x_scan.y
-
-                let y_scan = self.scan_vertical_all(sample, px_y)
-                coverage_y = y_scan.x
-                weight_y = y_scan.y
-            }
-
-            return self.calc_coverage(coverage_x, coverage_y, weight_x, weight_y)
-        }
 
         sample_slug_pixel: fn() {
             if self.slug_curve_count() < 0.5 {
@@ -1157,43 +242,26 @@ script_mod! {
             let sample = self.pos
             let px_x = max(abs(dFdx(sample.x)) + abs(dFdy(sample.x)), 0.00001)
             let px_y = max(abs(dFdx(sample.y)) + abs(dFdy(sample.y)), 0.00001)
-            let alpha_base = if self.aa_4x4 > 0.5 {
-                let x0 = px_x * 0.125
-                let x1 = px_x * 0.375
-                let y0 = px_y * 0.125
-                let y1 = px_y * 0.375
-                let a0 = self.alpha_at(sample + vec2(-x1, -y1), px_x, px_y)
-                let a1 = self.alpha_at(sample + vec2(-x0, -y1), px_x, px_y)
-                let a2 = self.alpha_at(sample + vec2( x0, -y1), px_x, px_y)
-                let a3 = self.alpha_at(sample + vec2( x1, -y1), px_x, px_y)
-                let a4 = self.alpha_at(sample + vec2(-x1, -y0), px_x, px_y)
-                let a5 = self.alpha_at(sample + vec2(-x0, -y0), px_x, px_y)
-                let a6 = self.alpha_at(sample + vec2( x0, -y0), px_x, px_y)
-                let a7 = self.alpha_at(sample + vec2( x1, -y0), px_x, px_y)
-                let a8 = self.alpha_at(sample + vec2(-x1,  y0), px_x, px_y)
-                let a9 = self.alpha_at(sample + vec2(-x0,  y0), px_x, px_y)
-                let a10 = self.alpha_at(sample + vec2( x0,  y0), px_x, px_y)
-                let a11 = self.alpha_at(sample + vec2( x1,  y0), px_x, px_y)
-                let a12 = self.alpha_at(sample + vec2(-x1,  y1), px_x, px_y)
-                let a13 = self.alpha_at(sample + vec2(-x0,  y1), px_x, px_y)
-                let a14 = self.alpha_at(sample + vec2( x0,  y1), px_x, px_y)
-                let a15 = self.alpha_at(sample + vec2( x1,  y1), px_x, px_y)
-                clamp(
-                    (a0 + a1 + a2 + a3 + a4 + a5 + a6 + a7 + a8 + a9 + a10 + a11 + a12 + a13 + a14 + a15)
-                        * 0.0625,
-                    0.0,
-                    1.0
-                )
-            } else if self.aa_2x2 > 0.5 {
-                let offset = vec2(px_x * 0.25, px_y * 0.25)
-                let a0 = self.alpha_at(sample + vec2(-offset.x, -offset.y), px_x, px_y)
-                let a1 = self.alpha_at(sample + vec2(offset.x, -offset.y), px_x, px_y)
-                let a2 = self.alpha_at(sample + vec2(-offset.x, offset.y), px_x, px_y)
-                let a3 = self.alpha_at(sample + vec2(offset.x, offset.y), px_x, px_y)
-                clamp((a0 + a1 + a2 + a3) * 0.25, 0.0, 1.0)
-            } else {
-                self.alpha_at(sample, px_x, px_y)
+            // One loop over the supersample grid (4x4, 2x2, or the pixel centre),
+            // so alpha_at and its four curve-scan loops are inlined once. Unrolled
+            // into 21 calls they made Adreno 630's compiler spend ~3.5 s on each
+            // text program. Offsets match the unrolled ones: (i + 0.5) / grid - 0.5 px.
+            let grid = if self.aa_4x4 > 0.5 {4.0} else if self.aa_2x2 > 0.5 {2.0} else {1.0}
+            // 1/grid is exact (1, 1/2, 1/4): offsets and the average round
+            // exactly as the unrolled sums did, and the row index is exact
+            // (no division, which some GPUs approximate).
+            let inv_grid = if self.aa_4x4 > 0.5 {0.25} else if self.aa_2x2 > 0.5 {0.5} else {1.0}
+            var alpha_sum = 0.0
+            var sample_index = 0.0
+            loop {
+                if sample_index >= grid * grid { break }
+                let row = floor(sample_index * inv_grid)
+                let col = sample_index - row * grid
+                let offset = (vec2(col, row) + 0.5 - grid * 0.5) * inv_grid * vec2(px_x, px_y)
+                alpha_sum = alpha_sum + self.alpha_at(sample + offset, px_x, px_y)
+                sample_index = sample_index + 1.0
             }
+            let alpha_base = clamp(alpha_sum * inv_grid * inv_grid, 0.0, 1.0)
             let darken = clamp(max(px_x, px_y) * self.stem_darken, 0.0, self.stem_darken_max)
             let edge_weight = clamp(1.0 - abs(alpha_base * 2.0 - 1.0), 0.0, 1.0)
             let alpha = clamp(alpha_base + darken * edge_weight, 0.0, 1.0)
@@ -1205,11 +273,21 @@ script_mod! {
             return self.color
         }
 
+        alpha_at: fn(sample: vec2, px_x: float, px_y: float) -> float {
+            if self.slug_band_count() > 0.5 {
+                return self.alpha_at_bands(sample, px_x, px_y)
+            }
+            return self.alpha_at_scan(sample, px_x, px_y)
+        }
+
         fragment: fn() {
             self.fb0 = depth_clip(self.world, self.pixel(), self.depth_clip);
         }
 
         sample_text_pixel: fn() {
+            if self.texture_index < -0.5 {
+                return self.color_texture.sample(vec2(0.5, 0.5) / self.color_texture.size())
+            }
             if self.texture_index < 0.5 {
                 let dxt = length(dFdx(self.t))
                 let dyt = length(dFdy(self.t))
@@ -1224,7 +302,7 @@ script_mod! {
                 let tex_size = self.color_texture.size()
                 let half_texel = vec2(0.5 / tex_size.x, 0.5 / tex_size.y)
                 let p = clamp(self.t.xy, self.t_min + half_texel, self.t_max - half_texel)
-                let c = self.color_texture.sample_as_bgra(p)
+                let c = self.color_texture.sample(p)
                 return vec4(c.rgb * c.a, c.a)
             } else if self.texture_index < 2.5 {
                 let dxt = length(dFdx(self.t))
@@ -1259,8 +337,12 @@ pub enum TextOverflow {
     Ellipsis,
 }
 
+#[derive(Default)]
+#[repr(align(16))]
+struct DrawTextInstanceAlign;
+
 #[derive(Script)]
-#[repr(C)]
+#[repr(C, align(16))]
 pub struct DrawText {
     #[rust]
     pub many_instances: Option<ManyInstances>,
@@ -1277,18 +359,6 @@ pub struct DrawText {
     pending_slug_flush_generation: u64,
     #[rust]
     slug_flush_defer_depth: u64,
-    #[cfg(any(target_os = "linux", target_os = "windows"))]
-    #[rust]
-    slug_draw: Option<DrawTextSlug>,
-    #[cfg(any(target_os = "linux", target_os = "windows"))]
-    #[rust]
-    slug_promotion: SlugPromotionState,
-    #[cfg(any(target_os = "linux", target_os = "windows"))]
-    #[rust]
-    slug_sync_plan: SlugDrawSyncPlan,
-    #[cfg(any(target_os = "linux", target_os = "windows"))]
-    #[rust]
-    slug_layout_pad: u64,
     #[live]
     pub text_style: TextStyle,
     #[live(1.0)]
@@ -1300,6 +370,52 @@ pub struct DrawText {
 
     #[live]
     pub temp_y_shift: f32,
+
+    /// Center the text's *ink* in the box a walk allocates for it, rather than
+    /// its line box.
+    ///
+    /// A widget that puts one line of text in a box it paints — a button face,
+    /// a tab, a dropdown — wants the cap-height band centered, because that
+    /// band is what the eye reads as "the text". Centering the line box
+    /// instead leaves the text sitting high by half the difference between the
+    /// font's over-cap ascender and its descender. Off by default: it moves
+    /// glyphs relative to their box, which text that has to line up with
+    /// something else (a code editor's rows, a text flow's baselines) must not
+    /// do. Only [`DrawText::draw_walk`] honors it; the resumable flow paths
+    /// stay baseline-exact.
+    #[live]
+    pub ink_centered: bool,
+
+    /// Centering height (in unscaled lpxs) for RowAlign::Center; TextFlow sets
+    /// this to the line style's height so mixed-font runs stay baseline-aligned.
+    #[rust]
+    pub align_row_height: Option<f32>,
+
+    /// The line's baseline below the row top (in unscaled lpxs) for RowAlign::Baseline;
+    /// TextFlow sets it beside `align_row_height`, so every run on a row reports one line.
+    #[rust]
+    pub align_row_baseline: Option<f32>,
+
+    /// The enclosing wrap flow's spacing when this text draws as one of its runs (see
+    /// `LayoutOptions::flow_wrap_spacing_in_lpxs`); TextFlow sets it before each run.
+    #[rust]
+    pub flow_wrap_spacing_in_lpxs: Option<f32>,
+
+    /// See [`LayoutOptions::line_break_before`].
+    #[rust]
+    pub line_break_before: PrecedingContext,
+    /// See [`LayoutOptions::line_break_after`].
+    #[rust]
+    pub line_break_after: FollowingContext,
+    /// See [`LayoutOptions::trailing_glue_width_in_lpxs`].
+    #[rust]
+    pub trailing_glue_width_in_lpxs: f32,
+    /// See [`LayoutOptions::is_start_reserved`].
+    #[rust]
+    pub is_start_reserved: bool,
+    /// See [`LayoutOptions::following_room_in_lpxs`].
+    #[rust]
+    pub following_room_in_lpxs: f32,
 
     /// Per-row horizontal alignment applied by the text layouter when the
     /// text does not fill the full `max_width_in_lpxs`. `x: 0.0` = left,
@@ -1326,6 +442,15 @@ pub struct DrawText {
     #[live]
     pub extend_area: bool,
 
+    // Align the instance payload, not just the whole struct. Otherwise
+    // DrawText can have trailing padding that derived shaders read as their
+    // first instance fields (for example a dropdown's focus and hover).
+    // Keep all alignment padding before DrawVars and its contiguous payload.
+    #[rust]
+    draw_vars_align: DrawTextInstanceAlign,
+    #[rust]
+    draw_vars_padding: [u8; (16 - std::mem::size_of::<DrawVars>() % 16) % 16],
+
     #[deref]
     pub draw_vars: DrawVars,
     #[live]
@@ -1348,14 +473,18 @@ pub struct DrawText {
     pub sdf_sharpness: f32,
     #[live(0.03)]
     pub sdf_luma_bias: f32,
+    /// The glyph's atlas rectangle in texels (a slug glyph's curve and band offset and count),
+    /// so a recorded draw stays right when the atlas grows.
     #[live]
-    pub t_min: Vec2f,
+    pub atlas_min: Vec2f,
     #[live]
-    pub t_max: Vec2f,
+    pub atlas_max: Vec2f,
     #[live]
     pub atlas_plane: f32,
+    /// The glyph's baseline below `rect_pos.y`: the vertex shader puts the baseline on a
+    /// device pixel, so a row's glyphs meet the same pixel rows wherever layout put it.
     #[live]
-    pub pad1: f32,
+    pub baseline_y: f32,
     #[live(0.0)]
     pub aa_2x2: f32,
     #[live(0.0)]
@@ -1366,648 +495,104 @@ pub struct DrawText {
     pub stem_darken_max: f32,
 }
 
-#[cfg(any(target_os = "linux", target_os = "windows"))]
-#[derive(Script, ScriptHook)]
-#[repr(C)]
-struct DrawTextSlug {
-    #[rust]
-    many_instances: Option<ManyInstances>,
-    #[deref]
-    draw_vars: DrawVars,
-    #[live]
-    rect_pos: Vec2f,
-    #[live]
-    rect_size: Vec2f,
-    #[live]
-    draw_clip: Vec4f,
-    #[live(1.0)]
-    depth_clip: f32,
-    #[live]
-    glyph_depth: f32,
-    #[live]
-    texture_index: f32,
-    #[live]
-    char_index: f32,
-    #[live(vec4(1., 1., 1., 1.))]
-    color: Vec4f,
-    #[live(1.0)]
-    sdf_sharpness: f32,
-    #[live(0.03)]
-    sdf_luma_bias: f32,
-    #[live]
-    t_min: Vec2f,
-    #[live]
-    t_max: Vec2f,
-    #[live]
-    atlas_plane: f32,
-    #[live]
-    pad1: f32,
-    #[live(0.0)]
-    aa_2x2: f32,
-    #[live(0.0)]
-    aa_4x4: f32,
-    #[live(0.2)]
-    stem_darken: f32,
-    #[live(0.125)]
-    stem_darken_max: f32,
-}
-
+/// A glyph as it draws: slug curves (outline text) or an atlas image (colour/bitmap glyphs,
+/// and outline text when the SDF/MSDF atlas is selected for its size).
 #[derive(Clone, Copy, Debug)]
-enum ResolvedGlyph {
+pub enum PreparedGlyph {
     Raster(RasterizedGlyph),
     Slug(crate::text::slug_atlas::SlugGlyphInfo),
 }
 
-#[cfg(any(target_os = "linux", target_os = "windows"))]
-const SLUG_HELPER_BUILDS_PER_REDRAW: usize = 1;
-
-#[cfg(any(target_os = "linux", target_os = "windows"))]
-#[derive(Default)]
-struct SlugHelperWarmupState {
-    redraw_id: u64,
-    builds_this_redraw: usize,
-}
-
-#[cfg(any(target_os = "linux", target_os = "windows"))]
-#[derive(Default)]
-struct SlugHelperPrewarmState {
-    registered: bool,
-    initialized: bool,
-    requested_redraw_id: u64,
-}
-
-/// Returns true only when `area` still references live GPU instances left over from a
-/// *previous* redraw (`instance_count > 0` and a stale `redraw_id`).
-///
-/// The slug/raster text paths use this to decide whether a draw item must be redrawn to
-/// clear stale glyphs when a run switches rendering path. It must reject two cases that
-/// would otherwise cause a per-frame `redraw_area_in_draw` — i.e. a permanent ~100% CPU
-/// continuous-repaint loop:
-///   - count == 0: an empty batch (e.g. a whitespace-only run, whose glyphs have no
-///     raster image) was begun and finished this frame; there is nothing to clear.
-///   - a *valid* (current-redraw) area: the area was already drawn this frame, either by
-///     this run or by another `draw_text` call sharing the same instance (text is drawn
-///     in resumable chunks), so its draw item is up to date.
-/// `Area::is_valid` returns false for count == 0, so the explicit count check is required.
-#[cfg(any(target_os = "linux", target_os = "windows"))]
-fn area_holds_stale_content(area: &Area, cx: &Cx) -> bool {
-    matches!(area, Area::Instance(inst) if inst.instance_count > 0) && !area.is_valid(cx)
-}
-
-#[cfg(any(target_os = "linux", target_os = "windows"))]
-#[derive(Default)]
-struct SlugPromotionState {
-    redraw_id: u64,
-    saw_slug_candidates_this_redraw: bool,
-    saw_unready_this_redraw: bool,
-    allow_slug_this_redraw: bool,
-}
-
-#[cfg(any(target_os = "linux", target_os = "windows"))]
-#[derive(Default)]
-struct SlugDrawSyncPlan {
-    source_shader_id: Option<usize>,
-    target_shader_id: Option<usize>,
-    instance_ids: Vec<LiveId>,
-    uniform_ids: Vec<LiveId>,
-    source_has_color_2: bool,
-}
-
-#[cfg(any(target_os = "linux", target_os = "windows"))]
-impl SlugDrawSyncPlan {
-    fn ensure(&mut self, cx: &Cx, source_shader_id: usize, target_shader_id: usize) {
-        if self.source_shader_id == Some(source_shader_id)
-            && self.target_shader_id == Some(target_shader_id)
-        {
-            return;
+impl PreparedGlyph {
+    /// Still on its way from the host (a placeholder that covers nothing yet).
+    pub fn is_pending(&self) -> bool {
+        match self {
+            PreparedGlyph::Raster(r) => r.atlas_kind == AtlasKind::Unresolved,
+            PreparedGlyph::Slug(s) => s.curve_count == 0,
         }
-
-        self.source_shader_id = Some(source_shader_id);
-        self.target_shader_id = Some(target_shader_id);
-        self.instance_ids.clear();
-        self.uniform_ids.clear();
-
-        let source_shader = &cx.draw_shaders.shaders[source_shader_id];
-        let target_shader = &cx.draw_shaders.shaders[target_shader_id];
-        let source_dyn_instances = &source_shader.mapping.dyn_instances.inputs;
-        let target_dyn_instances = &target_shader.mapping.dyn_instances.inputs;
-        let source_dyn_uniforms = &source_shader.mapping.dyn_uniforms.inputs;
-        let target_dyn_uniforms = &target_shader.mapping.dyn_uniforms.inputs;
-
-        let source_has_instance = |id| source_dyn_instances.iter().any(|input| input.id == id);
-        let target_has_instance = |id| target_dyn_instances.iter().any(|input| input.id == id);
-        let source_has_uniform = |id| source_dyn_uniforms.iter().any(|input| input.id == id);
-        let target_has_uniform = |id| target_dyn_uniforms.iter().any(|input| input.id == id);
-
-        for id in [
-            live_id!(hover),
-            live_id!(focus),
-            live_id!(down),
-            live_id!(disabled),
-            live_id!(empty),
-            live_id!(active),
-            live_id!(drag),
-            live_id!(pressed),
-            live_id!(opened),
-            live_id!(focussed),
-            live_id!(is_even),
-            live_id!(is_folder),
-            live_id!(scale),
-            live_id!(total_chars),
-        ] {
-            if source_has_instance(id) && target_has_instance(id) {
-                self.instance_ids.push(id);
-            }
-        }
-
-        for id in [
-            live_id!(aa_pad_px),
-            live_id!(color_hover),
-            live_id!(color_focus),
-            live_id!(color_down),
-            live_id!(color_disabled),
-            live_id!(color_empty),
-            live_id!(color_empty_hover),
-            live_id!(color_empty_focus),
-            live_id!(color_active),
-            live_id!(color_drag),
-            live_id!(color_pressed),
-            live_id!(color_2),
-            live_id!(color_2_hover),
-            live_id!(color_2_focus),
-            live_id!(color_2_down),
-            live_id!(color_2_disabled),
-            live_id!(color_2_empty),
-            live_id!(color_2_empty_hover),
-            live_id!(color_2_empty_focus),
-            live_id!(color_2_active),
-            live_id!(color_2_drag),
-            live_id!(color_2_pressed),
-            live_id!(color_dither),
-            live_id!(gradient_fill_horizontal),
-        ] {
-            if source_has_uniform(id) && target_has_uniform(id) {
-                self.uniform_ids.push(id);
-            }
-        }
-
-        self.source_has_color_2 = source_has_uniform(live_id!(color_2));
-    }
-}
-
-#[cfg(any(target_os = "linux", target_os = "windows"))]
-fn slug_try_consume_helper_build_budget(cx: &mut Cx) -> bool {
-    let redraw_id = cx.redraw_id;
-    let state = cx.global::<SlugHelperWarmupState>();
-    if state.redraw_id != redraw_id {
-        state.redraw_id = redraw_id;
-        state.builds_this_redraw = 0;
-    }
-    if state.builds_this_redraw >= SLUG_HELPER_BUILDS_PER_REDRAW {
-        return false;
-    }
-    state.builds_this_redraw += 1;
-    true
-}
-
-#[cfg(any(target_os = "linux", target_os = "windows"))]
-fn slug_register_helper_if_needed(cx: &mut Cx) {
-    let should_register = {
-        let state = cx.global::<SlugHelperPrewarmState>();
-        if state.registered {
-            false
-        } else {
-            state.registered = true;
-            true
-        }
-    };
-    if should_register {
-        cx.with_vm(register_draw_text_slug);
-    }
-}
-
-#[cfg(any(target_os = "linux", target_os = "windows"))]
-fn slug_maybe_prewarm_helper(cx: &mut Cx2d) -> bool {
-    enum PrewarmAction {
-        Ready,
-        RequestFollowupRedraw,
-        TryPrewarm,
     }
 
-    let redraw_id = cx.cx.redraw_id;
-    let action = {
-        let state = cx.cx.global::<SlugHelperPrewarmState>();
-        if state.initialized {
-            PrewarmAction::Ready
-        } else if state.requested_redraw_id == 0 {
-            state.requested_redraw_id = redraw_id;
-            PrewarmAction::RequestFollowupRedraw
-        } else if state.requested_redraw_id == redraw_id {
-            PrewarmAction::RequestFollowupRedraw
-        } else {
-            PrewarmAction::TryPrewarm
-        }
-    };
-
-    match action {
-        PrewarmAction::Ready => true,
-        PrewarmAction::RequestFollowupRedraw => {
-            // A real SLUG glyph was requested; keep this frame on the raster
-            // fallback and start warming the shared helper on the next redraw.
-            cx.redraw_all();
-            false
-        }
-        PrewarmAction::TryPrewarm => {
-            if !slug_try_consume_helper_build_budget(cx.cx) {
-                cx.redraw_all();
-                return false;
-            }
-            slug_register_helper_if_needed(cx.cx);
-            {
-                let state = cx.cx.global::<SlugHelperPrewarmState>();
-                if state.initialized {
-                    return true;
-                }
-                state.initialized = true;
-            }
-            cx.cx.with_vm(|vm| {
-                let _ = DrawTextSlug::script_new_with_default(vm);
-            });
-            cx.redraw_all();
-            false
+    /// The ink box's vertical centre, in ems above the baseline (negative: above).
+    pub fn center_y_in_ems(&self) -> f32 {
+        match self {
+            PreparedGlyph::Raster(r) => (-r.origin_in_dpxs.y - r.atlas_image_bounds.size.height as f32 * 0.5) / r.dpxs_per_em,
+            PreparedGlyph::Slug(s) => -s.origin_in_ems.y - s.size_in_ems.height * 0.5,
         }
     }
 }
 
-#[cfg(any(target_os = "linux", target_os = "windows"))]
-impl DrawText {
-    fn slug_run_is_ready(&mut self, cx: &mut Cx2d, text: &LaidoutText) -> bool {
-        let dpi_factor = cx.current_dpi_factor() as f32;
-        let redraw_id = cx.cx.redraw_id;
-        let mut has_slug_candidates = false;
-        let mut all_slug_candidates_ready = true;
-        let mut pending_slug_generation = 0;
-
-        if self.slug_promotion.redraw_id != redraw_id {
-            self.slug_promotion.allow_slug_this_redraw = self.slug_promotion.redraw_id != 0
-                && self.slug_promotion.saw_slug_candidates_this_redraw
-                && !self.slug_promotion.saw_unready_this_redraw;
-            self.slug_promotion.redraw_id = redraw_id;
-            self.slug_promotion.saw_slug_candidates_this_redraw = false;
-            self.slug_promotion.saw_unready_this_redraw = false;
-        }
-
-        for row in &text.rows {
-            for glyph in &row.glyphs {
-                let font_size_in_dpxs = glyph.font_size_in_lpxs * dpi_factor;
-                if glyph
-                    .font
-                    .has_glyph_raster_image(glyph.id, font_size_in_dpxs)
-                {
-                    continue;
-                }
-                if !cx.fonts.borrow().should_use_slug_glyph(font_size_in_dpxs) {
-                    continue;
-                }
-
-                match cx.fonts.borrow_mut().get_or_cache_slug_glyph(
-                    redraw_id,
-                    glyph.font.as_ref(),
-                    glyph.id,
-                ) {
-                    SlugGlyphCacheResult::Ready(..) => {
-                        has_slug_candidates = true;
-                    }
-                    SlugGlyphCacheResult::NeedsUpload { generation, .. } => {
-                        has_slug_candidates = true;
-                        all_slug_candidates_ready = false;
-                        pending_slug_generation = pending_slug_generation.max(generation);
-                    }
-                    SlugGlyphCacheResult::Deferred => {
-                        has_slug_candidates = true;
-                        all_slug_candidates_ready = false;
-                    }
-                    SlugGlyphCacheResult::Unavailable => {}
-                }
-            }
-        }
-
-        if pending_slug_generation != 0 {
-            self.pending_slug_flush_generation = self
-                .pending_slug_flush_generation
-                .max(pending_slug_generation);
-        }
-
-        if !has_slug_candidates {
-            return false;
-        }
-
-        self.slug_promotion.saw_slug_candidates_this_redraw = true;
-
-        if !all_slug_candidates_ready {
-            self.slug_promotion.saw_unready_this_redraw = true;
-            cx.redraw_all();
-            return false;
-        }
-
-        if !slug_maybe_prewarm_helper(cx) {
-            self.slug_promotion.saw_unready_this_redraw = true;
-            return false;
-        }
-
-        if !self.ensure_slug_draw(cx) {
-            self.slug_promotion.saw_unready_this_redraw = true;
-            cx.redraw_all();
-            return false;
-        }
-
-        if !self.slug_promotion.allow_slug_this_redraw {
-            cx.redraw_all();
-            return false;
-        }
-
-        true
-    }
-}
-
-#[cfg(any(target_os = "linux", target_os = "windows"))]
-impl ScriptHook for DrawText {
-    fn on_after_apply(
-        &mut self,
-        _vm: &mut ScriptVm,
-        apply: &Apply,
-        _scope: &mut Scope,
-        _value: ScriptValue,
-    ) {
-        if apply.is_from_script() {
-            self.slug_draw = None;
-            self.slug_promotion = Default::default();
-            self.slug_sync_plan = Default::default();
-        }
-    }
-}
-
-#[cfg(not(any(target_os = "linux", target_os = "windows")))]
 impl ScriptHook for DrawText {}
 
+/// The glyphs looked up since the last call go to the draw list being recorded: while that list
+/// is alive (painted again from its kept instances or not) they stay in use (`CxDrawList::glyph_uses`).
+fn note_glyph_uses(cx: &mut Cx2d) {
+    let Some(list) = cx.draw_list_stack.last().copied() else { return };
+    let fonts = cx.fonts.clone();
+    let fonts = fonts.borrow();
+    let mut rasterizer = fonts.rasterizer().borrow_mut();
+    rasterizer.take_glyph_uses(&mut cx.cx.draw_lists[list].glyph_uses);
+}
+
+/// How a laid-out glyph draws at `dpxs_per_em`: slug curves for outline glyphs (unless the
+/// SDF/MSDF atlas is selected for this size), the atlas for colour/bitmap glyphs and outlines slug
+/// cannot hold. A glyph without an outline or image (a space) is nothing: it never asks the host
+/// for an atlas image. Also answers the slug generation a draw must upload (web), or 0.
+fn prepare_glyph(cx: &mut Cx2d, glyph: &LaidoutGlyph, dpxs_per_em: f32) -> (Option<PreparedGlyph>, u64) {
+    let raster_image = glyph.font.has_glyph_raster_image(glyph.id, dpxs_per_em);
+    // `GlyphRendering::Hybrid`: a missing SDF doesn't hold the frame, its slug curves draw meanwhile
+    let sdf = if !raster_image && cx.fonts.borrow().should_use_hybrid_glyph(dpxs_per_em) {
+        Some(cx.fonts.borrow().rasterizer().borrow_mut().get_or_queue_glyph_outline_sdf(&glyph.font, glyph.id, dpxs_per_em))
+    } else {
+        None
+    };
+    if let Some(OutlineSdf::Ready(sdf_glyph)) = sdf {
+        return (Some(PreparedGlyph::Raster(sdf_glyph)), 0);
+    }
+    if !raster_image && (sdf.is_some() || cx.fonts.borrow().should_use_slug_glyph(dpxs_per_em)) {
+        let lookup = cx.fonts.borrow_mut().get_or_cache_slug_glyph(glyph.font.as_ref(), glyph.id);
+        match lookup {
+            SlugGlyphCacheResult::Ready(info) => {
+                // this list redraws with the SDFs once they're all in
+                #[cfg(not(target_arch = "wasm32"))]
+                if let (Some(OutlineSdf::Pending), Some(list)) = (sdf, cx.draw_list_stack.last().copied()) {
+                    cx.hal_redraw_list_after_background_glyphs(list);
+                }
+                return (Some(PreparedGlyph::Slug(info)), 0);
+            }
+            SlugGlyphCacheResult::NeedsUpload { generation, glyph: info } => return (Some(PreparedGlyph::Slug(info)), generation),
+            SlugGlyphCacheResult::Empty => return (None, 0),
+            SlugGlyphCacheResult::Unavailable => {
+                if glyph.font.glyph_outline_rc(glyph.id).is_none() {
+                    return (None, 0);
+                }
+            }
+        }
+    }
+    (glyph.rasterize(dpxs_per_em).map(PreparedGlyph::Raster), 0)
+}
+
+/// `G`: [`PreparedGlyph`] (`prepare_single_line_run`, drawn by `draw_prepared_glyph_abs`), or
+/// [`RasterizedGlyph`] (`prepare_single_line_raster_run`, for shaders that sample the atlas).
 #[derive(Clone, Debug)]
-pub struct PreparedTextGlyph {
+pub struct PreparedTextGlyph<G = PreparedGlyph> {
     pub pen_x_in_lpxs: f32,
     pub offset_x_in_lpxs: f32,
+    /// The glyph's vertical mark offset, y down (0 for most glyphs).
+    pub offset_y_in_lpxs: f32,
     pub advance_in_lpxs: f32,
     pub font_size_in_lpxs: f32,
-    pub rasterized: RasterizedGlyph,
+    pub glyph: G,
 }
 
 #[derive(Clone, Debug)]
-pub struct PreparedTextRun {
+pub struct PreparedTextRun<G = PreparedGlyph> {
     pub width_in_lpxs: f32,
     pub ascender_in_lpxs: f32,
     pub descender_in_lpxs: f32,
-    pub glyphs: Vec<PreparedTextGlyph>,
-}
-
-#[cfg(any(target_os = "linux", target_os = "windows"))]
-impl DrawTextSlug {
-    fn has_open_batch(&self) -> bool {
-        self.many_instances.is_some()
-    }
-
-    fn begin_many_instances(&mut self, cx: &mut Cx2d, visibility: f32) -> bool {
-        if self.many_instances.is_some() {
-            return true;
-        }
-        self.update_draw_vars(cx);
-        self.draw_vars
-            .set_uniform(cx.cx, live_id!(slug_visibility), &[visibility]);
-        self.many_instances = cx.begin_many_aligned_instances(&self.draw_vars);
-        self.many_instances.is_some()
-    }
-
-    fn end_many_instances(&mut self, cx: &mut Cx2d, extend_area: bool) {
-        if let Some(instances) = self.many_instances.take() {
-            self.finish_many_instances(cx, instances, extend_area);
-        }
-    }
-
-    fn finish_many_instances(
-        &mut self,
-        cx: &mut Cx2d,
-        instances: ManyInstances,
-        extend_area: bool,
-    ) {
-        let new_area = cx.end_many_instances(instances);
-        let old_area = self.draw_vars.area;
-        if extend_area {
-            let extended = old_area.extend_with(cx, new_area);
-            self.draw_vars.area = cx.update_area_refs(old_area, extended);
-        } else {
-            self.draw_vars.area = cx.update_area_refs(old_area, new_area);
-        }
-    }
-
-    fn update_draw_vars(&mut self, cx: &mut Cx2d) {
-        self.draw_vars.append_group_id = cx.draw_call_group_content().0;
-        let fonts = cx.fonts.borrow();
-        self.draw_vars.texture_slots[0] = Some(fonts.slug_curve_texture().clone());
-        self.draw_vars.texture_slots[1] = Some(fonts.slug_band_texture().clone());
-        for slot in self.draw_vars.texture_slots.iter_mut().skip(2) {
-            *slot = None;
-        }
-
-        let pass_id = cx.pass_stack.last().unwrap().pass_id;
-        let draw_list_id = *cx.draw_list_stack.last().unwrap();
-        let pass_uniforms = cx.passes[pass_id].pass_uniforms.clone();
-        let view_transform = cx.draw_lists[draw_list_id]
-            .draw_list_uniforms
-            .view_transform;
-        let model_view = Mat4f::mul(&pass_uniforms.camera_view, &view_transform);
-        let slug_matrix = Mat4f::mul(&pass_uniforms.camera_projection, &model_view);
-        let viewport = cx.current_pass_size();
-        let dpi_factor = cx.current_dpi_factor() as f32;
-        let viewport_px = [
-            (viewport.x as f32 * dpi_factor).max(1.0),
-            (viewport.y as f32 * dpi_factor).max(1.0),
-        ];
-
-        self.draw_vars
-            .set_uniform(cx.cx, live_id!(slug_matrix_0), &mat4_row(&slug_matrix, 0));
-        self.draw_vars
-            .set_uniform(cx.cx, live_id!(slug_matrix_1), &mat4_row(&slug_matrix, 1));
-        self.draw_vars
-            .set_uniform(cx.cx, live_id!(slug_matrix_3), &mat4_row(&slug_matrix, 3));
-        self.draw_vars
-            .set_uniform(cx.cx, live_id!(slug_viewport_px), &viewport_px);
-    }
-
-    fn draw_slug_glyph(
-        &mut self,
-        cx: &mut Cx2d,
-        draw_text: &DrawText,
-        origin_in_lpxs: Point<f32>,
-        font_size_in_lpxs: f32,
-        color: Option<Color>,
-        glyph: crate::text::slug_atlas::SlugGlyphInfo,
-    ) {
-        let Some(instances) = self.many_instances.as_mut() else {
-            return;
-        };
-
-        let bounds_in_lpxs = TextRect::new(
-            Point::new(
-                origin_in_lpxs.x + glyph.origin_in_ems.x * font_size_in_lpxs * draw_text.font_scale,
-                origin_in_lpxs.y
-                    + (-glyph.origin_in_ems.y - glyph.size_in_ems.height)
-                        * font_size_in_lpxs
-                        * draw_text.font_scale,
-            ),
-            Size::new(
-                glyph.size_in_ems.width * font_size_in_lpxs * draw_text.font_scale,
-                glyph.size_in_ems.height * font_size_in_lpxs * draw_text.font_scale,
-            ),
-        );
-
-        let pad = (draw_text.get_aa_pad_px(cx.cx) / cx.current_dpi_factor() as f32).max(0.0);
-        self.rect_pos = vec2(bounds_in_lpxs.origin.x - pad, bounds_in_lpxs.origin.y - pad)
-            + vec2(0.0, draw_text.temp_y_shift * font_size_in_lpxs);
-        self.rect_size = vec2(
-            bounds_in_lpxs.size.width + pad * 2.0,
-            bounds_in_lpxs.size.height + pad * 2.0,
-        );
-        self.draw_clip = draw_text.draw_clip;
-        self.depth_clip = draw_text.depth_clip;
-        self.glyph_depth = draw_text.glyph_depth;
-        self.texture_index = 3.0;
-        self.char_index = draw_text.char_index;
-        let mut source_color = [
-            draw_text.color.x,
-            draw_text.color.y,
-            draw_text.color.z,
-            draw_text.color.w,
-        ];
-        if !draw_text
-            .draw_vars
-            .get_instance_on_area(cx.cx, live_id!(color), &mut source_color)
-        {
-            draw_text
-                .draw_vars
-                .get_instance(cx.cx, live_id!(color), &mut source_color);
-        }
-        self.color = vec4(
-            source_color[0],
-            source_color[1],
-            source_color[2],
-            source_color[3],
-        );
-        self.sdf_sharpness = draw_text.sdf_sharpness;
-        self.sdf_luma_bias = draw_text.sdf_luma_bias;
-        if let Some(color) = color {
-            self.color = vec4(
-                color.r as f32,
-                color.g as f32,
-                color.b as f32,
-                color.a as f32,
-            ) / 255.0;
-        }
-        self.t_min = vec2(glyph.curve_offset as f32, glyph.curve_count as f32);
-        self.t_max = vec2(glyph.band_offset as f32, glyph.band_count as f32);
-        self.atlas_plane = glyph.fill_flags as f32;
-        self.pad1 = 0.0;
-        self.aa_2x2 = draw_text.aa_2x2;
-        self.aa_4x4 = draw_text.aa_4x4;
-        self.stem_darken = draw_text.stem_darken;
-        self.stem_darken_max = draw_text.stem_darken_max;
-        self.draw_vars
-            .set_dyn_instance(cx.cx, live_id!(scale), &[draw_text.font_scale]);
-
-        instances
-            .instances
-            .extend_from_slice(self.draw_vars.as_slice());
-    }
+    pub glyphs: Vec<PreparedTextGlyph<G>>,
 }
 
 impl DrawText {
-    #[cfg(any(target_os = "linux", target_os = "windows"))]
-    fn slug_draw_is_ready(&self, cx: &mut Cx2d) -> bool {
-        let Some(shader_id) = self
-            .slug_draw
-            .as_ref()
-            .and_then(|slug_draw| slug_draw.draw_vars.draw_shader_id)
-        else {
-            return false;
-        };
-        cx.cx.is_draw_shader_window_ready(shader_id)
-    }
-
-    #[cfg(any(target_os = "linux", target_os = "windows"))]
-    fn ensure_slug_draw(&mut self, cx: &mut Cx2d) -> bool {
-        if self.slug_draw.is_some() {
-            self.sync_slug_draw_state(cx);
-            return self.slug_draw_is_ready(cx);
-        }
-
-        slug_register_helper_if_needed(cx.cx);
-        let mut created = None;
-
-        cx.cx.with_vm(|vm| {
-            let slug_draw = DrawTextSlug::script_new_with_default(vm);
-            created = Some(slug_draw);
-        });
-
-        self.slug_draw = created;
-        if self.slug_draw.is_some() {
-            if let Some(slug_draw) = self.slug_draw.as_mut() {
-                slug_draw.draw_vars.options = self.draw_vars.options.clone();
-            }
-            self.sync_slug_draw_state(cx);
-            return self.slug_draw_is_ready(cx);
-        }
-        false
-    }
-
-    #[cfg(any(target_os = "linux", target_os = "windows"))]
-    fn sync_slug_draw_state(&mut self, cx: &mut Cx2d) {
-        let Some(source_shader_id) = self.draw_vars.draw_shader_id else {
-            return;
-        };
-        let Some(target_shader_id) = self
-            .slug_draw
-            .as_ref()
-            .and_then(|slug_draw| slug_draw.draw_vars.draw_shader_id)
-        else {
-            return;
-        };
-        self.slug_sync_plan
-            .ensure(cx.cx, source_shader_id.index, target_shader_id.index);
-        let Some(slug_draw) = self.slug_draw.as_mut() else {
-            return;
-        };
-        slug_draw.draw_vars.options = self.draw_vars.options.clone();
-
-        for &id in &self.slug_sync_plan.instance_ids {
-            let mut value = [0.0; 4];
-            self.draw_vars.get_instance(cx.cx, id, &mut value);
-            slug_draw.draw_vars.set_dyn_instance(cx.cx, id, &value);
-        }
-
-        for &id in &self.slug_sync_plan.uniform_ids {
-            let mut value = [0.0; 4];
-            self.draw_vars.get_uniform(cx.cx, id, &mut value);
-            slug_draw.draw_vars.set_uniform(cx.cx, id, &value);
-        }
-
-        let mut color_2 = [-1.0; 4];
-        if self.slug_sync_plan.source_has_color_2 {
-            self.draw_vars
-                .get_uniform(cx.cx, live_id!(color_2), &mut color_2);
-        }
-        slug_draw.draw_vars.set_uniform(
-            cx.cx,
-            live_id!(use_color_2),
-            &[if color_2[0] > -0.5 { 1.0 } else { 0.0 }],
-        );
-    }
-
     pub fn draw_abs(&mut self, cx: &mut Cx2d, pos: Vec2d, text: &str) {
         let text = self.layout(cx, 0.0, 0.0, None, false, Align::default(), text);
         self.draw_text(cx, Point::new(pos.x as f32, pos.y as f32), &text);
@@ -2018,18 +603,13 @@ impl DrawText {
             return;
         }
         self.update_draw_vars(cx);
-        self.many_instances = cx.begin_many_aligned_instances(&self.draw_vars);
+        self.many_instances = cx.begin_many_aligned_instances(&mut self.draw_vars);
     }
 
     pub fn end_many_instances(&mut self, cx: &mut Cx2d) {
         if let Some(instances) = self.many_instances.take() {
             self.flush_slug_textures_if_allowed(cx);
             self.finish_many_instances(cx, instances);
-        }
-        #[cfg(any(target_os = "linux", target_os = "windows"))]
-        if let Some(mut slug_draw) = self.slug_draw.take() {
-            slug_draw.end_many_instances(cx, self.extend_area);
-            self.slug_draw = Some(slug_draw);
         }
     }
 
@@ -2057,11 +637,28 @@ impl DrawText {
         glyphs: &[(Point<f32>, f32, RasterizedGlyph)],
         color: Vec4f,
     ) {
+        self.draw_rasterized_glyphs_abs_with_storage(cx, glyphs, color, None);
+    }
+
+    pub fn draw_rasterized_glyphs_abs_with_storage(
+        &mut self,
+        cx: &mut Cx2d,
+        glyphs: &[(Point<f32>, f32, RasterizedGlyph)],
+        color: Vec4f,
+        storage: Option<&mut RecordingBuffer>,
+    ) {
         if glyphs.is_empty() {
             return;
         }
-        self.update_draw_vars(cx);
+        // Kept glyphs (prepared runs, cached cells) are snapshots: under the HAL font service a
+        // glyph may have been on its way when it was prepared, upgraded since, or taken back.
+        // Each draw looks them up again, as laid-out text does, which also keeps them in use.
+        let rasterizer = cx.fonts.borrow().rasterizer().clone();
+        // An already-open batch ran update_draw_vars when it began; running it
+        // again per call dominates CPU when thousands of glyphs share a batch.
         if let Some(mut instances) = self.many_instances.take() {
+            Self::reserve_glyph_storage(&mut instances.instances,
+                glyphs.len() * self.draw_vars.as_slice().len(), storage);
             self.glyph_depth = self.draw_depth;
             self.color = color;
             for (origin_in_lpxs, font_size_in_lpxs, rasterized_glyph) in glyphs {
@@ -2069,31 +666,116 @@ impl DrawText {
                     *origin_in_lpxs,
                     *font_size_in_lpxs,
                     None,
-                    *rasterized_glyph,
+                    rasterizer.borrow_mut().refresh_glyph(*rasterized_glyph),
                     &mut instances.instances,
                 );
             }
             self.many_instances = Some(instances);
+            note_glyph_uses(cx);
             return;
         }
 
-        let Some(mut instances) = cx.begin_many_aligned_instances(&self.draw_vars) else {
+        self.update_draw_vars(cx);
+        let Some(mut instances) = cx.begin_many_aligned_instances(&mut self.draw_vars) else {
             return;
         };
 
+        Self::reserve_glyph_storage(&mut instances.instances,
+            glyphs.len() * self.draw_vars.as_slice().len(), storage);
+
         self.glyph_depth = self.draw_depth;
+        self.char_index = 0.0;
         self.color = color;
         for (origin_in_lpxs, font_size_in_lpxs, rasterized_glyph) in glyphs {
             self.draw_rasterized_glyph(
                 *origin_in_lpxs,
                 *font_size_in_lpxs,
                 None,
-                *rasterized_glyph,
+                rasterizer.borrow_mut().refresh_glyph(*rasterized_glyph),
                 &mut instances.instances,
             );
         }
 
         self.finish_many_instances(cx, instances);
+        note_glyph_uses(cx);
+    }
+
+    fn reserve_glyph_storage(
+        instances: &mut RecordingBuffer,
+        additional: usize,
+        storage: Option<&mut RecordingBuffer>,
+    ) {
+        if instances.is_empty() {
+            if let Some(storage) = storage.filter(|storage| storage.capacity() >= additional) {
+                if instances.swap_storage(storage) { instances.clear(); }
+            }
+        }
+        instances.reserve(additional);
+    }
+
+    /// Draws a glyph from a prepared run (kept by the caller) at `origin_in_lpxs` (the pen on
+    /// the baseline). Inside `begin_many_instances` it joins the open batch.
+    pub fn draw_prepared_glyph_abs(
+        &mut self,
+        cx: &mut Cx2d,
+        origin_in_lpxs: Point<f32>,
+        font_size_in_lpxs: f32,
+        glyph: PreparedGlyph,
+        color: Vec4f,
+    ) {
+        let glyph = match glyph {
+            // under `Hybrid` a kept SDF draws like laid-out text: its slug curves stand in while it's not held
+            #[cfg(not(target_arch = "wasm32"))]
+            PreparedGlyph::Raster(raster) if raster.atlas_kind == AtlasKind::Grayscale
+                && cx.fonts.borrow().should_use_hybrid_glyph(f32::from_bits(raster.source.dpxs_bits)) =>
+            {
+                let rasterizer = cx.fonts.borrow().rasterizer().clone();
+                let mut rasterizer = rasterizer.borrow_mut();
+                let sdf = rasterizer.client_mut().refresh_outline_sdf(raster);
+                if let OutlineSdf::Ready(sdf_glyph) = sdf {
+                    PreparedGlyph::Raster(sdf_glyph)
+                } else {
+                    let slug = rasterizer.client_mut().slug_stand_in(raster.source);
+                    if let (OutlineSdf::Pending, Some(list)) = (sdf, cx.draw_list_stack.last().copied()) {
+                        cx.hal_redraw_list_after_background_glyphs(list);
+                    }
+                    // curves on their way hold this frame, so it draws again with them
+                    slug.map_or(PreparedGlyph::Raster(RasterizedGlyph { atlas_kind: AtlasKind::Unresolved, ..raster }), PreparedGlyph::Slug)
+                }
+            }
+            PreparedGlyph::Raster(raster) => {
+                return self.draw_rasterized_glyph_abs(cx, origin_in_lpxs, font_size_in_lpxs, raster, color);
+            }
+            // a kept glyph is looked up again (curves upgraded, taken back, or still on their
+            // way when it was prepared), which also keeps it in use
+            PreparedGlyph::Slug(slug) => PreparedGlyph::Slug(cx.fonts.borrow().rasterizer().borrow_mut().refresh_slug_glyph(slug)),
+        };
+        let open = self.many_instances.take();
+        let batch_was_open = open.is_some();
+        let mut instances = match open {
+            Some(instances) => instances,
+            None => {
+                self.update_draw_vars(cx);
+                let Some(instances) = cx.begin_many_aligned_instances(&mut self.draw_vars) else { return };
+                self.glyph_depth = self.draw_depth;
+                self.char_index = 0.0;
+                instances
+            }
+        };
+        self.color = color;
+        match glyph {
+            PreparedGlyph::Slug(slug) => {
+                let aa_pad_in_lpxs = (self.get_aa_pad_px(cx.cx) / cx.current_dpi_factor() as f32).max(0.0);
+                self.draw_slug_glyph(origin_in_lpxs, font_size_in_lpxs, None, slug, aa_pad_in_lpxs, &mut instances.instances);
+            }
+            PreparedGlyph::Raster(raster) => self.draw_rasterized_glyph(origin_in_lpxs, font_size_in_lpxs, None, raster, &mut instances.instances),
+        }
+        if batch_was_open {
+            self.many_instances = Some(instances);
+        } else {
+            self.finish_many_instances(cx, instances);
+        }
+        note_glyph_uses(cx);
     }
 
     pub fn draw_rasterized_glyph_abs(
@@ -2111,7 +793,24 @@ impl DrawText {
         );
     }
 
+    /// A drawable first line of `text` (its glyphs as they draw: slug curves, or atlas images
+    /// for colour glyphs), and its metrics.
     pub fn prepare_single_line_run(&self, cx: &mut Cx2d, text: &str) -> Option<PreparedTextRun> {
+        self.prepare_single_line_with(cx, text, |cx, glyph, dpx_per_em| prepare_glyph(cx, glyph, dpx_per_em).0)
+    }
+
+    /// The first line of `text` as atlas images, for shaders that sample the glyph atlas
+    /// (rotated, 3D and diagonal text).
+    pub fn prepare_single_line_raster_run(&self, cx: &mut Cx2d, text: &str) -> Option<PreparedTextRun<RasterizedGlyph>> {
+        self.prepare_single_line_with(cx, text, |_, glyph, dpx_per_em| glyph.rasterize(dpx_per_em))
+    }
+
+    fn prepare_single_line_with<G>(
+        &self,
+        cx: &mut Cx2d,
+        text: &str,
+        mut prepare: impl FnMut(&mut Cx2d, &LaidoutGlyph, f32) -> Option<G>,
+    ) -> Option<PreparedTextRun<G>> {
         let laidout = self.layout(cx, 0.0, 0.0, None, false, Align::default(), text);
         let row = laidout.rows.first()?;
         if row.glyphs.is_empty() {
@@ -2121,17 +820,21 @@ impl DrawText {
         let dpx_factor = cx.current_dpi_factor() as f32;
         let mut glyphs = Vec::with_capacity(row.glyphs.len());
         for glyph in &row.glyphs {
-            let dpx_per_em = glyph.font_size_in_lpxs * dpx_factor;
-            let Some(rasterized) = glyph.rasterize(dpx_per_em) else {
+            // font_scale must scale the drawn glyph size together with the pen
+            // advances below, or scaled runs render letter-spaced/overlapped;
+            // rasterize at the scaled size so scaled-up text stays crisp
+            let dpx_per_em = glyph.font_size_in_lpxs * dpx_factor * self.font_scale;
+            let Some(prepared) = prepare(cx, glyph, dpx_per_em) else {
                 continue;
             };
 
             glyphs.push(PreparedTextGlyph {
                 pen_x_in_lpxs: glyph.origin_in_lpxs.x * self.font_scale,
                 offset_x_in_lpxs: glyph.offset_in_lpxs() * self.font_scale,
+                offset_y_in_lpxs: glyph.origin_in_lpxs.y * self.font_scale,
                 advance_in_lpxs: glyph.advance_in_lpxs() * self.font_scale,
-                font_size_in_lpxs: glyph.font_size_in_lpxs,
-                rasterized,
+                font_size_in_lpxs: glyph.font_size_in_lpxs * self.font_scale,
+                glyph: prepared,
             });
         }
         if glyphs.is_empty() {
@@ -2147,40 +850,126 @@ impl DrawText {
     }
 
     pub fn draw_walk(&mut self, cx: &mut Cx2d, walk: Walk, align: Align, text: &str) -> Rect {
-        let mut max_width_in_lpxs = self.max_layout_width_for_walk(cx, walk);
+        self.draw_walk_keep(cx, walk, align, text).0
+    }
 
-        // For Fit-width containers with a max bound, resolve the bound so that
-        // ellipsis truncation and max_lines clamping can work. Without this, Fit
-        // layouts are unconstrained and text is laid out at full width on one line.
+    /// Like [`Self::draw_walk`], but `wrap` decides whether the text wraps instead of the turtle's flow.
+    pub fn draw_walk_with_wrap(&mut self, cx: &mut Cx2d, walk: Walk, align: Align, wrap: bool, text: &str) -> Rect {
+        self.draw_walk_inner(cx, walk, align, wrap, text, None).0
+    }
+
+    /// `draw_walk`, also handing back the laid-out text, for a widget that
+    /// maps points to text and back (selection).
+    pub fn draw_walk_keep(&mut self, cx: &mut Cx2d, walk: Walk, align: Align, text: &str) -> (Rect, Rc<LaidoutText>) {
+        self.draw_walk_restyled(cx, walk, align, text, None)
+    }
+
+    /// `draw_walk_keep`, with a chance to restyle the laid-out text before it
+    /// is drawn (a copy with some glyphs recoloured, say: a label's links).
+    /// `restyle` returns `None` to draw the layout as it is.
+    pub fn draw_walk_restyled(
+        &mut self,
+        cx: &mut Cx2d,
+        walk: Walk,
+        align: Align,
+        text: &str,
+        restyle: Option<&dyn Fn(&LaidoutText) -> Option<LaidoutText>>,
+    ) -> (Rect, Rc<LaidoutText>) {
+        let wrap = matches!(cx.turtle().layout().flow, Flow::Right { wrap: true, .. });
+        self.draw_walk_inner(cx, walk, align, wrap, text, restyle)
+    }
+
+    fn draw_walk_inner(
+        &mut self,
+        cx: &mut Cx2d,
+        walk: Walk,
+        align: Align,
+        wrap: bool,
+        text: &str,
+        restyle: Option<&dyn Fn(&LaidoutText) -> Option<LaidoutText>>,
+    ) -> (Rect, Rc<LaidoutText>) {
+        let walk = cx.resolve_walk(walk, ResolveAt::BeforeBegin);
+        let mut max_width_in_lpxs = self.max_layout_width_for_walk(cx, walk);
         if max_width_in_lpxs.is_none()
             && (self.text_overflow == TextOverflow::Ellipsis || self.max_lines > 0)
         {
-            if let crate::turtle::Size::Fit {
-                max: Some(max_bound),
-                ..
-            } = walk.width
-            {
-                if let Some(resolved) = max_bound.eval_width(cx) {
-                    let padding = cx.turtle().padding();
-                    max_width_in_lpxs =
-                        Some((resolved - padding.left - padding.right).max(0.0) as f32);
-                }
-            }
+            let ellipsis_width_in_lpxs = (self.text_overflow == TextOverflow::Ellipsis).then(|| {
+                self.layout(cx, 0.0, 0.0, None, false, Align::default(), "…")
+                    .size_in_lpxs
+                    .width
+            });
+            max_width_in_lpxs =
+                self.fit_layout_width_for_walk(cx, walk, ellipsis_width_in_lpxs);
         }
-
-        let wrap = matches!(cx.turtle().layout().flow, Flow::Right { wrap: true, .. });
-
-        let text = self.layout(cx, 0.0, 0.0, max_width_in_lpxs, wrap, align, text);
-        self.draw_walk_laidout(cx, walk, &text)
+        let laid = self.layout(cx, 0.0, 0.0, max_width_in_lpxs, wrap, align, text);
+        let laid = match restyle {
+            Some(restyle) => restyle(&laid).map(Rc::new).unwrap_or(laid),
+            None => laid,
+        };
+        let rect = self.draw_walk_laidout(cx, walk, &laid);
+        (rect, laid)
     }
 
     fn max_layout_width_for_walk(&self, cx: &mut Cx2d, walk: Walk) -> Option<f32> {
-        let width = cx.turtle().max_width(walk).or_else(|| {
-            let turtle_rect = cx.turtle().inner_rect();
-            (!turtle_rect.size.x.is_nan()).then_some(turtle_rect.size.x)
-        })?;
+        let width = cx
+            .turtle()
+            .max_width(walk)
+            .or_else(|| {
+                let turtle_rect = cx.turtle().inner_rect();
+                (!turtle_rect.size.x.is_nan()).then_some(turtle_rect.size.x)
+            })?;
 
         Some((width.max(0.0) as f32) / self.font_scale.max(0.0001))
+    }
+
+    fn fit_layout_width_for_walk(
+        &self,
+        cx: &Cx2d,
+        walk: Walk,
+        ellipsis_width_in_lpxs: Option<f32>,
+    ) -> Option<f32> {
+        if !walk.width.is_fit() {
+            return None;
+        }
+        let resolved = cx
+            .walk_max_width(walk)
+            .or_else(|| cx.current_turtle_max_width())?;
+        let padding = cx.turtle().padding();
+        let available_in_lpxs = ((resolved - padding.left - padding.right).max(0.0) as f32)
+            / self.font_scale.max(0.0001);
+        // A bound too narrow for even the truncation ellipsis is no bound at
+        // all. This lets an enclosing wrapped flow relocate or hide the run.
+        if ellipsis_width_in_lpxs.is_some_and(|ellipsis| available_in_lpxs < ellipsis) {
+            None
+        } else {
+            Some(available_in_lpxs)
+        }
+    }
+
+    /// Record this draw for a UI check (only called while one is collecting).
+    fn note_text_run(&self, cx: &mut Cx2d, origin_in_lpxs: Point<f32>, text: &LaidoutText) {
+        let Some(row) = text.rows.first() else { return };
+        let Some(glyph) = row.glyphs.first() else { return };
+        let scale = self.font_scale;
+        let rect = rect(
+            origin_in_lpxs.x as f64,
+            origin_in_lpxs.y as f64,
+            (text.size_in_lpxs.width * scale) as f64,
+            (text.size_in_lpxs.height * scale) as f64,
+        );
+        let run = crate::cx_2d::TextRun {
+            owner: 0,
+            rect,
+            font_size: glyph.font_size_in_lpxs * scale,
+            cap_height: row.cap_height_in_lpxs * scale,
+            truncated: text.is_truncated,
+            color: [self.color.x, self.color.y, self.color.z, self.color.w],
+            area: Area::Empty,
+            declared_empty: false,
+        };
+        if let Some(sink) = cx.text_runs.as_mut() {
+            sink.runs.push(crate::cx_2d::TextRun { owner: sink.owner, ..run });
+        }
     }
 
     pub fn draw_walk_laidout(
@@ -2192,6 +981,7 @@ impl DrawText {
         use crate::text::geom::{Point, Size};
         use crate::turtle;
 
+        let walk = cx.resolve_walk(walk, ResolveAt::BeforeBegin);
         let size_in_lpxs = laidout_text.size_in_lpxs * self.font_scale;
         let max_size_in_lpxs = Size::new(
             cx.turtle()
@@ -2201,9 +991,25 @@ impl DrawText {
                 .max_height(walk)
                 .map_or(size_in_lpxs.height, |max_height| max_height as f32),
         );
+        // The ink shift moves the glyphs inside the box the walk takes, so the box,
+        // and every layout decision made from it (this call's return value included),
+        // stays exactly where it was.
+        let ink_shift_in_lpxs = if self.ink_centered {
+            laidout_text.ink_center_offset_in_lpxs() * self.font_scale
+        } else {
+            0.0
+        };
+        // The first row's baseline as drawn: its ascender, the ink shift and the
+        // glyph shift (which scales the unscaled glyph size, as `draw_glyph` does).
+        let shift_y_in_lpxs = laidout_text
+            .rows
+            .first()
+            .and_then(|row| row.glyphs.first())
+            .map_or(0.0, |glyph| glyph.font_size_in_lpxs * self.temp_y_shift);
+        let measured_baseline = laidout_text.rows.first().map(|row| {
+            row.origin_in_lpxs.y * self.font_scale + ink_shift_in_lpxs + shift_y_in_lpxs
+        });
         let turtle_rect = cx.walk_turtle(Walk {
-            abs_pos: walk.abs_pos,
-            margin: walk.margin,
             width: turtle::Size::Fixed(max_size_in_lpxs.width as f64),
             height: turtle::Size::Fixed(max_size_in_lpxs.height as f64),
             metrics: Metrics {
@@ -2211,6 +1017,11 @@ impl DrawText {
                 line_gap: 0.0,
                 line_scale: 1.0,
             },
+            baseline: match walk.baseline {
+                Baseline::Auto => measured_baseline.map_or(Baseline::Auto, Baseline::At),
+                declared => declared,
+            },
+            ..walk
         });
 
         if self.debug {
@@ -2220,7 +1031,21 @@ impl DrawText {
         }
 
         let origin_in_lpxs = Point::new(turtle_rect.pos.x as f32, turtle_rect.pos.y as f32);
-        self.draw_text(cx, origin_in_lpxs, laidout_text);
+        let runs_before = cx.text_runs.as_ref().map(|sink| sink.runs.len());
+        let declared_empty = turtle_rect.size.x <= 0.0 || turtle_rect.size.y <= 0.0;
+        self.draw_text(
+            cx,
+            Point::new(origin_in_lpxs.x, origin_in_lpxs.y + ink_shift_in_lpxs),
+            laidout_text,
+        );
+        if let Some(before) = runs_before {
+            // The run just recorded is the walk's; its area is the draw's now.
+            let area = self.draw_vars.area;
+            if let Some(run) = cx.text_runs.as_mut().and_then(|sink| sink.runs.get_mut(before)) {
+                run.area = area;
+                run.declared_empty = declared_empty;
+            }
+        }
 
         rect(
             origin_in_lpxs.x as f64,
@@ -2231,8 +1056,8 @@ impl DrawText {
     }
 
     /// Draws text within the current turtle flow, calling `f` for each laid-out row.
-    /// Returns `(row_count, is_truncated)`: the number of rows produced, and whether
-    /// the text was truncated (e.g., by `max_lines` / ellipsis).
+    /// Returns the laid out text, which also tells whether it was truncated (e.g., by
+    /// `max_lines` / ellipsis).
     ///
     /// When text wraps to multiple visual rows, each row is emitted as its own
     /// `FinishedWalk` with a single-row `outer_size.y`. Between rows,
@@ -2246,8 +1071,8 @@ impl DrawText {
         cx: &mut Cx2d,
         text_str: &str,
         mut f: impl FnMut(&mut Cx2d, Rect, f32),
-    ) -> (usize, bool) {
-        self.draw_walk_resumable_with_inner(cx, text_str, false, &mut f)
+    ) -> Rc<LaidoutText> {
+        self.draw_walk_resumable_with_inner(cx, text_str, None, false, &mut f)
     }
 
     /// Like [`Self::draw_walk_resumable_with`], but invokes the callback before
@@ -2257,40 +1082,73 @@ impl DrawText {
         cx: &mut Cx2d,
         text_str: &str,
         mut f: impl FnMut(&mut Cx2d, Rect, f32),
-    ) -> (usize, bool) {
-        self.draw_walk_resumable_with_inner(cx, text_str, true, &mut f)
+    ) -> Rc<LaidoutText> {
+        self.draw_walk_resumable_with_inner(cx, text_str, None, true, &mut f)
+    }
+
+    /// Like [`Self::draw_walk_resumable_with`], but draws `laidout_text` when [`Self::layout_resumable`]
+    /// laid out `text_str` already.
+    pub fn draw_laidout_resumable_with(
+        &mut self,
+        cx: &mut Cx2d,
+        text_str: &str,
+        laidout_text: Option<Rc<LaidoutText>>,
+        mut f: impl FnMut(&mut Cx2d, Rect, f32),
+    ) -> Rc<LaidoutText> {
+        self.draw_walk_resumable_with_inner(cx, text_str, laidout_text, false, &mut f)
+    }
+
+    /// Like [`Self::draw_walk_resumable_with_background`], but draws `laidout_text` when
+    /// [`Self::layout_resumable`] laid out `text_str` already.
+    pub fn draw_laidout_resumable_with_background(
+        &mut self,
+        cx: &mut Cx2d,
+        text_str: &str,
+        laidout_text: Option<Rc<LaidoutText>>,
+        mut f: impl FnMut(&mut Cx2d, Rect, f32),
+    ) -> Rc<LaidoutText> {
+        self.draw_walk_resumable_with_inner(cx, text_str, laidout_text, true, &mut f)
+    }
+
+    /// Lays out `text_str` where the turtle is, like [`Self::draw_walk_resumable_with`] does before drawing it.
+    pub fn layout_resumable(&self, cx: &mut Cx2d, text_str: &str) -> Rc<LaidoutText> {
+        // ── Layout parameters ──
+        let turtle_pos = cx.turtle().pos();
+        let turtle_rect = cx.turtle().inner_rect();
+        let first_row_indent_in_lpxs = turtle_pos.x as f32 - turtle_rect.pos.x as f32;
+        let row_height = self.resumable_first_row_min_spacing(cx);
+        let wrap = matches!(cx.turtle().layout().flow, Flow::Right { wrap: true, .. });
+
+        // ── Text layout ──
+        self.layout(
+            cx,
+            first_row_indent_in_lpxs,
+            row_height,
+            Self::get_max_width_in_lpxs(turtle_rect.size.x),
+            wrap,
+            self.layout_align,
+            text_str,
+        )
+    }
+
+    /// Returns how wide [`Self::layout_resumable`] lets rows be in a turtle `inner_width` wide.
+    pub fn get_max_width_in_lpxs(inner_width: f64) -> Option<f32> {
+        (!inner_width.is_nan()).then_some(inner_width as f32)
     }
 
     fn draw_walk_resumable_with_inner(
         &mut self,
         cx: &mut Cx2d,
         text_str: &str,
+        laidout_text: Option<Rc<LaidoutText>>,
         callback_before_text: bool,
         f: &mut impl FnMut(&mut Cx2d, Rect, f32),
-    ) -> (usize, bool) {
-        // ── Layout parameters ──
+    ) -> Rc<LaidoutText> {
         let turtle_pos = cx.turtle().pos();
         let turtle_rect = cx.turtle().inner_rect();
         let origin_in_lpxs = Point::new(turtle_rect.pos.x as f32, turtle_pos.y as f32);
-        let first_row_indent_in_lpxs = turtle_pos.x as f32 - origin_in_lpxs.x;
-        let row_height = cx.turtle().next_row_offset();
-        let max_width_in_lpxs = if !turtle_rect.size.x.is_nan() {
-            Some(turtle_rect.size.x as f32)
-        } else {
-            None
-        };
-        let wrap = matches!(cx.turtle().layout().flow, Flow::Right { wrap: true, .. });
-
-        // ── Text layout ──
-        let text = self.layout(
-            cx,
-            first_row_indent_in_lpxs,
-            row_height as f32,
-            max_width_in_lpxs,
-            wrap,
-            self.layout_align,
-            text_str,
-        );
+        let first_row_drop = self.first_row_anchor_drop(cx);
+        let text = laidout_text.unwrap_or_else(|| self.layout_resumable(cx, text_str));
 
         // ── Common computations ──
         let last_row = text.rows.last().unwrap();
@@ -2309,15 +1167,22 @@ impl DrawText {
             .and_then(|r| r.glyphs.first())
             .map(|g| g.font_size_in_lpxs * self.temp_y_shift)
             .unwrap_or(0.0);
+        // A run reports its line's baseline, not its own glyphs', so scaled and shifted
+        // runs keep their offsets from the line; a run outside a flow reports its own.
+        let (align_row_baseline, font_scale) = (self.align_row_baseline, self.font_scale);
+        let line_baseline = move |row: &LaidoutRow| -> f64 {
+            align_row_baseline.map_or(
+                (row.ascender_in_lpxs * font_scale + shift_y) as f64,
+                |baseline| (baseline * font_scale) as f64,
+            )
+        };
 
         // ── Decide whether to use per-row glyph batching ──
         // Per-row batching gives each visual row its own AlignEntry so that
         // finish_row alignment shifts apply independently per row. This
         // requires a fresh draw (no `many_instances` reuse buffer).
-        #[cfg(not(any(target_os = "linux", target_os = "windows")))]
-        let per_row = self.many_instances.is_none() && text.rows.len() > 1;
-        #[cfg(any(target_os = "linux", target_os = "windows"))]
-        let per_row = false;
+        let per_row = !self.draws_wrapped_run_as_single_walk() && text.rows.len() > 1;
+
 
         if per_row {
             // ── PER-ROW path ──
@@ -2329,6 +1194,7 @@ impl DrawText {
 
             self.update_draw_vars(cx);
             self.glyph_depth = self.draw_depth;
+            self.char_index = 0.0;
             let saved_extend_area = self.extend_area;
 
             for (row_idx, row) in text.rows.iter().enumerate() {
@@ -2386,11 +1252,8 @@ impl DrawText {
                 }
 
                 // Draw this row's glyphs as a separate aligned-instance batch.
-                if let Some(mut instances) = cx.begin_many_aligned_instances(&self.draw_vars) {
-                    #[cfg(not(any(target_os = "linux", target_os = "windows")))]
+                if let Some(mut instances) = cx.begin_many_aligned_instances(&mut self.draw_vars) {
                     self.draw_row(cx, row_origin, row, &mut instances.instances);
-                    #[cfg(any(target_os = "linux", target_os = "windows"))]
-                    let _ = (row_origin, row, &mut instances.instances);
                     self.finish_many_instances(cx, instances);
                 }
 
@@ -2403,7 +1266,9 @@ impl DrawText {
                 } else {
                     let turtle = cx.turtle_mut();
                     turtle.allocate_height(row_h);
-                    turtle.allocate_width((row.width_in_lpxs * self.font_scale) as f64);
+                    turtle.allocate_width(
+                        (row.width_without_hanging_in_lpxs() * self.font_scale) as f64,
+                    );
                 }
 
                 // Set wrap spacing from this row's line-spacing metrics.
@@ -2419,12 +1284,20 @@ impl DrawText {
 
                 // Emit a per-row FinishedWalk covering this row's glyphs +
                 // callback rect-areas.
-                cx.emit_turtle_walk(
+                cx.emit_turtle_walk_with_role(
                     Rect {
                         pos: dvec2(row_origin.x as f64, row_top_y),
-                        size: dvec2((row.width_in_lpxs * self.font_scale) as f64, row_h),
+                        size: dvec2(
+                            (row.width_without_hanging_in_lpxs() * self.font_scale) as f64,
+                            row_h,
+                        ),
                     },
                     row_als,
+                    Metrics::default(),
+                    self.align_row_height
+                        .map(|h| (h * self.font_scale) as f64),
+                    Some(line_baseline(row)),
+                    crate::turtle::RowAlignRole::Shiftable,
                 );
             }
 
@@ -2443,8 +1316,15 @@ impl DrawText {
                 cx.reserve_turtle_row_top(self.row_top_inset);
             }
             let inset_delta = (cx.turtle().pos().y - turtle_pos.y) as f32;
-            let origin_in_lpxs = origin_in_lpxs + Size::new(0.0, inset_delta);
-            let new_turtle_pos = new_turtle_pos + dvec2(0.0, inset_delta as f64);
+            // A wrapped run's rows share one batch, so the whole run drops to center its first
+            // row on taller content before it. The layout already pulled the later rows up by it.
+            let run_drop = if text.rows.len() > 1 { first_row_drop } else { 0.0 };
+            let row_top_in_lpxs = origin_in_lpxs.y as f64 + inset_delta as f64;
+            let origin_in_lpxs = Point::new(
+                origin_in_lpxs.x,
+                origin_in_lpxs.y + inset_delta + run_drop as f32,
+            );
+            let new_turtle_pos = new_turtle_pos + dvec2(0.0, inset_delta as f64 + run_drop);
             let align_list_start = cx.align_list_len();
             if callback_before_text {
                 for (row_index, row) in text.rows.iter().enumerate() {
@@ -2495,16 +1375,6 @@ impl DrawText {
                 }
             }
 
-            let turtle = cx.turtle_mut();
-            turtle.move_to(dvec2(origin_in_lpxs.x as f64, origin_in_lpxs.y as f64));
-            turtle.allocate_width(used_size_in_lpxs.width as f64);
-            turtle.allocate_height(used_size_in_lpxs.height as f64);
-            turtle.move_to(new_turtle_pos);
-            turtle.set_wrap_spacing(
-                (last_row.ascender_in_lpxs * last_row.line_spacing_scale
-                    - last_row.ascender_in_lpxs) as f64,
-            );
-
             if !callback_before_text {
                 for (row_index, row) in text.rows.iter().enumerate() {
                     let (sx, ex) = row_span_x_bounds_in_lpxs(
@@ -2530,19 +1400,190 @@ impl DrawText {
                 }
             }
 
-            cx.emit_turtle_walk(
-                Rect {
-                    pos: new_turtle_pos,
-                    size: dvec2(
-                        used_size_in_lpxs.width as f64,
-                        used_size_in_lpxs.height as f64,
-                    ),
-                },
-                align_list_start,
-            );
+            let wrap_spacing = (last_row.ascender_in_lpxs * last_row.line_spacing_scale
+                - last_row.ascender_in_lpxs) as f64;
+
+            if text.rows.len() == 1 {
+                let turtle = cx.turtle_mut();
+                turtle.move_to(dvec2(origin_in_lpxs.x as f64, origin_in_lpxs.y as f64));
+                turtle.allocate_width(used_size_in_lpxs.width as f64);
+                turtle.allocate_height(used_size_in_lpxs.height as f64);
+                turtle.move_to(new_turtle_pos);
+                turtle.set_wrap_spacing(wrap_spacing);
+
+                cx.emit_turtle_walk_with_role(
+                    Rect {
+                        pos: new_turtle_pos,
+                        size: dvec2(
+                            used_size_in_lpxs.width as f64,
+                            used_size_in_lpxs.height as f64,
+                        ),
+                    },
+                    align_list_start,
+                    Metrics::default(),
+                    self.align_row_height.map(|h| (h * self.font_scale) as f64),
+                    Some(line_baseline(last_row)),
+                    crate::turtle::RowAlignRole::Shiftable,
+                );
+            } else {
+                // The turtle's row bookkeeping must see this run's internal
+                // row boundaries: RowAlign shifts and row heights are computed
+                // per turtle row when `finish_row` runs, and without a boundary
+                // here every walk since the previous one — including content
+                // that sits on an earlier visual row — is aligned against the
+                // final row's height. Only the finished-walk and row
+                // bookkeeping is per-row; the glyphs stay in one instance
+                // batch, so no per-row shifting of this run's own rows is
+                // possible and its walks carry ranges accordingly.
+                let fs = self.font_scale as f64;
+                let row_top = |row: &crate::text::layouter::LaidoutRow| {
+                    origin_in_lpxs.y as f64
+                        + (row.origin_in_lpxs.y - row.ascender_in_lpxs) as f64 * fs
+                };
+                let row_height = |row: &crate::text::layouter::LaidoutRow| {
+                    (row.ascender_in_lpxs - row.descender_in_lpxs) as f64 * fs
+                };
+
+
+                let first_row = &text.rows[0];
+                let turtle = cx.turtle_mut();
+                turtle.move_to(dvec2(origin_in_lpxs.x as f64, row_top_in_lpxs));
+                turtle.allocate_width(used_size_in_lpxs.width as f64);
+                turtle.allocate_height(run_drop + row_height(first_row));
+
+                // The first row's walk owns every align entry this run emitted
+                // and is immovable — shifting it would displace the later
+                // rows' glyphs, which share its instance batch. When the first
+                // row holds visible text it anchors its row's center line, so
+                // a taller inline item beside it centers on the text; when it
+                // holds nothing visible — no glyphs, or only whitespace (a
+                // continuation that wrapped immediately, often with a single
+                // leading space fitting the line's slack) — the walk is inert,
+                // so the row of preceding content keeps its normal alignment
+                // instead of anchoring to an invisible line.
+                let first_row_role = if first_row.text.trim().is_empty() {
+                    crate::turtle::RowAlignRole::Fixed
+                } else {
+                    crate::turtle::RowAlignRole::Anchor
+                };
+                cx.emit_turtle_walk_with_role(
+                    Rect {
+                        pos: dvec2(origin_in_lpxs.x as f64, row_top_in_lpxs),
+                        size: dvec2(
+                            (first_row.width_without_hanging_in_lpxs() * self.font_scale) as f64,
+                            run_drop + row_height(first_row),
+                        ),
+                    },
+                    align_list_start,
+                    Metrics::default(),
+                    // Padding the centering height by the drop on both sides keeps the row's
+                    // center on the dropped text's center.
+                    self.align_row_height
+                        .map(|h| (h * self.font_scale) as f64 + 2.0 * run_drop),
+                    Some(run_drop + line_baseline(first_row)),
+                    first_row_role,
+                );
+
+                for row in &text.rows[1..] {
+                    // Finishing a row can forgive part of its height, so rather than trusting
+                    // the advance we put the turtle right on this row's glyphs, which can't move.
+                    cx.turtle_new_line();
+                    let x = cx.turtle().pos().x;
+                    cx.turtle_mut().move_to(dvec2(x, row_top(row)));
+                    cx.turtle_mut().allocate_height(row_height(row));
+                }
+
+                let turtle = cx.turtle_mut();
+                turtle.move_to(new_turtle_pos);
+                turtle.set_wrap_spacing(wrap_spacing);
+
+                // The last row's walk carries an empty align range: this run's
+                // glyphs live in the first row's walk and must not be shifted
+                // again when the last row finishes. Because those glyphs can
+                // never move, the walk anchors the row's center line — a
+                // taller item that joins this row (an inline pill) centers on
+                // the text instead of dragging the row's center below it.
+                let empty_range = cx.align_list_len();
+                cx.emit_turtle_walk_with_role(
+                    Rect {
+                        pos: new_turtle_pos,
+                        size: dvec2(
+                            (last_row.width_without_hanging_in_lpxs() * self.font_scale) as f64,
+                            row_height(last_row),
+                        ),
+                    },
+                    empty_range,
+                    Metrics::default(),
+                    // Center on the line's height like the first row does, so a scaled
+                    // run (code, sub/superscript) doesn't drag the row's center line.
+                    self.align_row_height
+                        .map(|h| (h * self.font_scale) as f64)
+                        .or(Some(row_height(last_row))),
+                    Some(line_baseline(last_row)),
+                    crate::turtle::RowAlignRole::Anchor,
+                );
+            }
         }
 
-        (text.rows.len(), text.is_truncated)
+        text
+    }
+
+    /// The floor a resumable run passes to the layouter under Center or Baseline wrapping: how
+    /// far the current row reaches below the run's first-row top (`font_scale` divided out), so
+    /// its second row clears taller inline content. Every layout of a run must pass this value.
+    pub fn resumable_first_row_min_spacing(&self, cx: &Cx2d) -> f32 {
+        match cx.turtle().layout().flow {
+            Flow::Right {
+                wrap: true,
+                row_align: crate::turtle::RowAlign::Center,
+                ..
+            } => {
+                // The per-row path finishes this run's first row like any other: the row is as
+                // tall as its tallest item and the text centers on it, so the floor is the row's
+                // box measured from the centered text's top; the layouter adds the wrap gap.
+                let row_height = cx.turtle().row_height();
+                let text_row_height = self
+                    .align_row_height
+                    .map(|h| (h * self.font_scale) as f64)
+                    .unwrap_or(row_height);
+                let centering = ((row_height - text_row_height) * 0.5).max(0.0);
+                ((row_height - centering) / self.font_scale.max(0.0001) as f64) as f32
+            }
+            Flow::Right {
+                wrap: true,
+                row_align: crate::turtle::RowAlign::Baseline,
+                ..
+            } => {
+                // The per-row path seats this run's first row on the row's line, so the next
+                // row must clear whatever hangs deepest below that line.
+                let Some(baseline) = self.align_row_baseline else {
+                    return 0.0;
+                };
+                let fs = self.font_scale.max(0.0001) as f64;
+                ((baseline as f64 * fs + cx.row_baseline_descent()) / fs) as f32
+            }
+            _ => 0.0,
+        }
+    }
+
+    /// Whether a wrapped run draws as one immovable batch. The per-row path (macOS, iOS,
+    /// Android, web) aligns each row on its own and needs a fresh draw.
+    fn draws_wrapped_run_as_single_walk(&self) -> bool {
+        self.many_instances.is_some()
+    }
+
+    /// How far a single-walk run's first row must sit below the turtle row's top so that
+    /// taller content before it on the row can align to it (see `Cx2d::row_anchor_drop`).
+    fn first_row_anchor_drop(&self, cx: &Cx2d) -> f64 {
+        if !self.draws_wrapped_run_as_single_walk() {
+            return 0.0;
+        }
+        self.align_row_height.map_or(0.0, |height| {
+            cx.row_anchor_drop(
+                (height * self.font_scale) as f64,
+                self.align_row_baseline.map(|baseline| (baseline * self.font_scale) as f64),
+            )
+        })
     }
 
     #[allow(clippy::too_many_arguments)]
@@ -2556,11 +1597,106 @@ impl DrawText {
         align: Align,
         text: &str,
     ) -> Rc<LaidoutText> {
-        self.text_style.font_family.ensure_fonts_loaded(cx);
+        let (fonts, pending_emoji) = self.text_style.font_family.ensure_fonts_for_text(cx, text);
+        let laidout = self.layout_loaded(
+            cx,
+            first_row_indent_in_lpxs,
+            first_row_min_line_spacing_below_in_lpxs,
+            max_width_in_lpxs,
+            wrap,
+            align,
+            text,
+        );
+        let has_missing_glyph = |laidout: &LaidoutText| laidout.has_missing_glyph;
+        if !has_missing_glyph(&laidout) {
+            return laidout;
+        }
+        let relayout = |cx: &mut Cx| {
+            self.layout_loaded(
+                cx,
+                first_row_indent_in_lpxs,
+                first_row_min_line_spacing_below_in_lpxs,
+                max_width_in_lpxs,
+                wrap,
+                align,
+                text,
+            )
+        };
+        let mut laidout = laidout;
+        // A glyph the family's own faces miss comes from, in the order the
+        // font set says: the family's lazy bundled CJK or emoji face (read
+        // here, a memory map), and the OS's own font for that script
+        // (Devanagari, Arabic, Thai, ... in a Latin theme; with a `System`
+        // set also CJK and emoji, before the bundled faces). Laid out again
+        // at once, the text shows the real glyph on this very frame.
+        let system_first = cx.font_set().prefers_system_fonts();
+        // Under a `System` set the OS is asked first: while its font index is
+        // still being built (Linux, started with the fonts, some ms) the
+        // glyph waits for it instead of opening a bundled face it may not need.
+        if system_first && !fonts.borrow_mut().system_index_ready() {
+            return laidout;
+        }
+        for system in [system_first, !system_first] {
+            let started = Cx::time_now();
+            let found = if system {
+                // An asynchronous emoji resource will redraw when it arrives. Other
+                // scripts in the same layout can use the OS immediately.
+                let other;
+                let system_text = if pending_emoji {
+                    other = text.graphemes(true).filter(|g| !needs_emoji_presentation(g)).collect::<String>();
+                    &other
+                } else {
+                    text
+                };
+                fonts.borrow_mut().request_system_fallback(self.text_style.font_family_id(), system_text)
+            } else {
+                // Only what is still missing: an emoji the OS already drew
+                // does not bring in the bundled emoji face.
+                let missing: String = laidout
+                    .rows
+                    .iter()
+                    .flat_map(|row| {
+                        row.glyphs
+                            .iter()
+                            .filter(|glyph| glyph.id == 0)
+                            .filter_map(|glyph| row.text.get(glyph.cluster..).and_then(|rest| rest.chars().next()))
+                    })
+                    .collect();
+                self.text_style.font_family.request_lazy_fonts_for_glyph_miss(cx, &missing)
+            };
+            if !found {
+                continue;
+            }
+            laidout = relayout(cx);
+            if !system {
+                log!(
+                    "lazy font face loaded and text laid out again in {:.2} ms",
+                    (Cx::time_now() - started) * 1000.0
+                );
+            }
+            cx.redraw_all();
+            if !has_missing_glyph(&laidout) {
+                break;
+            }
+        }
+        laidout
+    }
+
+    #[allow(clippy::too_many_arguments)]
+    fn layout_loaded(
+        &self,
+        cx: &mut Cx,
+        first_row_indent_in_lpxs: f32,
+        first_row_min_line_spacing_below_in_lpxs: f32,
+        max_width_in_lpxs: Option<f32>,
+        wrap: bool,
+        align: Align,
+        text: &str,
+    ) -> Rc<LaidoutText> {
         let fonts = cx.get_global::<Rc<RefCell<Fonts>>>().clone();
         let mut fonts = fonts.borrow_mut();
 
-        fonts.get_or_layout(BorrowedLayoutParams {
+        let laidout = fonts.get_or_layout(BorrowedLayoutParams {
             text,
             style: Style {
                 font_family_id: self.text_style.font_family.to_font_family_id(),
@@ -2577,186 +1713,28 @@ impl DrawText {
                 letter_spacing: self.text_style.letter_spacing,
                 word_spacing: self.text_style.word_spacing,
                 justify: self.text_style.justify,
+                flow_wrap_spacing_in_lpxs: self.flow_wrap_spacing_in_lpxs,
                 max_rows: if self.max_lines > 0 {
                     Some(self.max_lines)
                 } else {
                     None
                 },
                 ellipsis: self.text_overflow == TextOverflow::Ellipsis,
+                line_break_before: self.line_break_before,
+                line_break_after: self.line_break_after,
+                trailing_glue_width_in_lpxs: self.trailing_glue_width_in_lpxs,
+                is_start_reserved: self.is_start_reserved,
+                following_room_in_lpxs: self.following_room_in_lpxs,
             },
-        })
+        });
+        drop(fonts);
+        laidout
     }
 
     fn draw_text(&mut self, cx: &mut Cx2d, origin_in_lpxs: Point<f32>, text: &LaidoutText) {
-        #[cfg(any(target_os = "linux", target_os = "windows"))]
-        {
-            self.update_draw_vars(cx);
-            self.glyph_depth = self.draw_depth;
-            let use_slug_this_frame = self.slug_run_is_ready(cx, text);
-            let slug_area_was_empty = self
-                .slug_draw
-                .as_ref()
-                .map(|slug_draw| slug_draw.draw_vars.area.is_empty())
-                .unwrap_or(true);
-            let shadow_slug_this_frame = use_slug_this_frame && slug_area_was_empty;
-
-            // If the caller opened an outer raster batch via
-            // DrawText::begin_many_instances, adopt it here. A nested
-            // cx.begin_many_aligned_instances on the same draw_item would
-            // otherwise panic, because the outer open already swapped the
-            // draw_item's `instances` Vec into its ManyInstances.
-            let mut raster_instances = self.many_instances.take();
-            let mut raster_instances_is_outer = raster_instances.is_some();
-            let mut drew_raster_this_frame = false;
-            let mut drew_slug_this_frame = false;
-
-            for row in &text.rows {
-                let row_origin = origin_in_lpxs + Size::from(row.origin_in_lpxs) * self.font_scale;
-                for glyph in &row.glyphs {
-                    use crate::text::geom::Point;
-
-                    let glyph_origin = Point::new(
-                        row_origin.x
-                            + glyph.origin_in_lpxs.x * self.font_scale
-                            + glyph.offset_in_lpxs() * self.font_scale,
-                        row_origin.y + glyph.origin_in_lpxs.y * self.font_scale,
-                    );
-                    if !use_slug_this_frame {
-                        if raster_instances.is_none() {
-                            raster_instances = cx.begin_many_aligned_instances(&self.draw_vars);
-                            raster_instances_is_outer = false;
-                        }
-                        if let Some(instances) = raster_instances.as_mut() {
-                            drew_raster_this_frame |= self.draw_slug_raster_fallback_glyph(
-                                cx,
-                                glyph_origin,
-                                glyph,
-                                &mut instances.instances,
-                            );
-                        }
-                        continue;
-                    }
-                    match self.resolve_glyph(cx, glyph) {
-                        Some(ResolvedGlyph::Slug(slug_glyph)) => {
-                            let mut drew_slug = false;
-                            let mut needs_raster_fallback = shadow_slug_this_frame;
-                            if self.ensure_slug_draw(cx) {
-                                if let Some(instances) = raster_instances.take() {
-                                    self.finish_many_instances(cx, instances);
-                                    raster_instances_is_outer = false;
-                                }
-                                self.sync_slug_draw_state(cx);
-                                if let Some(mut slug_draw) = self.slug_draw.take() {
-                                    if slug_draw.begin_many_instances(
-                                        cx,
-                                        if shadow_slug_this_frame { 0.0 } else { 1.0 },
-                                    ) {
-                                        slug_draw.draw_slug_glyph(
-                                            cx,
-                                            self,
-                                            glyph_origin,
-                                            glyph.font_size_in_lpxs,
-                                            glyph.color,
-                                            slug_glyph,
-                                        );
-                                        self.glyph_depth += 0.000001;
-                                        self.char_index += 1.0;
-                                        drew_slug = true;
-                                        drew_slug_this_frame = true;
-                                    }
-                                    self.slug_draw = Some(slug_draw);
-                                }
-                            }
-                            if !drew_slug {
-                                needs_raster_fallback = true;
-                                cx.redraw_all();
-                            }
-                            if needs_raster_fallback {
-                                if raster_instances.is_none() {
-                                    raster_instances =
-                                        cx.begin_many_aligned_instances(&self.draw_vars);
-                                    raster_instances_is_outer = false;
-                                }
-                                if let Some(instances) = raster_instances.as_mut() {
-                                    drew_raster_this_frame |= self.draw_slug_raster_fallback_glyph(
-                                        cx,
-                                        glyph_origin,
-                                        glyph,
-                                        &mut instances.instances,
-                                    );
-                                }
-                            }
-                        }
-                        Some(ResolvedGlyph::Raster(rasterized_glyph)) => {
-                            if let Some(mut slug_draw) = self.slug_draw.take() {
-                                if slug_draw.has_open_batch() {
-                                    slug_draw.end_many_instances(cx, self.extend_area);
-                                }
-                                self.slug_draw = Some(slug_draw);
-                            }
-
-                            if raster_instances.is_none() {
-                                raster_instances = cx.begin_many_aligned_instances(&self.draw_vars);
-                                raster_instances_is_outer = false;
-                            }
-                            let Some(instances) = raster_instances.as_mut() else {
-                                continue;
-                            };
-                            self.draw_rasterized_glyph(
-                                glyph_origin,
-                                glyph.font_size_in_lpxs,
-                                glyph.color,
-                                rasterized_glyph,
-                                &mut instances.instances,
-                            );
-                            drew_raster_this_frame = true;
-                        }
-                        None => {}
-                    }
-                }
-
-                self.draw_debug_row_guides(cx, row_origin, row);
-            }
-
-            if shadow_slug_this_frame && drew_slug_this_frame {
-                cx.redraw_all();
-            }
-
-            self.flush_slug_textures_if_allowed(cx);
-            if let Some(instances) = raster_instances.take() {
-                if raster_instances_is_outer {
-                    // Hand the outer batch back so the caller's eventual
-                    // end_many_instances can finalize it.
-                    self.many_instances = Some(instances);
-                } else {
-                    self.finish_many_instances(cx, instances);
-                }
-            }
-            if let Some(mut slug_draw) = self.slug_draw.take() {
-                if slug_draw.has_open_batch() {
-                    slug_draw.end_many_instances(cx, self.extend_area);
-                }
-                if !drew_slug_this_frame {
-                    let old_area = slug_draw.draw_vars.area;
-                    if area_holds_stale_content(&old_area, cx.cx) {
-                        cx.cx.redraw_area_in_draw(old_area);
-                        slug_draw.draw_vars.area = cx.update_area_refs(old_area, Area::Empty);
-                    }
-                }
-                self.slug_draw = Some(slug_draw);
-            }
-            // Don't clobber the outer batch's area if we've handed it back.
-            if !drew_raster_this_frame && self.many_instances.is_none() {
-                let old_area = self.draw_vars.area;
-                if area_holds_stale_content(&old_area, cx.cx) {
-                    cx.cx.redraw_area_in_draw(old_area);
-                    self.draw_vars.area = cx.update_area_refs(old_area, Area::Empty);
-                }
-            }
-            return;
+        if cx.text_runs.is_some() {
+            self.note_text_run(cx, origin_in_lpxs, text);
         }
-
-        #[cfg(not(any(target_os = "linux", target_os = "windows")))]
         {
             self.update_draw_vars(cx);
             if let Some(mut instances) = self.many_instances.take() {
@@ -2770,12 +1748,14 @@ impl DrawText {
                     );
                 }
                 self.many_instances = Some(instances);
+                note_glyph_uses(cx);
                 return;
             }
-            let Some(mut instances) = cx.begin_many_aligned_instances(&self.draw_vars) else {
+            let Some(mut instances) = cx.begin_many_aligned_instances(&mut self.draw_vars) else {
                 return;
             };
             self.glyph_depth = self.draw_depth;
+            self.char_index = 0.0;
             for row in &text.rows {
                 self.draw_row(
                     cx,
@@ -2786,23 +1766,17 @@ impl DrawText {
             }
             self.flush_slug_textures_if_allowed(cx);
             self.finish_many_instances(cx, instances);
+            note_glyph_uses(cx);
         }
     }
 
     fn flush_slug_textures_if_allowed(&mut self, cx: &mut Cx2d) {
-        #[cfg(any(target_os = "linux", target_os = "windows"))]
-        let _ = cx;
-        #[cfg(any(target_os = "linux", target_os = "windows"))]
-        return;
-        #[cfg(not(any(target_os = "linux", target_os = "windows")))]
         if self.slug_flush_defer_depth != 0 {
             return;
         }
-        #[cfg(not(any(target_os = "linux", target_os = "windows")))]
         self.flush_slug_textures_if_needed(cx);
     }
 
-    #[cfg(not(any(target_os = "linux", target_os = "windows")))]
     fn flush_slug_textures_if_needed(&mut self, cx: &mut Cx2d) {
         if self.pending_slug_flush_generation == 0 {
             return;
@@ -2828,29 +1802,23 @@ impl DrawText {
         }
     }
 
-    fn update_draw_vars(&mut self, cx: &mut Cx2d) {
+    pub(crate) fn update_draw_vars(&mut self, cx: &mut Cx2d) {
         self.draw_vars.append_group_id = cx.draw_call_group_content().0;
         let fonts = cx.fonts.borrow();
         let rasterizer = fonts.rasterizer().borrow();
         let sdfer_settings = rasterizer.sdfer().settings();
+        self.draw_vars.fit_dyn_uniforms(2);
         self.draw_vars.dyn_uniforms[0] = sdfer_settings.radius;
         self.draw_vars.dyn_uniforms[1] = sdfer_settings.cutoff;
         self.draw_vars.texture_slots[0] = Some(fonts.grayscale_texture().clone());
         self.draw_vars.texture_slots[1] = Some(fonts.color_texture().clone());
         self.draw_vars.texture_slots[2] = Some(fonts.msdf_texture().clone());
-        #[cfg(not(any(target_os = "linux", target_os = "windows")))]
         {
             self.draw_vars.texture_slots[3] = Some(fonts.slug_curve_texture().clone());
             self.draw_vars.texture_slots[4] = Some(fonts.slug_band_texture().clone());
 
-            let pass_id = cx.pass_stack.last().unwrap().pass_id;
-            let draw_list_id = *cx.draw_list_stack.last().unwrap();
-            let pass_uniforms = cx.passes[pass_id].pass_uniforms.clone();
-            let view_transform = cx.draw_lists[draw_list_id]
-                .draw_list_uniforms
-                .view_transform;
-            let model_view = Mat4f::mul(&pass_uniforms.camera_view, &view_transform);
-            let slug_matrix = Mat4f::mul(&pass_uniforms.camera_projection, &model_view);
+            // The camera itself is read by the shader at render time
+            // (`slug_dilate`); only the viewport is the draw's.
             let viewport = cx.current_pass_size();
             let dpi_factor = cx.current_dpi_factor() as f32;
             let viewport_px = [
@@ -2858,12 +1826,6 @@ impl DrawText {
                 (viewport.y as f32 * dpi_factor).max(1.0),
             ];
 
-            self.draw_vars
-                .set_uniform(cx.cx, live_id!(slug_matrix_0), &mat4_row(&slug_matrix, 0));
-            self.draw_vars
-                .set_uniform(cx.cx, live_id!(slug_matrix_1), &mat4_row(&slug_matrix, 1));
-            self.draw_vars
-                .set_uniform(cx.cx, live_id!(slug_matrix_3), &mat4_row(&slug_matrix, 3));
             self.draw_vars
                 .set_uniform(cx.cx, live_id!(slug_viewport_px), &viewport_px);
         }
@@ -2915,14 +1877,18 @@ impl DrawText {
         cx.cx.debug.area(area, vec4(0.0, 0.0, 1.0, 1.0));
     }
 
-    #[cfg(not(any(target_os = "linux", target_os = "windows")))]
     fn draw_row(
         &mut self,
         cx: &mut Cx2d,
         origin_in_lpxs: Point<f32>,
         row: &LaidoutRow,
-        out_instances: &mut Vec<f32>,
+        out_instances: &mut RecordingBuffer,
     ) {
+        if cx.glyph_capture.is_some() {
+            self.draw_captured_row(cx, origin_in_lpxs, row, out_instances);
+            return;
+        }
+        let aa_pad_in_lpxs = (self.get_aa_pad_px(cx.cx) / cx.current_dpi_factor() as f32).max(0.0);
         let mut ink: Option<Rect> = None;
         for glyph in &row.glyphs {
             let prior_len = out_instances.len();
@@ -2930,6 +1896,7 @@ impl DrawText {
                 cx,
                 origin_in_lpxs + Size::from(glyph.origin_in_lpxs) * self.font_scale,
                 glyph,
+                aa_pad_in_lpxs,
                 out_instances,
             );
             if self.captured_ink_rows.is_some() && out_instances.len() > prior_len {
@@ -2962,59 +1929,80 @@ impl DrawText {
         self.draw_debug_row_guides(cx, origin_in_lpxs, row);
     }
 
-    fn resolve_glyph(&mut self, cx: &mut Cx2d, glyph: &LaidoutGlyph) -> Option<ResolvedGlyph> {
-        let font_size_in_dpxs = glyph.font_size_in_lpxs * cx.current_dpi_factor() as f32;
-        let glyph_prefers_raster_image = glyph
-            .font
-            .has_glyph_raster_image(glyph.id, font_size_in_dpxs);
-        if !glyph_prefers_raster_image && cx.fonts.borrow().should_use_slug_glyph(font_size_in_dpxs)
-        {
-            let slug_lookup = {
-                let mut fonts = cx.fonts.borrow_mut();
-                fonts.get_or_cache_slug_glyph(cx.cx.redraw_id, glyph.font.as_ref(), glyph.id)
-            };
-
-            match slug_lookup {
-                SlugGlyphCacheResult::Ready(slug_glyph) => {
-                    return Some(ResolvedGlyph::Slug(slug_glyph));
+    // Out of line, so `draw_row` stays the same small loop when no capture is on.
+    #[cold]
+    #[inline(never)]
+    fn draw_captured_row(
+        &mut self,
+        cx: &mut Cx2d,
+        origin_in_lpxs: Point<f32>,
+        row: &LaidoutRow,
+        out_instances: &mut RecordingBuffer,
+    ) {
+        let Some(mut capture) = cx.glyph_capture.take() else {
+            return;
+        };
+        let plain = capture.is_plain(self.draw_vars.draw_shader_id);
+        let recorded = capture.begin_row(
+            cx,
+            rect(
+                origin_in_lpxs.x as f64,
+                (origin_in_lpxs.y - row.ascender_in_lpxs * self.font_scale) as f64,
+                (row.width_in_lpxs * self.font_scale) as f64,
+                // The descender is negative: below the baseline.
+                ((row.ascender_in_lpxs - row.descender_in_lpxs) * self.font_scale) as f64,
+            ),
+            &row.text,
+            plain,
+        );
+        let aa_pad_in_lpxs = (self.get_aa_pad_px(cx.cx) / cx.current_dpi_factor() as f32).max(0.0);
+        for (group, text, _) in row.glyph_clusters() {
+            for glyph in group {
+                let origin = origin_in_lpxs + Size::from(glyph.origin_in_lpxs) * self.font_scale;
+                let (face, embeddable) = capture.face(&glyph.font);
+                let skipped = plain && embeddable;
+                let color = glyph.color.map_or(self.color, |color| {
+                    vec4(color.r as f32, color.g as f32, color.b as f32, color.a as f32) / 255.0
+                });
+                if let Some(row) = recorded {
+                    capture.push_glyph(row, CapturedGlyph {
+                        face,
+                        id: glyph.id,
+                        x: origin.x + glyph.offset_in_lpxs() * self.font_scale,
+                        baseline: origin.y + self.temp_y_shift * glyph.font_size_in_lpxs,
+                        size: glyph.font_size_in_lpxs * self.font_scale,
+                        color: [color.x, color.y, color.z, color.w],
+                        text: text.clone(),
+                        rtl: glyph.direction == Direction::Rtl,
+                        in_pixels: !skipped,
+                    });
                 }
-                #[cfg(any(target_os = "linux", target_os = "windows"))]
-                SlugGlyphCacheResult::NeedsUpload {
-                    generation,
-                    glyph: _,
-                } => {
-                    self.pending_slug_flush_generation =
-                        self.pending_slug_flush_generation.max(generation);
-                    cx.redraw_all();
+                if skipped {
+                    // A glyph's colour remains the draw's colour for subsequent glyphs.
+                    self.color = color;
+                } else {
+                    self.draw_glyph(cx, origin, glyph, aa_pad_in_lpxs, out_instances);
                 }
-                #[cfg(not(any(target_os = "linux", target_os = "windows")))]
-                SlugGlyphCacheResult::NeedsUpload {
-                    generation,
-                    glyph: slug_glyph,
-                } => {
-                    self.pending_slug_flush_generation =
-                        self.pending_slug_flush_generation.max(generation);
-                    return Some(ResolvedGlyph::Slug(slug_glyph));
-                }
-                SlugGlyphCacheResult::Deferred => {
-                    cx.redraw_all();
-                }
-                SlugGlyphCacheResult::Unavailable => {}
             }
         }
-
-        glyph
-            .rasterize(font_size_in_dpxs)
-            .map(ResolvedGlyph::Raster)
+        self.draw_debug_row_guides(cx, origin_in_lpxs, row);
+        cx.glyph_capture = Some(capture);
     }
 
-    #[cfg(not(any(target_os = "linux", target_os = "windows")))]
+    fn resolve_glyph(&mut self, cx: &mut Cx2d, glyph: &LaidoutGlyph) -> Option<PreparedGlyph> {
+        let font_size_in_dpxs = glyph.font_size_in_lpxs * cx.current_dpi_factor() as f32;
+        let (prepared, upload_generation) = prepare_glyph(cx, glyph, font_size_in_dpxs);
+        self.pending_slug_flush_generation = self.pending_slug_flush_generation.max(upload_generation);
+        prepared
+    }
+
     fn draw_glyph(
         &mut self,
         cx: &mut Cx2d,
         origin_in_lpxs: Point<f32>,
         glyph: &LaidoutGlyph,
-        output: &mut Vec<f32>,
+        aa_pad_in_lpxs: f32,
+        output: &mut RecordingBuffer,
     ) {
         use crate::text::geom::Point;
         let glyph_origin = Point::new(
@@ -3023,17 +2011,17 @@ impl DrawText {
         );
 
         match self.resolve_glyph(cx, glyph) {
-            Some(ResolvedGlyph::Slug(slug_glyph)) => {
+            Some(PreparedGlyph::Slug(slug_glyph)) => {
                 self.draw_slug_glyph(
-                    cx,
                     glyph_origin,
                     glyph.font_size_in_lpxs,
                     glyph.color,
                     slug_glyph,
+                    aa_pad_in_lpxs,
                     output,
                 );
             }
-            Some(ResolvedGlyph::Raster(rasterized_glyph)) => self.draw_rasterized_glyph(
+            Some(PreparedGlyph::Raster(rasterized_glyph)) => self.draw_rasterized_glyph(
                 glyph_origin,
                 glyph.font_size_in_lpxs,
                 glyph.color,
@@ -3044,15 +2032,14 @@ impl DrawText {
         }
     }
 
-    #[cfg(not(any(target_os = "linux", target_os = "windows")))]
     fn draw_slug_glyph(
         &mut self,
-        cx: &mut Cx2d,
         origin_in_lpxs: Point<f32>,
         font_size_in_lpxs: f32,
         color: Option<Color>,
         glyph: crate::text::slug_atlas::SlugGlyphInfo,
-        output: &mut Vec<f32>,
+        aa_pad_in_lpxs: f32,
+        output: &mut RecordingBuffer,
     ) {
         let bounds_in_lpxs = TextRect::new(
             Point::new(
@@ -3068,12 +2055,14 @@ impl DrawText {
             ),
         );
 
-        let pad = (self.get_aa_pad_px(cx.cx) / cx.current_dpi_factor() as f32).max(0.0);
-        self.rect_pos = vec2(bounds_in_lpxs.origin.x - pad, bounds_in_lpxs.origin.y - pad)
-            + vec2(0.0, self.temp_y_shift * font_size_in_lpxs);
+        self.rect_pos = vec2(
+            bounds_in_lpxs.origin.x - aa_pad_in_lpxs,
+            bounds_in_lpxs.origin.y - aa_pad_in_lpxs,
+        ) + vec2(0.0, self.temp_y_shift * font_size_in_lpxs);
+        self.baseline_y = origin_in_lpxs.y + self.temp_y_shift * font_size_in_lpxs - self.rect_pos.y;
         self.rect_size = vec2(
-            bounds_in_lpxs.size.width + pad * 2.0,
-            bounds_in_lpxs.size.height + pad * 2.0,
+            bounds_in_lpxs.size.width + aa_pad_in_lpxs * 2.0,
+            bounds_in_lpxs.size.height + aa_pad_in_lpxs * 2.0,
         );
         if let Some(color) = color {
             self.color = vec4(
@@ -3085,53 +2074,13 @@ impl DrawText {
         }
         self.texture_index = 3.0;
         self.atlas_plane = glyph.fill_flags as f32;
-        self.t_min = vec2(glyph.curve_offset as f32, glyph.curve_count as f32);
-        self.t_max = vec2(glyph.band_offset as f32, glyph.band_count as f32);
+        self.atlas_min = vec2(glyph.curve_offset as f32, glyph.curve_count as f32);
+        self.atlas_max = vec2(glyph.band_offset as f32, glyph.band_count as f32);
         let slice = self.draw_vars.as_slice();
 
         output.extend_from_slice(slice);
         self.glyph_depth += 0.000001;
         self.char_index += 1.0;
-    }
-
-    #[cfg(any(target_os = "linux", target_os = "windows"))]
-    fn draw_slug_raster_fallback_glyph(
-        &mut self,
-        cx: &mut Cx2d,
-        origin_in_lpxs: Point<f32>,
-        glyph: &LaidoutGlyph,
-        output: &mut Vec<f32>,
-    ) -> bool {
-        let font_size_in_dpxs = glyph.font_size_in_lpxs * cx.current_dpi_factor() as f32;
-        let should_use_slug = cx.fonts.borrow().should_use_slug_glyph(font_size_in_dpxs);
-        let fallback_dpxs_per_em = if should_use_slug && font_size_in_dpxs > 0.0 {
-            cx.fonts.borrow().max_rasterized_glyph_dpxs_per_em()
-        } else {
-            0.0
-        };
-        let rasterized_glyph = if should_use_slug {
-            let stable_dpxs_per_em = if fallback_dpxs_per_em > 0.0 {
-                fallback_dpxs_per_em.min(font_size_in_dpxs)
-            } else {
-                font_size_in_dpxs
-            };
-            glyph
-                .font
-                .rasterize_glyph_stable_fallback(glyph.id, stable_dpxs_per_em)
-        } else {
-            glyph.rasterize(font_size_in_dpxs)
-        };
-        let Some(rasterized_glyph) = rasterized_glyph else {
-            return false;
-        };
-        self.draw_rasterized_glyph(
-            origin_in_lpxs,
-            glyph.font_size_in_lpxs,
-            glyph.color,
-            rasterized_glyph,
-            output,
-        );
-        true
     }
 
     fn draw_rasterized_glyph(
@@ -3140,25 +2089,23 @@ impl DrawText {
         font_size_in_lpxs: f32,
         color: Option<Color>,
         glyph: RasterizedGlyph,
-        output: &mut Vec<f32>,
+        output: &mut RecordingBuffer,
     ) {
-        fn tex_coord(point: Point<usize>, size: Size<usize>) -> Point<f32> {
-            Point::new(
-                point.x as f32 / size.width as f32,
-                point.y as f32 / size.height as f32,
-            )
-        }
-
         let texture_index = match glyph.atlas_kind {
             AtlasKind::Grayscale => 0.0,
             AtlasKind::Color => 1.0,
             AtlasKind::Msdf => 2.0,
+            AtlasKind::Unresolved => -1.0,
         };
 
         let atlas_image_bounds = glyph.atlas_image_bounds;
-        let atlas_size = glyph.atlas_size;
-        let t_min = tex_coord(glyph.atlas_image_bounds.min(), atlas_size);
-        let t_max = tex_coord(glyph.atlas_image_bounds.max(), atlas_size);
+        let (atlas_min, atlas_max) = if glyph.atlas_kind == AtlasKind::Unresolved {
+            // The image bounds below still describe the full glyph; the shader samples only
+            // the reserved transparent texel, even before we know the host atlas dimensions.
+            (Point::new(0, 0), Point::new(0, 0))
+        } else {
+            (atlas_image_bounds.min(), atlas_image_bounds.max())
+        };
 
         let atlas_image_padding = glyph.atlas_image_padding;
         let atlas_image_size = atlas_image_bounds.size;
@@ -3180,6 +2127,7 @@ impl DrawText {
 
         self.rect_pos = vec2(bounds_in_lpxs.origin.x, bounds_in_lpxs.origin.y)
             + vec2(0.0, self.temp_y_shift * font_size_in_lpxs);
+        self.baseline_y = origin_in_lpxs.y + self.temp_y_shift * font_size_in_lpxs - self.rect_pos.y;
         self.rect_size = vec2(bounds_in_lpxs.size.width, bounds_in_lpxs.size.height);
         if let Some(color) = color {
             self.color = vec4(
@@ -3191,8 +2139,8 @@ impl DrawText {
         }
         self.texture_index = texture_index;
         self.atlas_plane = glyph.atlas_plane as f32;
-        self.t_min = vec2(t_min.x, t_min.y);
-        self.t_max = vec2(t_max.x, t_max.y);
+        self.atlas_min = vec2(atlas_min.x as f32, atlas_min.y as f32);
+        self.atlas_max = vec2(atlas_max.x as f32, atlas_max.y as f32);
         let slice = self.draw_vars.as_slice();
 
         output.extend_from_slice(slice);
@@ -3212,45 +2160,33 @@ impl DrawText {
     pub fn set_total_chars(&mut self, cx: &mut Cx, total: f32) {
         self.draw_vars
             .set_instance_on_area(cx, live_id!(total_chars), &[total]);
-        #[cfg(any(target_os = "linux", target_os = "windows"))]
-        if let Some(slug_draw) = self.slug_draw.as_mut() {
-            slug_draw
-                .draw_vars
-                .set_instance_on_area(cx, live_id!(total_chars), &[total]);
-        }
     }
 
+    /// What this text drew (hit-tests and widget queries read it).
+    pub fn area(&self) -> Area {
+        self.draw_vars.area
+    }
+
+    #[track_caller]
     pub fn redraw_areas(&self, cx: &mut Cx) {
         self.draw_vars.area.redraw(cx);
-        #[cfg(any(target_os = "linux", target_os = "windows"))]
-        if let Some(slug_draw) = self.slug_draw.as_ref() {
-            slug_draw.draw_vars.area.redraw(cx);
-        }
     }
 
+    #[track_caller]
     pub fn redraw(&self, cx: &mut Cx) {
         self.redraw_areas(cx);
     }
 
     pub fn new_draw_call(&mut self, cx: &mut Cx2d) {
         self.update_draw_vars(cx);
-        cx.new_draw_call(&self.draw_vars);
+        cx.new_draw_call(&mut self.draw_vars);
     }
 
-    pub fn append_to_draw_call(&self, cx: &mut Cx2d) {
-        cx.append_to_draw_call(&self.draw_vars);
+    pub fn append_to_draw_call(&mut self, cx: &mut Cx2d) {
+        cx.append_to_draw_call(&mut self.draw_vars);
     }
 
     pub fn get_aa_pad_px(&self, cx: &mut Cx) -> f32 {
-        #[cfg(any(target_os = "linux", target_os = "windows"))]
-        if let Some(slug_draw) = self.slug_draw.as_ref() {
-            let mut value = [0.0];
-            slug_draw
-                .draw_vars
-                .get_uniform(cx, live_id!(aa_pad_px), &mut value);
-            return value[0];
-        }
-
         let mut value = [0.0];
         self.draw_vars
             .get_uniform(cx, live_id!(aa_pad_px), &mut value);
@@ -3258,9 +2194,6 @@ impl DrawText {
     }
 }
 
-fn mat4_row(mat: &Mat4f, row: usize) -> [f32; 4] {
-    [mat.v[row], mat.v[row + 4], mat.v[row + 8], mat.v[row + 12]]
-}
 
 #[derive(Debug, Clone, Script, ScriptHook)]
 pub struct TextStyle {
@@ -3294,22 +2227,88 @@ pub struct FontMember {
     /// Positive values map to the OpenType `wght` axis. `0.0` keeps the font default.
     #[live(0.0)]
     pub weight: f32,
+    /// Any other variable-font axes, as `"wdth 125 slnt -8 GRAD 50"`
+    /// (four-letter tag, value; axes the font lacks are ignored).
+    #[live]
+    pub axes: String,
+    /// `1` = CJK and `2` = emoji. A glyph miss or explicit/default emoji
+    /// presentation requests a lazy face. Zero keeps the ordinary eager behavior.
+    #[live(0.0)]
+    pub lazy: f32,
+    /// An installed font by family name instead of a packaged `res`:
+    /// `FontMember{system: "Menlo"}`, `"Segoe UI"`, or `"system-ui"` for the
+    /// OS's own UI face. `weight` (CSS, 400 when 0) and `italic` pick the
+    /// face. Not installed, the member is left out and the family draws
+    /// with its other members.
+    #[live]
+    pub system: String,
+    #[live]
+    pub italic: bool,
 }
 
-#[derive(Debug, Clone, Script, PartialEq)]
+#[derive(Debug, Clone, Script)]
 pub struct FontFamily {
     #[rust]
     id: LiveId,
     #[rust]
-    members: Vec<FontMemberDef>,
+    members: Rc<[FontMemberDef]>,
+    #[rust]
+    diagnostic_role: Rc<str>,
+    #[rust]
+    diagnostic_set: Rc<str>,
+    /// The family, fonts generation and resource generation we last found all our fonts loaded for,
+    /// shared by every clone.
+    #[rust]
+    loaded_fonts_generation: Rc<Cell<Option<(FontFamilyId, u64, u64)>>>,
+}
+
+// `loaded_fonts_generation` is only a cache, so it never makes two families differ.
+impl PartialEq for FontFamily {
+    fn eq(&self, other: &Self) -> bool {
+        self.id == other.id
+            && self.members == other.members
+            && self.diagnostic_role == other.diagnostic_role
+            && self.diagnostic_set == other.diagnostic_set
+    }
 }
 
 #[derive(Debug, Clone, Default, PartialEq)]
 pub struct FontMemberDef {
-    handle: ScriptHandle,
+    // The family can outlive the script object it was read from. Keep its
+    // resource rooted until deferred loading and every later draw are done.
+    handle: Option<ScriptHandleRef>,
+    resource_path: String,
+    id: String,
     asc: f32,
     desc: f32,
     weight: f32,
+    /// Variable-axis values as (tag, value); `wght` rides in `weight`.
+    variations: Vec<(u32, f32)>,
+    lazy: Option<LazyFontFamily>,
+    /// An installed face by family name (`resource_path` is then
+    /// `system:<name>`, an id only).
+    system: Option<SystemFaceKey>,
+}
+
+/// Axis values from `"wdth 125 slnt -8"`: pairs of a tag of up to four
+/// characters (padded with spaces) and a number; malformed pairs are
+/// skipped.
+pub fn parse_font_axes(text: &str) -> Vec<(u32, f32)> {
+    let words: Vec<&str> = text.split_whitespace().collect();
+    words
+        .chunks(2)
+        .filter_map(|pair| {
+            let [tag, value] = pair else { return None };
+            let b = tag.as_bytes();
+            if b.is_empty() || b.len() > 4 {
+                return None;
+            }
+            let mut t = [b' '; 4];
+            t[..b.len()].copy_from_slice(b);
+            let v: f32 = value.parse().ok()?;
+            v.is_finite().then_some((u32::from_be_bytes(t), v))
+        })
+        .collect()
 }
 
 impl FontFamily {
@@ -3317,16 +2316,130 @@ impl FontFamily {
         (self.id.0).into()
     }
 
+    /// The first member's ascender adjustment (`asc`, in ems; negative
+    /// raises the glyphs): where the layout puts the baseline against the
+    /// font's own ascender, for drawing the same text another way (glyph
+    /// outlines) in the same place.
+    pub fn ascender_fudge_in_ems(&self) -> f32 {
+        self.members.first().map_or(0.0, |member| member.asc)
+    }
+
+    /// This family read at other variable-axis values: every member takes
+    /// `axes` (`(tag, value)`, e.g. `wdth` 125.0; a `wght` value is the
+    /// member's weight), on top of its own. A font without an axis ignores
+    /// it. The result is its own family (its own id and font cache), so a
+    /// caller animating an axis should step its values (whole units) and
+    /// keep the families it made.
+    pub fn with_axes(&self, axes: &[(u32, f32)]) -> FontFamily {
+        const WGHT: u32 = u32::from_be_bytes(*b"wght");
+        let mut out = self.clone();
+        // Its own family, so it keeps its own record of when its fonts were loaded.
+        out.loaded_fonts_generation = Default::default();
+        let mut members = out.members.to_vec();
+        for member in &mut members {
+            for &(tag, value) in axes {
+                if !value.is_finite() {
+                    continue;
+                }
+                if tag == WGHT {
+                    member.weight = value;
+                    continue;
+                }
+                match member.variations.iter_mut().find(|(t, _)| *t == tag) {
+                    Some(slot) => slot.1 = value,
+                    None => member.variations.push((tag, value)),
+                }
+            }
+            member.variations.sort_by_key(|(t, _)| *t);
+        }
+        out.id = family_id_of(&members);
+        out.members = members.into();
+        out
+    }
+
+    /// Stable logical member names in fallback order.
+    pub fn member_ids(&self) -> impl ExactSizeIterator<Item = &str> {
+        self.members.iter().map(|member| member.id.as_str())
+    }
+
     fn update_font_definitions(&self, cx: &mut Cx, fonts: &mut Fonts) {
         let mut font_ids = Vec::new();
+        let mut expected_member_count = 0;
+        let family_id = self.to_font_family_id();
 
-        for member in &self.members {
+        for member in self.members.iter() {
+            if let Some(lazy) = member.lazy {
+                if !fonts.lazy_font_is_requested(family_id, lazy) {
+                    continue;
+                }
+            }
             let font_id = font_member_font_id(member);
+            // A member whose resource this process can never read (a font
+            // the build's font set leaves out, an asset missing from the
+            // package) is out of the family for good. Counted, it would keep
+            // the family incomplete, and an incomplete family is redefined
+            // on every frame: the layout cache emptied, every text laid out
+            // again, the missing asset opened again.
+            if fonts.is_font_unavailable(font_id) {
+                continue;
+            }
+
+            if let Some(key) = &member.system {
+                if !fonts.is_font_known(font_id) {
+                    match system_faces::lookup(cx, key) {
+                        // Counted: the family stays incomplete and is defined
+                        // again on the redraw the answer brings.
+                        SystemFaceState::Pending => {}
+                        SystemFaceState::Missing => {
+                            fonts.note_font_unavailable(font_id);
+                            continue;
+                        }
+                        SystemFaceState::Found(face) => match HostBuf::from_file_mmap_or_read(&face.path) {
+                            Ok(data) => fonts.define_font(
+                                font_id,
+                                FontDefinition {
+                                    data,
+                                    index: face.index,
+                                    ascender_fudge_in_ems: member.asc,
+                                    descender_fudge_in_ems: member.desc,
+                                    weight: font_member_weight(member),
+                                    variations: member.variations.clone(),
+                                },
+                            ),
+                            Err(error) => {
+                                if fonts.note_font_unavailable(font_id) {
+                                    error!("system font {:?} ({}) cannot be read: {error}", key.name, face.path.display());
+                                }
+                                continue;
+                            }
+                        },
+                    }
+                }
+                expected_member_count += 1;
+                if fonts.is_font_known(font_id) {
+                    font_ids.push(font_id);
+                }
+                continue;
+            }
 
             if !fonts.is_font_known(font_id) {
-                let font_data = cx.get_resource_font_bytes(member.handle);
+                let font_data = cx.get_resource_font_bytes_by_path(&member.resource_path);
+                crate::trace!(
+                    "font",
+                    "family={:?} member={} path={:?} bytes={:?}",
+                    self.id.0,
+                    member.id,
+                    member.resource_path,
+                    font_data.as_ref().map(|d| d.len())
+                );
 
                 if let Some(data) = font_data {
+                    if std::env::var_os("MAKEPAD_TRACE_FONT_LOAD").is_some() {
+                        log!("font load: member={} path={} id={:?} bytes={}", member.id, member.resource_path, font_id, data.len());
+                    }
+                    if let Some(family) = member.lazy {
+                        log!("lazy font family loaded: {:?} ({})", family, member.id);
+                    }
                     fonts.define_font(
                         font_id,
                         FontDefinition {
@@ -3335,51 +2448,231 @@ impl FontFamily {
                             ascender_fudge_in_ems: member.asc,
                             descender_fudge_in_ems: member.desc,
                             weight: font_member_weight(member),
-                            variations: Vec::new(),
+                            variations: member.variations.clone(),
                         },
                     );
+                } else if cx.script_resource_unavailable(&member.resource_path) {
+                    // Not packaged with this app: the family renders without
+                    // it (dropped, not asked for again every frame), and it
+                    // is said once, loudly, with the fix. A bundled CJK or
+                    // emoji face a `System` font set leaves out is no fault:
+                    // the OS draws those.
+                    let expected_absent = member.lazy.is_some() && cx.font_set().prefers_system_fonts();
+                    if fonts.note_font_unavailable(font_id)
+                        && !expected_absent
+                        && fonts.note_missing_font(&member.resource_path)
+                    {
+                        error!(
+                            "font {:?} (member {}) is not packaged with this app, so its text will show as boxes. \
+                            Declare it in `app_main!`, e.g. `font_assets: [MATH_VIEW_FONT_ASSET]`, \
+                            `INTER_FONT_ASSET` or `ROBOTO_FLEX_FONT_ASSET`, or a literal resource path.",
+                            member.resource_path, member.id
+                        );
+                    }
+                    continue;
                 }
+                // Otherwise the registered resource is still pending. Keep it
+                // in the expected count so the family is retried on redraw when
+                // the web resource loader supplies its bytes or reports failure.
             }
+            expected_member_count += 1;
 
             if fonts.is_font_known(font_id) {
                 font_ids.push(font_id);
             }
         }
 
+        crate::trace!(
+            "font",
+            "family={:?} defined with {}/{} members",
+            self.id.0,
+            font_ids.len(),
+            expected_member_count
+        );
         fonts.set_font_family_definition(
-            self.to_font_family_id(),
+            family_id,
             FontFamilyDefinition {
                 font_ids,
-                expected_member_count: self.members.len(),
+                expected_member_count,
+                diagnostics: FontDiagnostics {
+                    role: self.diagnostic_role.to_string(),
+                    set: self.diagnostic_set.to_string(),
+                    tried: self
+                        .members
+                        .iter()
+                        .filter(|member| {
+                            member
+                                .lazy
+                                .map_or(true, |lazy| fonts.lazy_font_is_requested(family_id, lazy))
+                        })
+                        .map(|member| member.id.clone())
+                        .collect(),
+                },
             },
         );
     }
 
-    fn ensure_fonts_loaded(&self, cx: &mut Cx) {
+    /// Loads whatever fonts of ours aren't loaded yet, and returns the fonts they go in.
+    fn ensure_fonts_loaded(&self, cx: &mut Cx) -> Rc<RefCell<Fonts>> {
         CxDraw::lazy_construct_fonts(cx);
 
         let family_id = self.to_font_family_id();
         let fonts = cx.get_global::<Rc<RefCell<Fonts>>>().clone();
-
-        {
+        // The generations go up whenever a family changes, a lazy font gets asked for or a resource
+        // arrives, so we're still loaded if they haven't.
+        let generation = fonts.borrow().font_family_generation();
+        let resource_generation = cx.script_resource_generation();
+        if self.loaded_fonts_generation.get() == Some((family_id, generation, resource_generation)) {
+            return fonts;
+        }
+        fonts.borrow_mut().sync_unavailable_fonts(resource_generation);
+        let expected_member_count = {
             let fonts_ref = fonts.borrow();
-            if fonts_ref.is_font_family_complete(family_id) {
-                return;
-            }
+            self.members
+                .iter()
+                .filter(|member| {
+                    member
+                        .lazy
+                        .map_or(true, |lazy| fonts_ref.lazy_font_is_requested(family_id, lazy))
+                        && !fonts_ref.is_font_unavailable(font_member_font_id(member))
+                })
+                .count()
+        };
+
+        if fonts.borrow().is_font_family_complete(family_id, expected_member_count) {
+            self.loaded_fonts_generation.set(Some((family_id, generation, resource_generation)));
+            return fonts;
         }
 
-        for member in &self.members {
-            cx.load_script_resource(member.handle);
-        }
-        {
+        let handles = {
             let fonts_ref = fonts.borrow();
-            if fonts_ref.is_font_family_complete(family_id) {
-                return;
-            }
+            self.members
+                .iter()
+                .filter(|member| {
+                    member.system.is_none()
+                        && member
+                            .lazy
+                            .map_or(true, |lazy| fonts_ref.lazy_font_is_requested(family_id, lazy))
+                })
+                .map(|member| member.resource_path.as_str())
+                .collect::<Vec<_>>()
+        };
+        for path in handles {
+            load_font_resource(cx, path);
+        }
+        if fonts.borrow().is_font_family_complete(family_id, expected_member_count) {
+            return fonts;
         }
 
-        let mut fonts_ref = fonts.borrow_mut();
-        self.update_font_definitions(cx, &mut fonts_ref);
+        self.update_font_definitions(cx, &mut fonts.borrow_mut());
+        fonts
+    }
+
+    /// Request emoji presentation before shaping, including when a text face
+    /// already covers the base. The flag says this text awaits the emoji resource.
+    pub(crate) fn ensure_fonts_for_text(&self, cx: &mut Cx, text: &str) -> (Rc<RefCell<Fonts>>, bool) {
+        let fonts = self.ensure_fonts_loaded(cx);
+        let id = self.to_font_family_id();
+        let requested = fonts.borrow().lazy_font_is_requested(id, LazyFontFamily::Emoji);
+        // Every emoji-presentation range and U+FE0F sit at U+231A or above: text below that
+        // (Latin with accents, say) skips the grapheme scan, which runs on each layout until
+        // the emoji face has been asked for.
+        if (requested && !fonts.borrow().is_font_family_loading(id)) || !text.chars().any(|c| c >= '\u{231A}') {
+            return (fonts, false);
+        }
+        let Some(member) = self.members.iter().find(|m| m.lazy == Some(LazyFontFamily::Emoji)) else {
+            return (fonts, false);
+        };
+        let Some(cluster) = text.graphemes(true).find(|g| needs_emoji_presentation(g)) else {
+            return (fonts, false);
+        };
+        if !requested {
+            fonts.borrow_mut().take_lazy_font_request(id, LazyFontFamily::Emoji, cluster);
+            self.ensure_fonts_loaded(cx);
+        }
+        let pending = {
+            let fonts = fonts.borrow();
+            let font_id = font_member_font_id(member);
+            !fonts.is_font_known(font_id) && !fonts.is_font_unavailable(font_id)
+        };
+        (fonts, pending)
+    }
+
+    /// Whether a lazy face was asked for (and, where the bytes are at hand,
+    /// is in the family now).
+    fn request_lazy_fonts_for_glyph_miss(
+        &self,
+        cx: &mut Cx,
+        text: &str,
+    ) -> bool {
+        let fonts = cx.get_global::<Rc<RefCell<Fonts>>>().clone();
+        let family_id = self.to_font_family_id();
+        let handles = {
+            let mut fonts_ref = fonts.borrow_mut();
+            self.members
+                .iter()
+                .filter_map(|member| {
+                    let family = member.lazy?;
+                    fonts_ref
+                        .take_lazy_font_request(family_id, family, text)
+                        .then_some(member.resource_path.as_str())
+                })
+                .collect::<Vec<_>>()
+        };
+        if handles.is_empty() {
+            return false;
+        }
+        for path in handles {
+            load_font_resource(cx, path);
+        }
+
+        self.update_font_definitions(cx, &mut fonts.borrow_mut());
+        // Native file reads may have completed above; wasm will redraw again
+        // when the HTTP response populates the resource.
+        cx.redraw_all();
+        true
+    }
+}
+
+/// Every family ends with the platform's CJK and emoji faces
+/// (`LAZY_FONT_FALLBACKS`), unless it names one of that family or that face
+/// itself: a family picked for its Latin face (a code font, a terminal's)
+/// draws Chinese and emoji like the rest of the UI instead of empty boxes.
+/// They are lazy members: nothing is opened until a CJK or emoji glyph misses
+/// in the family's own faces, so a family that never meets one costs nothing,
+/// and one whose own faces cover it (the International UI chain) never loads
+/// them.
+fn append_lazy_fallbacks(vm: &mut ScriptVm, members: &mut Vec<FontMemberDef>) {
+    if members.is_empty() {
+        return;
+    }
+    use crate::makepad_platform::script::res::crate_resource_abs_path;
+    for fallback in LAZY_FONT_FALLBACKS {
+        if members.iter().any(|member| member.lazy == Some(fallback.family)) {
+            continue;
+        }
+        let named = LAZY_FONT_FACES
+            .iter()
+            .filter(|face| face.family == fallback.family)
+            .filter_map(|face| crate_resource_abs_path(vm, face.asset.resource_path))
+            .any(|path| members.iter().any(|member| member.resource_path == path));
+        if named {
+            continue;
+        }
+        let Some(resource_path) = crate_resource_abs_path(vm, fallback.asset.resource_path) else {
+            continue;
+        };
+        members.push(FontMemberDef {
+            handle: None,
+            resource_path,
+            id: fallback.asset.id.to_string(),
+            asc: fallback.asset.ascender,
+            desc: fallback.asset.descender,
+            weight: fallback.asset.weight,
+            variations: Vec::new(),
+            lazy: Some(fallback.family),
+            system: None,
+        });
     }
 }
 
@@ -3391,12 +2684,31 @@ fn font_member_weight(member: &FontMemberDef) -> Option<f32> {
     }
 }
 
+/// A family's id from its complete ordered members (resources, metrics and
+/// axis values), so identical families share a cache and different ones
+/// never alias.
+fn family_id_of(members: &[FontMemberDef]) -> LiveId {
+    let mut hasher = DefaultHasher::new();
+    for member in members {
+        font_member_font_id(member).hash(&mut hasher);
+        (member.lazy.map(|v| v as u32)).hash(&mut hasher);
+    }
+    LiveId(hasher.finish())
+}
+
 fn font_member_font_id(member: &FontMemberDef) -> FontId {
     let mut hasher = DefaultHasher::new();
-    member.handle.index().hash(&mut hasher);
+    member.resource_path.hash(&mut hasher);
     member.asc.to_bits().hash(&mut hasher);
     member.desc.to_bits().hash(&mut hasher);
     member.weight.to_bits().hash(&mut hasher);
+    for (tag, value) in &member.variations {
+        tag.hash(&mut hasher);
+        value.to_bits().hash(&mut hasher);
+    }
+    if let Some(key) = &member.system {
+        key.hash(&mut hasher);
+    }
     FontId::from(hasher.finish())
 }
 
@@ -3413,7 +2725,7 @@ fn row_span_x_bounds_in_lpxs(
     } else {
         0.0
     };
-    let end_x_in_lpxs = row.width_in_lpxs;
+    let end_x_in_lpxs = row.width_without_hanging_in_lpxs();
     (start_x_in_lpxs, end_x_in_lpxs.max(start_x_in_lpxs))
 }
 
@@ -3424,6 +2736,20 @@ impl TextStyle {
 
     pub fn ensure_fonts_loaded(&self, cx: &mut Cx) {
         self.font_family.ensure_fonts_loaded(cx);
+    }
+
+    /// Returns the hyphen the layouter draws where a row wraps right after a soft hyphen.
+    pub fn get_hyphen(&self, cx: &mut Cx) -> &'static str {
+        let fonts = self.font_family.ensure_fonts_loaded(cx);
+        let font_family = fonts.borrow_mut().get_or_load_font_family(self.font_family_id());
+        get_hyphen(&font_family)
+    }
+
+    /// Shapes `text` like the layouter does, sharing its cache, without laying it out.
+    pub fn get_or_shape(&self, cx: &mut Cx, text: &str) -> Rc<ShapedText> {
+        let (fonts, _) = self.font_family.ensure_fonts_for_text(cx, text);
+        let font_family = fonts.borrow_mut().get_or_load_font_family(self.font_family_id());
+        font_family.get_or_shape(text.into())
     }
 }
 
@@ -3439,23 +2765,91 @@ impl ScriptHook for FontFamily {
             return false;
         };
 
-        // Use the object index as the unique id
-        self.id = LiveId(obj.index() as u64);
-        self.members.clear();
+        let mut members = Vec::new();
+        let selected_set = vm.cx().font_set().as_str().into();
+        let map = vm.heap().map_entries(obj);
+        self.diagnostic_role = map
+            .iter().find(|e| e.key == id!(_font_role).into())
+            .and_then(|entry| entry.value.as_id())
+            .and_then(|id| id.as_string(|name| name.map(Rc::from)))
+            .unwrap_or_else(|| "custom".into());
+        self.diagnostic_set = map
+            .iter().find(|e| e.key == id!(_font_set).into())
+            .and_then(|entry| entry.value.as_id())
+            .and_then(|id| id.as_string(|name| name.map(Rc::from)))
+            .unwrap_or(selected_set);
 
-        let len = vm.bx.heap.vec_len(obj);
+        let len = vm.heap().vec_len(obj);
         for i in 0..len {
-            let kv = vm.bx.heap.vec_key_value(obj, i, NoTrap);
+            let kv = vm.heap().vec_key_value(obj, i, NoTrap);
             let member = FontMember::script_from_value(vm, kv.value);
             if let Some(ref handle_ref) = member.res {
-                self.members.push(FontMemberDef {
-                    handle: handle_ref.as_handle(),
+                let heap_key = vm.heap_key();
+                let Some(resource_path) = vm.cx().script_data.resources
+                    .path_for_handle(heap_key, handle_ref.as_handle()) else {
+                    error!("Font resource is not registered in its owning script heap");
+                    continue;
+                };
+                members.push(FontMemberDef {
+                    handle: Some(handle_ref.clone()),
+                    resource_path,
+                    id: kv
+                        .key
+                        .as_id()
+                        .and_then(|id| id.as_string(|name| name.map(str::to_owned)))
+                        .unwrap_or_else(|| format!("resource_{}", handle_ref.as_handle().index())),
                     asc: member.asc,
                     desc: member.desc,
                     weight: member.weight,
+                    variations: {
+                        let mut v: Vec<(u32, f32)> = parse_font_axes(&member.axes).into_iter().filter(|(t, _)| *t != u32::from_be_bytes(*b"wght")).collect();
+                        v.sort_by_key(|(t, _)| *t);
+                        v
+                    },
+                    lazy: match member.lazy as u32 {
+                        1 => Some(LazyFontFamily::Cjk),
+                        2 => Some(LazyFontFamily::Emoji),
+                        _ => None,
+                    },
+                    system: None,
                 });
+            } else if !member.system.trim().is_empty() {
+                let key = SystemFaceKey::new(&member.system, member.weight, member.italic);
+                // Looked up from now on, in the background: by the first
+                // frame the answer is usually in (and taken in there).
+                system_faces::start_lookup(vm.cx_mut(), &key);
+                members.push(FontMemberDef {
+                    handle: None,
+                    resource_path: format!("system:{}", key.name),
+                    id: kv
+                        .key
+                        .as_id()
+                        .and_then(|id| id.as_string(|name| name.map(str::to_owned)))
+                        .unwrap_or_else(|| key.name.clone()),
+                    asc: member.asc,
+                    desc: member.desc,
+                    weight: member.weight,
+                    variations: {
+                        let mut v: Vec<(u32, f32)> = parse_font_axes(&member.axes).into_iter().filter(|(t, _)| *t != u32::from_be_bytes(*b"wght")).collect();
+                        v.sort_by_key(|(t, _)| *t);
+                        v
+                    },
+                    lazy: None,
+                    system: Some(key),
+                });
+            } else {
+                crate::trace!("font", "family={:?} member {} dropped: res is None", self.id.0, i);
             }
         }
+
+        append_lazy_fallbacks(vm, &mut members);
+
+        // Object and handle indices are local to a script heap. Font caches
+        // belong to Cx, so identify the complete ordered family by its actual
+        // resources and metrics. Identical families can safely share a cache
+        // across isolates, while different ones can never alias by index.
+        self.id = family_id_of(&members);
+        self.members = members.into();
 
         // Don't eagerly register fonts here. Font registration is deferred
         // to ensure_fonts_loaded() which is called at draw time.
@@ -3467,28 +2861,200 @@ impl ScriptHook for FontFamily {
 }
 
 #[cfg(test)]
+mod axes_tests {
+    use super::*;
+
+    #[test]
+    fn axes_parse_and_make_their_own_family() {
+        let wdth = u32::from_be_bytes(*b"wdth");
+        let grad = u32::from_be_bytes(*b"GRAD");
+        assert_eq!(parse_font_axes("wdth 125 GRAD -50 bad x toolong 3"), vec![(wdth, 125.0), (grad, -50.0)]);
+        let member = FontMemberDef { resource_path: "a.ttf".into(), weight: 400.0, ..Default::default() };
+        let family = FontFamily { id: family_id_of(&[member.clone()]), members: Rc::from([member]), diagnostic_role: "".into(), diagnostic_set: "".into(), loaded_fonts_generation: Default::default() };
+        let wide = family.with_axes(&[(wdth, 125.0), (u32::from_be_bytes(*b"wght"), 900.0)]);
+        assert_ne!(wide.id, family.id);
+        assert_eq!(wide.members[0].weight, 900.0);
+        assert_eq!(wide.members[0].variations, vec![(wdth, 125.0)]);
+        assert_eq!(family.with_axes(&[(wdth, 125.0), (u32::from_be_bytes(*b"wght"), 900.0)]).id, wide.id, "the same values give the same family");
+        assert_ne!(font_member_font_id(&wide.members[0]), font_member_font_id(&family.members[0]));
+    }
+}
+
+#[cfg(test)]
 mod tests {
-    use super::DrawText;
-    #[cfg(any(target_os = "linux", target_os = "windows"))]
-    use super::{register_draw_text_slug, DrawTextSlug};
-    #[cfg(any(target_os = "linux", target_os = "windows"))]
-    use crate::makepad_platform::{live_id, LiveId, ScriptNew, ScriptVmCx};
-    #[cfg(any(target_os = "linux", target_os = "windows"))]
-    use crate::makepad_platform::{vec4, Cx};
+    use super::{DrawText, FontFamily, FontMemberDef, TextOverflow};
+    use crate::{
+        cx_2d::Cx2d,
+        cx_draw::CxDraw,
+        makepad_platform::{dvec2, Cx, DrawEvent, Inset, LazyFontFamily, ScriptNew},
+        turtle::{FitBound, Layout, Size, Walk},
+    };
+    use std::rc::Rc;
+    use crate::makepad_platform::{live_id, vec4, LiveId, ScriptVmCx};
 
     #[test]
     fn draw_text_size_stays_16_byte_aligned() {
         assert_eq!(std::mem::size_of::<DrawText>() % 16, 0);
     }
 
-    #[cfg(any(target_os = "linux", target_os = "windows"))]
+    #[test]
+    fn lazy_fonts_load_once_something_asks_for_them() {
+        let mut cx = Cx::new(Box::new(|_, _| {}));
+        let resources =
+            std::path::PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("../widgets/resources");
+        let get_member = |file: &str, lazy| FontMemberDef {
+            resource_path: resources.join(file).to_string_lossy().into_owned(),
+            id: file.into(),
+            lazy,
+            ..Default::default()
+        };
+        let family = FontFamily {
+            id: crate::makepad_platform::LiveId(0xFA17),
+            members: Rc::from([
+                get_member("IBMPlexSans-Text.ttf", None),
+                get_member("LXGWWenKaiRegular.ttf", Some(LazyFontFamily::Cjk)),
+            ]),
+            diagnostic_role: "custom".into(),
+            diagnostic_set: "test".into(),
+            loaded_fonts_generation: Default::default(),
+        };
+        let family_id = family.to_font_family_id();
+        // The second time, the family finds all its fonts loaded.
+        family.ensure_fonts_loaded(&mut cx);
+        let fonts = family.ensure_fonts_loaded(&mut cx);
+        assert_eq!(fonts.borrow_mut().get_or_load_font_family(family_id).fonts().len(), 1);
+        // LabelCache asks for a lazy font itself, and then loads the family's fonts.
+        let is_new_request =
+            fonts.borrow_mut().take_lazy_font_request(family_id, LazyFontFamily::Cjk, "\u{4E2D}");
+        assert!(is_new_request);
+        family.ensure_fonts_loaded(&mut cx);
+        assert_eq!(fonts.borrow_mut().get_or_load_font_family(family_id).fonts().len(), 2);
+    }
+
+    #[test]
+    fn emoji_presentation_prefers_color_in_a_lazy_family() {
+        let mut cx = Cx::new(Box::new(|_, _| {}));
+        let mut draw = cx.with_vm(|vm| DrawText::script_new(vm));
+        let resources = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("../widgets/resources");
+        let member = |file: &str, lazy| FontMemberDef {
+            resource_path: resources.join(file).to_string_lossy().into_owned(),
+            id: file.into(),
+            lazy,
+            ..Default::default()
+        };
+        let plex = member("IBMPlexSans-Text.ttf", None);
+        let wenkai = member("LXGWWenKaiRegular.ttf", None);
+        let noto = member("NotoColorEmoji.ttf", Some(LazyFontFamily::Emoji));
+        let [ui, cjk, emoji] = [&plex, &wenkai, &noto].map(super::font_member_font_id);
+        draw.text_style.font_family = FontFamily {
+            id: LiveId(0xE001),
+            members: Rc::from([plex, wenkai, noto]),
+            diagnostic_role: "regular".into(),
+            diagnostic_set: "test".into(),
+            loaded_fonts_generation: Default::default(),
+        };
+        let layout = |cx: &mut Cx, text: &str| {
+            draw.layout(cx, 0.0, 0.0, None, false, Default::default(), text)
+        };
+        let plain = layout(&mut cx, "☝→");
+        let plain_faces: Vec<_> = plain.rows[0].glyphs.iter().map(|g| g.font.id()).collect();
+        assert_eq!(plain_faces, [cjk, ui], "plain symbols follow the text chain");
+        let fonts = draw.text_style.font_family.ensure_fonts_loaded(&mut cx);
+        assert!(!fonts.borrow().is_font_known(emoji), "plain symbols keep the emoji face cold");
+        let cold = fonts.borrow_mut().get_or_load_font_family(draw.text_style.font_family_id());
+        assert_eq!(cold.get_or_shape("❌".into()).glyphs[0].font.id(), ui,
+            "without the colour face the existing text glyph wins");
+
+        // The first cluster needs its selector to request Noto: '#' alone is outside
+        // the lazy emoji ranges. The rest exercise overlapping glyphs in both text faces.
+        let cases = [("#️⃣", emoji), ("☝️", emoji), ("❌", emoji), ("⚾", emoji), ("☝", cjk), ("→", ui)];
+        let text: String = cases.iter().map(|(cluster, _)| *cluster).collect();
+        let shaped = layout(&mut cx, &text);
+        assert!(fonts.borrow().is_font_known(emoji), "layout loads the lazy colour face");
+        let mut glyphs = shaped.rows[0].glyphs.iter().peekable();
+        let mut offset = 0;
+        for (cluster, expected) in cases {
+            let first = glyphs.next().expect("a glyph for every cluster");
+            assert_eq!((first.cluster, first.font.id()), (offset, expected), "{cluster}");
+            assert_ne!(first.id, 0, "{cluster} must be covered");
+            while let Some(g) = glyphs.next_if(|g| g.cluster == offset) {
+                assert_eq!(g.font.id(), expected, "{cluster}");
+                assert_ne!(g.id, 0, "{cluster} must be covered");
+            }
+            offset += cluster.len();
+        }
+        assert!(glyphs.next().is_none());
+    }
+
+    #[test]
+    fn ellipsis_fit_bound_keeps_the_below_ellipsis_relocation_path() {
+        let mut cx = Cx::new(Box::new(|_, _| {}));
+        let mut draw_text = cx.with_vm(|vm| {
+            crate::script_mod(vm);
+            DrawText::script_new_with_default(vm)
+        });
+        draw_text.text_overflow = TextOverflow::Ellipsis;
+        draw_text.font_scale = 1.0;
+
+        let event = DrawEvent::default();
+        let mut draw = CxDraw::new(&mut cx, &event);
+        let mut cx = Cx2d::new(&mut draw);
+        cx.begin_root_turtle(dvec2(300.0, 100.0), Layout::default());
+        cx.begin_turtle(
+            Walk {
+                width: Size::Fit {
+                    min: None,
+                    max: Some(FitBound::Abs(120.0)),
+                },
+                height: Size::fit(),
+                ..Default::default()
+            },
+            Layout::default().with_padding_left(5.0).with_padding_right(5.0),
+        );
+
+        // Label folds its padding into this margin before forwarding the walk.
+        let walk = Walk {
+            margin: Inset {
+                left: 10.0,
+                right: 10.0,
+                ..Default::default()
+            },
+            width: Size::Fit {
+                min: None,
+                max: Some(FitBound::Abs(100.0)),
+            },
+            height: Size::fit(),
+            ..Default::default()
+        };
+        assert_eq!(draw_text.max_layout_width_for_walk(&mut cx, walk), None);
+        // The Size::Fit max is a margin-box limit: walk_max_width removes the
+        // 20px label margin, then the enclosing turtle's padding is removed once.
+        assert_eq!(
+            draw_text.fit_layout_width_for_walk(&cx, walk, Some(60.0)),
+            Some(70.0)
+        );
+        // Leaving this unbounded is what keeps the enclosing flow's relocation
+        // and hide-then-ellipsis behavior reachable.
+        assert_eq!(
+            draw_text.fit_layout_width_for_walk(&cx, walk, Some(80.0)),
+            None
+        );
+
+        let current_bound_fallback = Walk::fit();
+        assert_eq!(
+            draw_text.fit_layout_width_for_walk(&cx, current_bound_fallback, None),
+            Some(110.0)
+        );
+        cx.end_turtle();
+        cx.end_turtle();
+    }
+
     fn read_instance(draw_vars: &super::DrawVars, cx: &mut Cx, id: LiveId) -> [f32; 4] {
         let mut value = [0.0; 4];
         draw_vars.get_instance(cx, id, &mut value);
         value
     }
 
-    #[cfg(any(target_os = "linux", target_os = "windows"))]
     #[test]
     fn draw_text_color_is_visible_through_instance_slice() {
         let mut cx = Cx::new(Box::new(|_, _| {}));
@@ -3504,21 +3070,18 @@ mod tests {
         });
     }
 
-    #[cfg(any(target_os = "linux", target_os = "windows"))]
-    #[test]
-    fn slug_helper_color_is_visible_through_instance_slice() {
-        let mut cx = Cx::new(Box::new(|_, _| {}));
-        cx.with_vm(|vm| {
-            crate::script_mod(vm);
-            register_draw_text_slug(vm);
+}
 
-            let mut slug_draw = DrawTextSlug::script_new_with_default(vm);
-            slug_draw.color = vec4(0.15, 0.25, 0.35, 0.45);
-
-            let packed =
-                vm.with_cx_mut(|cx| read_instance(&slug_draw.draw_vars, cx, live_id!(color)));
-
-            assert_eq!(packed, [0.15, 0.25, 0.35, 0.45]);
-        });
+/// Reads a font member's resource unless `get_resource_font_bytes_by_path` can map it.
+/// Local files and stored Android assets bypass the resource table's duplicate heap copy.
+fn load_font_resource(cx: &mut Cx, path: &str) {
+    #[cfg(not(target_arch = "wasm32"))]
+    if std::path::Path::new(path).is_file() {
+        return;
     }
+    #[cfg(target_os = "android")]
+    if cx.get_resource_font_asset_bytes_by_path(path).is_some() {
+        return;
+    }
+    cx.load_script_resource_by_path(path);
 }

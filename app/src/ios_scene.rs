@@ -1,176 +1,125 @@
-//! iOS UIScene lifecycle bridge for iOS 27+ compatibility.
+//! iOS UIScene lifecycle bridge and keyboard workaround for `makepad-hal` on iOS 27+.
 //!
 //! Starting with the iOS 27 SDK, UIKit requires apps to declare
 //! `UIApplicationSceneManifest` in `Info.plist` and host their `UIWindow` inside
-//! a `UIWindowSceneDelegate`. Makepad's `NSAppDelegate` currently creates a
-//! legacy `UIWindow` in `application:didFinishLaunchingWithOptions:` and expects
-//! foreground/background/active callbacks via `IosApp::do_callback`.
+//! a `UIWindowSceneDelegate`. Makepad's `makepad-hal` UIKit backend (`HalAppDelegate`)
+//! currently creates a legacy `UIWindow` in `application:didFinishLaunchingWithOptions:`
+//! and expects foreground/background/active callbacks on `HalAppDelegate`.
 //!
-//! This module registers `MakepadSceneDelegate` before `UIApplicationMain` runs,
-//! re-hosts Makepad's `MakepadViewController` into a scene-attached `UIWindow`
-//! (`initWithWindowScene:`), and forwards scene lifecycle transitions to
-//! `IosApp`.
+//! This module stays completely decoupled from Makepad's private HAL internals by
+//! bridging purely at the Objective-C runtime level:
+//! 1. Captures the `UIWindow` and `HalViewController` created by `HalAppDelegate`
+//!    via a lightweight observation hook on `-[UIWindow setRootViewController:]`.
+//! 2. Registers `MakepadSceneDelegate` before `UIApplicationMain` runs, attaches
+//!    `HalAppDelegate`'s `UIWindow` directly to the connected `UIWindowScene` via
+//!    `setWindowScene:` (avoiding unbalanced appearance transitions), and forwards
+//!    scene lifecycle transitions to `HalAppDelegate`.
+//! 3. Patches `-[HalKeyboardObserver inputModeDidChange:]` to a no-op to prevent
+//!    Makepad Issue #1126 (synchronous `reloadInputViews` re-entrancy trap inside
+//!    `+[UIKeyboardAutomatic sharedInstance]`). Upstream `makepad-hal` already
+//!    ships the iOS 27 `UICompatibilityInputViewController` fallbacks (PR #1309).
 
+use makepad_apple_sys::*;
 use makepad_widgets::makepad_platform::makepad_objc_sys::{
     declare::MethodImplementation,
-    runtime::{
-        class_addMethod, class_getInstanceMethod, method_setImplementation, objc_getClass, Method,
-    },
-    Encode,
+    runtime::{class_getInstanceMethod, method_setImplementation, objc_getClass, Method},
 };
-use makepad_widgets::makepad_platform::os::apple::apple_sys::*;
-use makepad_widgets::makepad_platform::os::apple::ios::{
-    ios_app::IosApp, ios_delegates::try_with_ios_app, ios_event::IosEvent,
-};
-use std::ffi::{c_char, c_void, CStr};
+use std::ffi::{c_char, c_void};
 use std::sync::atomic::{AtomicBool, AtomicUsize, Ordering};
-use std::sync::{Once, OnceLock};
+use std::sync::OnceLock;
 
 static SCENE_DELEGATE_CLASS: OnceLock<usize> = OnceLock::new();
-static COMPAT_INPUT_VC_PATCHED: AtomicBool = AtomicBool::new(false);
+static WINDOW_HOOK_INSTALLED: AtomicBool = AtomicBool::new(false);
+static ORIGINAL_SET_ROOT_VC: AtomicUsize = AtomicUsize::new(0);
+static HAL_WINDOW: AtomicUsize = AtomicUsize::new(0);
+static HAL_ROOT_VC: AtomicUsize = AtomicUsize::new(0);
 static INPUT_MODE_HANDLER_PATCHED: AtomicBool = AtomicBool::new(false);
 static LAN_TRANSFER_ACTIVE: AtomicBool = AtomicBool::new(false);
 static LAN_BG_TASK_ID: AtomicUsize = AtomicUsize::new(0);
 
-unsafe fn objc_class_name(obj: ObjcId) -> String {
-    if obj.is_null() {
-        return "nil".to_string();
+/// Observes `-[UIWindow setRootViewController:]` so we retain pointers to the
+/// `UIWindow` and `HalViewController` created by `HalAppDelegate` during
+/// `application:didFinishLaunchingWithOptions:`, before any `UIWindowScene`
+/// connects.
+fn install_window_capture_hook() {
+    if WINDOW_HOOK_INSTALLED.swap(true, Ordering::AcqRel) {
+        return;
     }
-    let class: ObjcId = msg_send![obj, class];
-    let ns_name: ObjcId = NSStringFromClass(class);
-    if ns_name.is_null() {
-        return "unknown".to_string();
-    }
-    let utf8: *const c_char = msg_send![ns_name, UTF8String];
-    if utf8.is_null() {
-        return "unknown".to_string();
-    }
-    CStr::from_ptr(utf8).to_string_lossy().into_owned()
-}
 
-/// Installs runtime workarounds for two iOS `TextInput` focus crashes present
-/// in the pinned Makepad revision (`4f9ce7a`):
-///
-/// 1. **iOS 27 `UICompatibilityInputViewController` unrecognized selector**
-///    (fixed upstream in Makepad PR #1309): while animating the keyboard in,
-///    `-[UIInputWindowController _updatePlacementWithPlacement:]` can send
-///    `assistantBarStyle`, `isInputAssistantItemEmpty`, or `barFrame` to a
-///    `UICompatibilityInputViewController` without checking its class. Add
-///    neutral fallbacks only if the class does not already respond to them.
-///
-/// 2. **`NSTextFieldDlg::inputModeDidChange:` re-entrant `reloadInputViews`**
-///    (Makepad issue #1126): UIKit can post
-///    `UITextInputCurrentInputModeDidChangeNotification` synchronously inside
-///    `becomeFirstResponder` while `+[UIKeyboardAutomatic sharedInstance]`
-///    holds its `dispatch_once` lock. Calling `reloadInputViews` synchronously
-///    from that notification traps (`EXC_BREAKPOINT`). `MakepadTextView` is a
-///    real `UITextView` that adapts autocorrection natively, and
-///    `IosApp::configure_keyboard` already calls `reloadInputViews` for
-///    Makepad-driven trait changes, so replacing `inputModeDidChange:` with a
-///    no-op avoids the trap safely.
-///
-/// Safe to call multiple times: `UICompatibilityInputViewController` is
-/// patched as soon as UIKit is loaded, while `NSTextFieldDlg` is patched once
-/// Makepad registers `IosClasses`.
-pub fn install_keyboard_workarounds() {
-    unsafe {
-        if !COMPAT_INPUT_VC_PATCHED.load(Ordering::Acquire) {
-            extern "C" fn assistant_bar_style(this: &Object, _: Sel) -> i64 {
-                static LOG_ONCE: Once = Once::new();
-                LOG_ONCE.call_once(|| unsafe {
-                    let view: ObjcId = msg_send![this, viewIfLoaded];
-                    let superview: ObjcId = if view.is_null() {
-                        nil
-                    } else {
-                        msg_send![view, superview]
-                    };
-                    let children: ObjcId = msg_send![this, childViewControllers];
-                    let child_count: u64 = if children.is_null() {
-                        0
-                    } else {
-                        msg_send![children, count]
-                    };
-                    let child_names: Vec<String> = (0..child_count)
-                        .map(|i| objc_class_name(msg_send![children, objectAtIndex: i]))
-                        .collect();
-                    log::warn!(
-                        "iOS: UIKit asked UICompatibilityInputViewController for assistantBarStyle \
-                         (view: {}, superview: {}, children: [{}])",
-                        objc_class_name(view),
-                        objc_class_name(superview),
-                        child_names.join(", "),
-                    );
-                });
-                0
-            }
-
-            extern "C" fn is_input_assistant_item_empty(_: &Object, _: Sel) -> BOOL {
-                NO
-            }
-
-            extern "C" fn bar_frame(_: &Object, _: Sel) -> NSRect {
-                NSRect {
-                    origin: NSPoint { x: 0.0, y: 0.0 },
-                    size: NSSize {
-                        width: 0.0,
-                        height: 0.0,
-                    },
-                }
-            }
-
-            let compat_cls =
-                objc_getClass(b"UICompatibilityInputViewController\0".as_ptr() as *const c_char);
-            if !compat_cls.is_null() {
-                let compat_cls_obj = compat_cls as ObjcId;
-                let fallbacks = [
-                    (
-                        sel!(assistantBarStyle),
-                        (assistant_bar_style as extern "C" fn(&Object, Sel) -> i64).imp(),
-                        i64::encode(),
-                    ),
-                    (
-                        sel!(isInputAssistantItemEmpty),
-                        (is_input_assistant_item_empty as extern "C" fn(&Object, Sel) -> BOOL)
-                            .imp(),
-                        BOOL::encode(),
-                    ),
-                    (
-                        sel!(barFrame),
-                        (bar_frame as extern "C" fn(&Object, Sel) -> NSRect).imp(),
-                        NSRect::encode(),
-                    ),
-                ];
-                for (selector, imp, return_type) in fallbacks {
-                    let responds: BOOL =
-                        msg_send![compat_cls_obj, instancesRespondToSelector: selector];
-                    if responds != YES {
-                        let types = format!("{}@:\0", return_type.as_str());
-                        class_addMethod(
-                            compat_cls as *mut _,
-                            selector,
-                            imp,
-                            types.as_ptr() as *const c_char,
-                        );
+    extern "C" fn hooked_set_root_vc(this: &mut Object, sel: Sel, vc: ObjcId) {
+        unsafe {
+            if vc != nil {
+                let hal_vc_cls = objc_getClass(b"HalViewController\0".as_ptr() as *const c_char);
+                if !hal_vc_cls.is_null() {
+                    let is_hal_vc: BOOL = msg_send![vc, isKindOfClass: hal_vc_cls as ObjcId];
+                    if is_hal_vc == YES {
+                        HAL_WINDOW.store(this as *mut Object as usize, Ordering::Release);
+                        HAL_ROOT_VC.store(vc as usize, Ordering::Release);
                     }
                 }
-                COMPAT_INPUT_VC_PATCHED.store(true, Ordering::Release);
+            }
+            let orig = ORIGINAL_SET_ROOT_VC.load(Ordering::Acquire);
+            if orig != 0 {
+                let orig_fn: extern "C" fn(&mut Object, Sel, ObjcId) = std::mem::transmute(orig);
+                orig_fn(this, sel, vc);
             }
         }
+    }
 
-        if !INPUT_MODE_HANDLER_PATCHED.load(Ordering::Acquire) {
-            extern "C" fn input_mode_did_change_noop(_: &Object, _: Sel, _notif: ObjcId) {}
-
-            let dlg_cls = objc_getClass(b"NSTextFieldDlg\0".as_ptr() as *const c_char);
-            if !dlg_cls.is_null() {
-                let method = class_getInstanceMethod(dlg_cls, sel!(inputModeDidChange:));
-                if !method.is_null() {
-                    let noop_imp =
-                        (input_mode_did_change_noop as extern "C" fn(&Object, Sel, ObjcId)).imp();
-                    method_setImplementation(method as *mut Method, noop_imp);
-                    INPUT_MODE_HANDLER_PATCHED.store(true, Ordering::Release);
-                }
-            }
+    unsafe {
+        let window_cls = objc_getClass(b"UIWindow\0".as_ptr() as *const c_char);
+        if window_cls.is_null() {
+            return;
         }
+        let method = class_getInstanceMethod(window_cls, sel!(setRootViewController:));
+        if method.is_null() {
+            return;
+        }
+        let hook_imp = (hooked_set_root_vc as extern "C" fn(&mut Object, Sel, ObjcId)).imp();
+        let prev_imp = method_setImplementation(method as *mut Method, hook_imp);
+        ORIGINAL_SET_ROOT_VC.store(prev_imp as usize, Ordering::Release);
+    }
+}
+
+/// Replaces `-[HalKeyboardObserver inputModeDidChange:]` with a safe no-op to
+/// work around Makepad Issue #1126 (synchronous `reloadInputViews` re-entering
+/// `+[UIKeyboardAutomatic sharedInstance]` inside `becomeFirstResponder`).
+///
+/// Safe to call multiple times: the patch takes effect once `makepad-hal`
+/// registers `HalKeyboardObserver` during `did_finish_launching`.
+pub fn install_keyboard_workarounds() {
+    if INPUT_MODE_HANDLER_PATCHED.load(Ordering::Acquire) {
+        return;
+    }
+    extern "C" fn input_mode_did_change_noop(_: &Object, _: Sel, _notif: ObjcId) {}
+
+    unsafe {
+        let observer_cls = objc_getClass(b"HalKeyboardObserver\0".as_ptr() as *const c_char);
+        if observer_cls.is_null() {
+            return;
+        }
+        let method = class_getInstanceMethod(observer_cls, sel!(inputModeDidChange:));
+        if method.is_null() {
+            return;
+        }
+        let noop_imp = (input_mode_did_change_noop as extern "C" fn(&Object, Sel, ObjcId)).imp();
+        method_setImplementation(method as *mut Method, noop_imp);
+        INPUT_MODE_HANDLER_PATCHED.store(true, Ordering::Release);
+    }
+}
+
+unsafe fn forward_app_delegate_lifecycle(selector: Sel) {
+    let application: ObjcId = msg_send![class!(UIApplication), sharedApplication];
+    if application == nil {
+        return;
+    }
+    let delegate: ObjcId = msg_send![application, delegate];
+    if delegate == nil {
+        return;
+    }
+    let responds: BOOL = msg_send![delegate, respondsToSelector: selector];
+    if responds == YES {
+        let () = msg_send![delegate, performSelector: selector withObject: application];
     }
 }
 
@@ -179,7 +128,17 @@ pub fn install_keyboard_workarounds() {
 pub fn set_lan_transfer_active(active: bool) {
     LAN_TRANSFER_ACTIVE.store(active, Ordering::Release);
     if !active {
-        end_lan_background_task();
+        unsafe {
+            let block = objc_block!(move || {
+                end_lan_background_task();
+            });
+            let main_queue: ObjcId = msg_send![class!(NSOperationQueue), mainQueue];
+            if main_queue != nil {
+                let () = msg_send![main_queue, addOperationWithBlock: &block];
+            } else {
+                end_lan_background_task();
+            }
+        }
     }
 }
 
@@ -196,10 +155,9 @@ fn begin_lan_background_task() {
             return;
         }
         let name = str_to_nsstring("ReadWiseLanTransfer");
-        let expiration =
-            makepad_widgets::makepad_platform::makepad_objc_sys::objc_block!(move || {
-                end_lan_background_task();
-            });
+        let expiration = objc_block!(move || {
+            end_lan_background_task();
+        });
         let task_id: usize = msg_send![
             application,
             beginBackgroundTaskWithName: name
@@ -228,6 +186,7 @@ fn end_lan_background_task() {
 /// `Info.plist`'s `UIApplicationSceneManifest`. Must be called before
 /// `UIApplicationMain`.
 pub fn register_scene_delegate() {
+    install_window_capture_hook();
     install_keyboard_workarounds();
     let _ = *SCENE_DELEGATE_CLASS.get_or_init(|| {
         let superclass = class!(UIResponder);
@@ -273,43 +232,50 @@ pub fn register_scene_delegate() {
                     return;
                 }
 
-                // Ensure Makepad has built its view controller + MTKView. Normally
-                // `application:didFinishLaunchingWithOptions:` already ran first.
-                let views = try_with_ios_app(|app| {
-                    if app.view_controller.is_none() || app.mtk_view.is_none() {
-                        app.did_finish_launching_with_options();
-                    }
-                    (app.view_controller, app.mtk_view)
-                });
                 install_keyboard_workarounds();
-                let Some((Some(view_ctrl_obj), Some(mtk_view_obj))) = views else {
-                    return;
-                };
 
-                // Reuse the UIWindow created in `did_finish_launching_with_options` by
-                // attaching it directly to `windowScene` so Makepad's root view controller
-                // is never detached mid-transition (avoids unbalanced appearance transitions).
-                // Fall back to a fresh scene window when reconnecting after a disconnect.
-                let existing_window: ObjcId = msg_send![mtk_view_obj, window];
+                let existing_window = HAL_WINDOW.load(Ordering::Acquire) as ObjcId;
+                let root_vc = HAL_ROOT_VC.load(Ordering::Acquire) as ObjcId;
                 let this_obj: ObjcId = this as *mut Object;
+
+                // Reuse the UIWindow created in `HalAppDelegate`'s
+                // `didFinishLaunchingWithOptions:` by attaching it directly to
+                // `windowScene` so `HalViewController` is never detached
+                // mid-transition (avoids unbalanced appearance transitions).
+                // Fall back to a fresh scene window when reconnecting after a
+                // scene disconnect.
                 let window = if existing_window != nil {
+                    let current_vc: ObjcId = msg_send![existing_window, rootViewController];
+                    if current_vc == nil && root_vc != nil {
+                        let () = msg_send![existing_window, setRootViewController: root_vc];
+                    }
                     let () = msg_send![existing_window, setWindowScene: scene];
                     let bounds: NSRect = msg_send![existing_window, bounds];
-                    let () = msg_send![mtk_view_obj, setFrame: bounds];
+                    if root_vc != nil {
+                        let root_view: ObjcId = msg_send![root_vc, view];
+                        if root_view != nil {
+                            let () = msg_send![root_view, setFrame: bounds];
+                        }
+                    }
                     let () = msg_send![this_obj, setWindow: existing_window];
                     existing_window
-                } else {
+                } else if root_vc != nil {
                     let window: ObjcId = msg_send![class!(UIWindow), alloc];
                     let window: ObjcId = msg_send![window, initWithWindowScene: scene];
                     if window == nil {
                         return;
                     }
                     let bounds: NSRect = msg_send![window, bounds];
-                    let () = msg_send![mtk_view_obj, setFrame: bounds];
-                    let () = msg_send![window, setRootViewController: view_ctrl_obj];
+                    let root_view: ObjcId = msg_send![root_vc, view];
+                    if root_view != nil {
+                        let () = msg_send![root_view, setFrame: bounds];
+                    }
+                    let () = msg_send![window, setRootViewController: root_vc];
                     let () = msg_send![this_obj, setWindow: window];
                     let () = msg_send![window, release];
                     window
+                } else {
+                    return;
                 };
 
                 let () = msg_send![window, makeKeyAndVisible];
@@ -322,6 +288,9 @@ pub fn register_scene_delegate() {
                 if old_window != nil {
                     let () = msg_send![old_window, setHidden: YES];
                     let () = msg_send![old_window, setRootViewController: nil];
+                    if HAL_WINDOW.load(Ordering::Acquire) as ObjcId == old_window {
+                        HAL_WINDOW.store(0, Ordering::Release);
+                    }
                 }
                 let this_obj: ObjcId = this as *mut Object;
                 let () = msg_send![this_obj, setWindow: nil];
@@ -330,20 +299,28 @@ pub fn register_scene_delegate() {
 
         extern "C" fn scene_will_enter_foreground(_: &Object, _: Sel, _: ObjcId) {
             end_lan_background_task();
-            IosApp::do_callback(IosEvent::Foreground);
+            unsafe {
+                forward_app_delegate_lifecycle(sel!(applicationWillEnterForeground:));
+            }
         }
 
         extern "C" fn scene_did_enter_background(_: &Object, _: Sel, _: ObjcId) {
             begin_lan_background_task();
-            IosApp::do_callback(IosEvent::Background);
+            unsafe {
+                forward_app_delegate_lifecycle(sel!(applicationDidEnterBackground:));
+            }
         }
 
         extern "C" fn scene_will_resign_active(_: &Object, _: Sel, _: ObjcId) {
-            IosApp::do_callback(IosEvent::Pause);
+            unsafe {
+                forward_app_delegate_lifecycle(sel!(applicationWillResignActive:));
+            }
         }
 
         extern "C" fn scene_did_become_active(_: &Object, _: Sel, _: ObjcId) {
-            IosApp::do_callback(IosEvent::Resume);
+            unsafe {
+                forward_app_delegate_lifecycle(sel!(applicationDidBecomeActive:));
+            }
         }
 
         extern "C" fn dealloc(this: &mut Object, _: Sel) {
@@ -397,8 +374,8 @@ pub fn register_scene_delegate() {
     });
 }
 
-/// Returns the active scene's key `UIWindow`, falling back to the legacy
-/// `UIApplication.keyWindow` when no `UIWindowScene` is present.
+/// Returns the active scene's key `UIWindow`, falling back to the captured HAL
+/// window or legacy `UIApplication.keyWindow` when no `UIWindowScene` is present.
 pub unsafe fn active_key_window() -> ObjcId {
     let application: ObjcId = msg_send![class!(UIApplication), sharedApplication];
     if application == nil {
@@ -443,6 +420,11 @@ pub unsafe fn active_key_window() -> ObjcId {
                 return fallback_window;
             }
         }
+    }
+
+    let captured = HAL_WINDOW.load(Ordering::Acquire) as ObjcId;
+    if captured != nil {
+        return captured;
     }
 
     msg_send![application, keyWindow]

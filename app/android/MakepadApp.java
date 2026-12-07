@@ -262,22 +262,24 @@ public class MakepadApp extends MakepadActivity {
     }
 
     public void openEpubPicker() {
-        Intent picker = new Intent(Intent.ACTION_OPEN_DOCUMENT);
-        picker.addCategory(Intent.CATEGORY_OPENABLE);
-        picker.setType("*/*");
-        picker.putExtra(Intent.EXTRA_MIME_TYPES, new String[] {
-                "application/epub+zip",
-                "application/pdf",
-                "application/octet-stream",
-                "application/zip"
+        runOnUiThread(() -> {
+            Intent picker = new Intent(Intent.ACTION_OPEN_DOCUMENT);
+            picker.addCategory(Intent.CATEGORY_OPENABLE);
+            picker.setType("*/*");
+            picker.putExtra(Intent.EXTRA_MIME_TYPES, new String[] {
+                    "application/epub+zip",
+                    "application/pdf",
+                    "application/octet-stream",
+                    "application/zip"
+            });
+            picker.putExtra(Intent.EXTRA_ALLOW_MULTIPLE, true);
+            picker.addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION);
+            try {
+                startActivityForResult(picker, EPUB_PICKER_REQUEST);
+            } catch (Exception error) {
+                nativeOnEpubPickerResult(2, null, messageFor(error));
+            }
         });
-        picker.putExtra(Intent.EXTRA_ALLOW_MULTIPLE, true);
-        picker.addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION);
-        try {
-            startActivityForResult(picker, EPUB_PICKER_REQUEST);
-        } catch (Exception error) {
-            nativeOnEpubPickerResult(2, null, messageFor(error));
-        }
     }
 
     @Override

@@ -87,12 +87,10 @@ static LOGGER: StderrLogger = StderrLogger;
 fn main() {
     let _ = log::set_logger(&LOGGER).map(|_| log::set_max_level(log::LevelFilter::Info));
     #[cfg(target_os = "ios")]
-    {
-        ios_scene::register_scene_delegate();
-        app::app_main_ios();
-    }
-    #[cfg(not(target_os = "ios"))]
-    app::app_main();
+    ios_scene::register_scene_delegate();
+    // Under Makepad 2.0's HAL, the OS main thread must run `makepad_hal::run_main_loop`
+    // while `app::app_main` runs on the `makepad-app` thread.
+    makepad_widgets::makepad_platform::run_app(app::app_main);
 }
 
 #[cfg(all(test, not(any(target_os = "android", target_env = "ohos"))))]

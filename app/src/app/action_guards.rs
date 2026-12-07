@@ -228,6 +228,7 @@ mod passive_action_tests {
                 rect: Default::default(),
                 is_over: true,
                 is_sweep: false,
+                cancelled: false,
             }))],
             false
         ));

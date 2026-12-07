@@ -369,12 +369,6 @@ impl App {
         } else {
             Vec::new()
         };
-        let ai_events = self
-            .ai
-            .backend
-            .as_mut()
-            .map(|backend| backend.handle_event(cx, event))
-            .unwrap_or_default();
         if let Some(outcome) = wire_outcome {
             match outcome {
                 AiWireOutcome::NonStreamComplete(text) => {
@@ -391,6 +385,7 @@ impl App {
             let mut stream_failure = None;
             let mut stream_text = String::new();
             let mut reasoning_started = false;
+            let mut stream_done = false;
             for update in stream_updates {
                 match update {
                     AiSseUpdate::ReasoningStarted => {
@@ -399,7 +394,9 @@ impl App {
                     AiSseUpdate::Text(text) => {
                         stream_text.push_str(&text);
                     }
-                    AiSseUpdate::Done => {}
+                    AiSseUpdate::Done => {
+                        stream_done = true;
+                    }
                     AiSseUpdate::Failure(error) => {
                         stream_failure.get_or_insert(error);
                     }
@@ -418,51 +415,23 @@ impl App {
             }
             if let Some(error) = stream_failure {
                 self.fail_chat(cx, error);
-            } else {
-                for ai_event in ai_events {
-                    match ai_event {
-                        AiEvent::StreamDelta {
-                            request_id,
-                            delta: StreamDelta::TextDelta { text },
-                        } if self.ai.request == Some(request_id) && !self.ai.stream.saw_content => {
-                            {
-                                let mut data = CHAT_DATA.write().unwrap();
-                                data.streaming_text.push_str(&text);
-                                data.streaming_revision = data.streaming_revision.wrapping_add(1);
-                            }
-                            self.redraw_chat(cx);
-                        }
-                        AiEvent::Complete {
-                            request_id,
-                            response,
-                        } if self.ai.request == Some(request_id) => {
-                            let fallback = response.message.text();
-                            let has_text = !fallback.is_empty()
-                                || !CHAT_DATA.read().unwrap().streaming_text.is_empty();
-                            if has_text {
-                                self.finish_chat(cx, fallback);
-                            } else {
-                                let error = if self.ai.stream.saw_reasoning {
-                                    localized(
-                                        "模型完成了思考，但没有返回可显示的正文（可能达到输出上限）",
-                                        "The model finished reasoning but returned no visible answer (it may have reached the output limit)",
-                                    )
-                                } else {
-                                    localized(
-                                        "服务端完成了请求，但没有返回文本",
-                                        "The server completed the request but returned no text",
-                                    )
-                                };
-                                self.fail_chat(cx, error.to_string());
-                            }
-                        }
-                        AiEvent::Error { request_id, error }
-                            if self.ai.request == Some(request_id) =>
-                        {
-                            self.fail_chat(cx, error);
-                        }
-                        _ => {}
-                    }
+            } else if stream_done && self.ai.request.is_some() {
+                let has_text = !CHAT_DATA.read().unwrap().streaming_text.is_empty();
+                if has_text {
+                    self.finish_chat(cx, String::new());
+                } else {
+                    let error = if self.ai.stream.saw_reasoning {
+                        localized(
+                            "模型完成了思考，但没有返回可显示的正文（可能达到输出上限）",
+                            "The model finished reasoning but returned no visible answer (it may have reached the output limit)",
+                        )
+                    } else {
+                        localized(
+                            "服务端完成了请求，但没有返回文本",
+                            "The server completed the request but returned no text",
+                        )
+                    };
+                    self.fail_chat(cx, error.to_string());
                 }
             }
         }
@@ -473,6 +442,8 @@ impl App {
             Event::LiveEdit | Event::ScriptReapply => self.restore_after_script_reload(cx),
             Event::Startup => {
                 let _ = APP_STARTED_AT.set(Instant::now());
+                #[cfg(target_os = "ios")]
+                crate::ios_scene::install_keyboard_workarounds();
                 #[cfg(target_os = "macos")]
                 crate::desktop_window::ensure_reader_minimum_content_width(
                     DESKTOP_MIN_WINDOW_WIDTH,

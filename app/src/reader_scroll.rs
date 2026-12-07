@@ -301,7 +301,7 @@ impl ScrollGesture {
     }
 }
 
-#[cfg(any(target_os = "macos", test))]
+#[cfg(test)]
 fn phase_from_appkit(phase: u64, momentum: u64) -> Option<Phase> {
     // NSEventPhase flags from AppKit/NSEvent.h. Momentum uses its own phase;
     // momentum's Began is NOT the beginning of a new finger gesture.
@@ -318,48 +318,18 @@ fn phase_from_appkit(phase: u64, momentum: u64) -> Option<Phase> {
     }
 }
 
-#[cfg(target_os = "macos")]
 fn native_phase(event: &ScrollEvent) -> Option<Phase> {
-    use makepad_widgets::makepad_platform::os::apple::apple_sys::*;
+    use makepad_widgets::makepad_platform::event::ScrollPhase;
     if event.is_mouse {
         return None;
     }
-    // The pinned Makepad sends NSEvent to NSApplication before synchronously
-    // dispatching ScrollEvent, but drops phase/momentumPhase from ScrollEvent.
-    // Read that current NSEvent without changing/consuming the native event.
-    unsafe {
-        let app: ObjcId = msg_send![class!(NSApplication), sharedApplication];
-        if app == nil {
-            return None;
-        }
-        let native: ObjcId = msg_send![app, currentEvent];
-        if native == nil {
-            return None;
-        }
-        let kind: u64 = msg_send![native, type];
-        if kind != NSEventType::NSScrollWheel as u64 {
-            return None;
-        }
-        let precise: BOOL = msg_send![native, hasPreciseScrollingDeltas];
-        let dx: f64 = msg_send![native, scrollingDeltaX];
-        let dy: f64 = msg_send![native, scrollingDeltaY];
-        if precise != YES
-            || (dx + event.scroll.x).abs() > 0.001
-            || (dy + event.scroll.y).abs() > 0.001
-        {
-            // Synthetic Studio input or an unrelated native event: use the
-            // same phase-less gesture detector as other desktop platforms.
-            return None;
-        }
-        let phase: u64 = msg_send![native, phase];
-        let momentum: u64 = msg_send![native, momentumPhase];
-        phase_from_appkit(phase, momentum)
+    match event.phase {
+        ScrollPhase::None | ScrollPhase::Touched => None,
+        ScrollPhase::Began => Some(Phase::Begin),
+        ScrollPhase::Changed => Some(Phase::Update),
+        ScrollPhase::Ended | ScrollPhase::MomentumEnded => Some(Phase::End),
+        ScrollPhase::Momentum => Some(Phase::Momentum),
     }
-}
-
-#[cfg(not(target_os = "macos"))]
-fn native_phase(_event: &ScrollEvent) -> Option<Phase> {
-    None
 }
 
 #[cfg(test)]

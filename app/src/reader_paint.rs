@@ -61,11 +61,10 @@ mod tests {
 
     #[test]
     fn paint_packets_share_nested_objects_and_preserve_unmentioned_layout_and_source() {
-        let mut host = ();
-        let mut std = ();
+        let mut owner =
+            makepad_widgets::makepad_platform::makepad_script::ScriptVmHost::new((), ());
         let mut vm = ScriptVm {
-            host: &mut host,
-            std: &mut std,
+            host: owner.host_context(),
             bx: Box::new(ScriptVmBase::new()),
         };
         let source = vm.bx.heap.new_object();
