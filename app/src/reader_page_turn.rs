@@ -91,12 +91,16 @@ pub struct DrawReaderPageTurn {
 }
 
 const TURN_SECONDS: f64 = 0.32;
+// Safety cap so a corrupt/missing glyph or full atlas can never stall a page
+// turn indefinitely; normal HAL glyph loads finish in a few milliseconds.
+const MAX_GLYPH_WAIT_SECONDS: f64 = 0.8;
 
 #[derive(Default)]
 struct Transition {
     available: bool,
     forward: bool,
     waiting: bool,
+    waiting_since: Option<f64>,
     ready_frames: usize,
     started: Option<f64>,
 }
@@ -112,19 +116,29 @@ impl Transition {
         }
         self.forward = forward;
         self.waiting = true;
+        self.waiting_since = None;
         self.ready_frames = 0;
         true
     }
 
-    fn present(&mut self, now: f64, ready: bool) -> f32 {
-        self.available = ready;
+    fn present(&mut self, now: f64, ready: bool, glyphs_ready: bool) -> f32 {
+        self.available = ready && glyphs_ready;
         if self.waiting {
-            // Let native highlight geometry and newly loaded images settle
-            // before the incoming page becomes visible in the curl.
-            self.ready_frames = if ready { self.ready_frames + 1 } else { 0 };
+            // Let native highlight geometry, newly loaded images, and HAL
+            // glyph curves settle before freezing the incoming snapshot.
+            let timed_out = if glyphs_ready {
+                false
+            } else {
+                let since = *self.waiting_since.get_or_insert(now);
+                now.is_finite() && since.is_finite() && (now - since) >= MAX_GLYPH_WAIT_SECONDS
+            };
+            let settled = ready && (glyphs_ready || timed_out);
+            self.ready_frames = if settled { self.ready_frames + 1 } else { 0 };
             if self.ready_frames >= 2 {
                 self.waiting = false;
+                self.waiting_since = None;
                 self.started = Some(now);
+                self.available = ready;
             } else {
                 return 0.0;
             }
@@ -283,13 +297,14 @@ impl PageTurn {
         viewport: Rect,
         paper: Vec4f,
         ready: bool,
+        glyphs_ready: bool,
     ) {
         let Some(surface) = &mut self.surface else {
             return;
         };
         surface.list.end(cx);
         cx.end_pass(&surface.pass);
-        self.draw_cached(cx, draw, viewport, paper, ready);
+        self.draw_cached(cx, draw, viewport, paper, ready, glyphs_ready);
     }
 
     pub fn draw_cached(
@@ -299,10 +314,11 @@ impl PageTurn {
         viewport: Rect,
         paper: Vec4f,
         ready: bool,
+        glyphs_ready: bool,
     ) {
         let Some(surface) = &self.surface else { return };
         let was_busy = self.transition.busy();
-        draw.progress = self.transition.present(cx.time(), ready);
+        draw.progress = self.transition.present(cx.time(), ready, glyphs_ready);
         draw.backward = if self.transition.forward { 0.0 } else { 1.0 };
         draw.paper = paper;
         let old = if self.transition.busy() {
@@ -346,9 +362,11 @@ mod tests {
     fn no_animation_before_a_ready_snapshot() {
         let mut turn = Transition::default();
         assert!(!turn.request(true));
-        assert_eq!(turn.present(0.0, false), 1.0);
+        assert_eq!(turn.present(0.0, false, true), 1.0);
         assert!(!turn.request(true));
-        turn.present(0.0, true);
+        assert_eq!(turn.present(0.0, true, false), 1.0);
+        assert!(!turn.request(true));
+        turn.present(0.0, true, true);
         assert!(turn.request(true));
     }
 
@@ -359,13 +377,58 @@ mod tests {
             ..Default::default()
         };
         assert!(turn.request(true));
-        assert_eq!(turn.present(1.0, false), 0.0);
-        assert_eq!(turn.present(2.0, true), 0.0);
-        assert_eq!(turn.present(3.0, false), 0.0);
-        assert_eq!(turn.present(4.0, true), 0.0);
-        assert_eq!(turn.present(5.0, true), 0.0);
+        assert_eq!(turn.present(1.0, false, true), 0.0);
+        assert_eq!(turn.present(2.0, true, true), 0.0);
+        assert_eq!(turn.present(3.0, false, true), 0.0);
+        assert_eq!(turn.present(4.0, true, true), 0.0);
+        assert_eq!(turn.present(5.0, true, true), 0.0);
         assert!(!turn.waiting);
         assert_eq!(turn.started, Some(5.0));
+    }
+
+    #[test]
+    fn pending_glyphs_hold_back_snapshot_until_resolved() {
+        let mut turn = Transition {
+            available: true,
+            ..Default::default()
+        };
+        assert!(turn.request(true));
+        // Incoming page layout is ready, but CJK glyphs are still loading/pending.
+        assert_eq!(turn.present(1.0, true, false), 0.0);
+        assert!(turn.waiting);
+        assert_eq!(turn.started, None);
+        // One settled frame followed by another pending frame resets the counter.
+        assert_eq!(turn.present(1.016, true, true), 0.0);
+        assert_eq!(turn.present(1.032, true, false), 0.0);
+        assert!(turn.waiting);
+        assert_eq!(turn.started, None);
+        // Once all glyphs resolve, two consecutive settled frames start the turn.
+        assert_eq!(turn.present(1.048, true, true), 0.0);
+        assert!(turn.waiting);
+        assert_eq!(turn.present(1.064, true, true), 0.0);
+        assert!(!turn.waiting);
+        assert_eq!(turn.started, Some(1.064));
+    }
+
+    #[test]
+    fn pending_glyph_wait_is_bounded_by_safety_timeout() {
+        let mut turn = Transition {
+            available: true,
+            ..Default::default()
+        };
+        assert!(turn.request(true));
+        assert_eq!(turn.present(1.0, true, false), 0.0);
+        assert_eq!(turn.present(1.5, true, false), 0.0);
+        assert!(turn.waiting);
+        // Once the safety cap elapses, two frames release the turn instead of deadlocking.
+        assert_eq!(turn.present(1.0 + MAX_GLYPH_WAIT_SECONDS, true, false), 0.0);
+        assert!(turn.waiting);
+        assert_eq!(
+            turn.present(1.0 + MAX_GLYPH_WAIT_SECONDS + 0.016, true, false),
+            0.0
+        );
+        assert!(!turn.waiting);
+        assert_eq!(turn.started, Some(1.0 + MAX_GLYPH_WAIT_SECONDS + 0.016));
     }
 
     #[test]
@@ -376,11 +439,11 @@ mod tests {
                 ..Default::default()
             };
             assert!(turn.request(forward));
-            turn.present(0.0, true);
-            assert_eq!(turn.present(0.0, true), 0.0);
+            turn.present(0.0, true, true);
+            assert_eq!(turn.present(0.0, true, true), 0.0);
             let mut previous = 0.0;
             for frame in 1..=60 {
-                let progress = turn.present(frame as f64 / 60.0, true);
+                let progress = turn.present(frame as f64 / 60.0, true, true);
                 assert!(progress >= previous && progress <= 1.0);
                 previous = progress;
             }
@@ -398,8 +461,8 @@ mod tests {
         };
         assert!(turn.request(true));
         assert!(!turn.request(false));
-        turn.present(1.0, true);
-        turn.present(1.0, true);
+        turn.present(1.0, true, true);
+        turn.present(1.0, true, true);
         assert!(!turn.request(false));
         assert!(turn.forward);
     }

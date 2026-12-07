@@ -367,7 +367,9 @@ impl ChapterList {
             }
         });
         crate::chapter_image::with_measurement(measure, || {
-            crate::chapter_image::with_page_height(page_height, || item.draw_all_unscoped(cx));
+            crate::chapter_image::with_page_height(page_height, || {
+                cx.with_text_measure_only(measure, |cx| item.draw_all_unscoped(cx));
+            });
         });
         if code_cache_changed {
             if let Some(mut view) = item.borrow_mut::<View>() {

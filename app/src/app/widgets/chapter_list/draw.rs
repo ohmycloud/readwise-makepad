@@ -502,7 +502,8 @@ impl ChapterList {
         // Fill in the chapter and book index progressively with a bounded frame
         // budget. Priority: next spread -> current chapter prefix -> rest of
         // current chapter -> preceding chapters -> remaining chapters.
-        while measured < ACTIVE_MEASURE_MAX_BLOCKS
+        while !self.page_turn.busy()
+            && measured < ACTIVE_MEASURE_MAX_BLOCKS
             && started.elapsed().as_millis() < ACTIVE_MEASURE_BUDGET_MS
         {
             let mut cursor = self.pager.next;

@@ -468,20 +468,35 @@ impl Widget for ChapterList {
                 // Native paragraph areas stay valid in their retained pass.
                 // Only the empty host and the snapshot quad need drawing.
                 let _ = self.view.draw_walk(cx, scope, walk);
-                self.page_turn
-                    .draw_cached(cx, &mut self.draw_page_turn, viewport, paper, true);
+                self.page_turn.draw_cached(
+                    cx,
+                    &mut self.draw_page_turn,
+                    viewport,
+                    paper,
+                    true,
+                    true,
+                );
                 if let Some(forward) = self.pager.take_pending_turn(self.page_turn.busy()) {
                     Cx::post_action(ReaderPageTurn(forward));
                 }
                 return DrawStep::done();
             }
             let snapshot = self.page_turn.begin(cx, viewport, appearance, paper);
+            let pending_glyphs_before = cx.pending_glyph_draws();
             let result =
                 crate::ruby_word::with_frame_state(|| self.draw_pages(cx, scope, walk, viewport));
             if snapshot {
                 let ready = self.pager.page_ready();
-                self.page_turn
-                    .end(cx, &mut self.draw_page_turn, viewport, paper, ready);
+                let glyphs_ready =
+                    cx.pending_glyph_draws() == pending_glyphs_before && !cx.has_pending_glyphs();
+                self.page_turn.end(
+                    cx,
+                    &mut self.draw_page_turn,
+                    viewport,
+                    paper,
+                    ready,
+                    glyphs_ready,
+                );
             }
             if let Some(forward) = self.pager.take_pending_turn(self.page_turn.busy()) {
                 Cx::post_action(ReaderPageTurn(forward));

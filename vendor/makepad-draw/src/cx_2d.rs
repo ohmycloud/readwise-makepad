@@ -55,6 +55,8 @@ pub struct Cx2d<'a, 'b> {
     /// See [`GlyphCapture`].
     pub glyph_capture: Option<GlyphCapture>,
     force_redraw: bool,
+    pub(crate) text_measure_only: bool,
+    pub(crate) pending_glyph_draws: usize,
 }
 
 /// What a UI check reads back after a draw: where each text run was laid out
@@ -278,6 +280,8 @@ impl<'a, 'b> Cx2d<'a, 'b> {
             text_runs: None,
             glyph_capture: None,
             force_redraw: false,
+            text_measure_only: false,
+            pending_glyph_draws: 0,
         }
     }
 
@@ -478,5 +482,39 @@ impl<'a, 'b> Cx2d<'a, 'b> {
         let result = draw(self);
         self.force_redraw = previous;
         result
+    }
+
+    /// Measure text layout and ink bounds without emitting glyph draw instances
+    /// or requesting glyph curves/rasters from the HAL font service. Prevents
+    /// offscreen pagination from filling or evicting the active Slug/raster atlas.
+    pub fn with_text_measure_only<R>(
+        &mut self,
+        enabled: bool,
+        draw: impl FnOnce(&mut Self) -> R,
+    ) -> R {
+        let previous = self.text_measure_only;
+        self.text_measure_only = enabled;
+        let result = draw(self);
+        self.text_measure_only = previous;
+        result
+    }
+
+    /// Number of unresolved/blank glyph placeholders emitted so far in this
+    /// draw (including `NO_ROOM` glyphs awaiting atlas eviction).
+    pub fn pending_glyph_draws(&self) -> usize {
+        self.pending_glyph_draws
+    }
+
+    /// True when the current draw still has HAL glyph curves/rasters or an
+    /// initial system-font fallback index in flight. Offscreen page snapshots
+    /// must wait until this returns `false` so glyphs never pop in late.
+    pub fn has_pending_glyphs(&self) -> bool {
+        #[cfg(not(target_arch = "wasm32"))]
+        if self.cx.hal_glyph_loads() > 0 {
+            return true;
+        }
+        self.fonts
+            .try_borrow()
+            .is_ok_and(|fonts| fonts.system_index_waited())
     }
 }

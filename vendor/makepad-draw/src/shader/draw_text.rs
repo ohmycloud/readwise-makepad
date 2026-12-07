@@ -662,11 +662,15 @@ impl DrawText {
             self.glyph_depth = self.draw_depth;
             self.color = color;
             for (origin_in_lpxs, font_size_in_lpxs, rasterized_glyph) in glyphs {
+                let refreshed = rasterizer.borrow_mut().refresh_glyph(*rasterized_glyph);
+                if refreshed.atlas_kind == AtlasKind::Unresolved {
+                    cx.pending_glyph_draws += 1;
+                }
                 self.draw_rasterized_glyph(
                     *origin_in_lpxs,
                     *font_size_in_lpxs,
                     None,
-                    rasterizer.borrow_mut().refresh_glyph(*rasterized_glyph),
+                    refreshed,
                     &mut instances.instances,
                 );
             }
@@ -687,11 +691,15 @@ impl DrawText {
         self.char_index = 0.0;
         self.color = color;
         for (origin_in_lpxs, font_size_in_lpxs, rasterized_glyph) in glyphs {
+            let refreshed = rasterizer.borrow_mut().refresh_glyph(*rasterized_glyph);
+            if refreshed.atlas_kind == AtlasKind::Unresolved {
+                cx.pending_glyph_draws += 1;
+            }
             self.draw_rasterized_glyph(
                 *origin_in_lpxs,
                 *font_size_in_lpxs,
                 None,
-                rasterizer.borrow_mut().refresh_glyph(*rasterized_glyph),
+                refreshed,
                 &mut instances.instances,
             );
         }
@@ -765,10 +773,18 @@ impl DrawText {
         self.color = color;
         match glyph {
             PreparedGlyph::Slug(slug) => {
+                if slug.curve_count == 0 {
+                    cx.pending_glyph_draws += 1;
+                }
                 let aa_pad_in_lpxs = (self.get_aa_pad_px(cx.cx) / cx.current_dpi_factor() as f32).max(0.0);
                 self.draw_slug_glyph(origin_in_lpxs, font_size_in_lpxs, None, slug, aa_pad_in_lpxs, &mut instances.instances);
             }
-            PreparedGlyph::Raster(raster) => self.draw_rasterized_glyph(origin_in_lpxs, font_size_in_lpxs, None, raster, &mut instances.instances),
+            PreparedGlyph::Raster(raster) => {
+                if raster.atlas_kind == AtlasKind::Unresolved {
+                    cx.pending_glyph_draws += 1;
+                }
+                self.draw_rasterized_glyph(origin_in_lpxs, font_size_in_lpxs, None, raster, &mut instances.instances);
+            }
         }
         if batch_was_open {
             self.many_instances = Some(instances);
@@ -1192,7 +1208,9 @@ impl DrawText {
             // boundary — enabling RowAlign::Center to center text relative to
             // any inline widget (pill) on the same visual row.
 
-            self.update_draw_vars(cx);
+            if !cx.text_measure_only {
+                self.update_draw_vars(cx);
+            }
             self.glyph_depth = self.draw_depth;
             self.char_index = 0.0;
             let saved_extend_area = self.extend_area;
@@ -1252,7 +1270,16 @@ impl DrawText {
                 }
 
                 // Draw this row's glyphs as a separate aligned-instance batch.
-                if let Some(mut instances) = cx.begin_many_aligned_instances(&mut self.draw_vars) {
+                if cx.text_measure_only {
+                    if self.captured_ink_rows.is_some() {
+                        let ink = self.measure_row_ink(cx, row_origin, row);
+                        if let Some(rows) = self.captured_ink_rows.as_mut() {
+                            rows.push(ink);
+                        }
+                    }
+                } else if let Some(mut instances) =
+                    cx.begin_many_aligned_instances(&mut self.draw_vars)
+                {
                     self.draw_row(cx, row_origin, row, &mut instances.instances);
                     self.finish_many_instances(cx, instances);
                 }
@@ -1309,7 +1336,10 @@ impl DrawText {
             let end_y = cx.turtle().pos().y;
             cx.turtle_mut().move_to(dvec2(end_x, end_y));
             self.extend_area = saved_extend_area;
-            self.flush_slug_textures_if_allowed(cx);
+            if !cx.text_measure_only {
+                self.flush_slug_textures_if_allowed(cx);
+                note_glyph_uses(cx);
+            }
         } else {
             // ── SINGLE-WALK path (single-row text, reuse mode, or Linux/Win) ──
             if text.rows.iter().any(|row| !row.glyphs.is_empty()) {
@@ -1735,6 +1765,19 @@ impl DrawText {
         if cx.text_runs.is_some() {
             self.note_text_run(cx, origin_in_lpxs, text);
         }
+        if cx.text_measure_only {
+            if self.captured_ink_rows.is_some() {
+                for row in &text.rows {
+                    let row_origin =
+                        origin_in_lpxs + Size::from(row.origin_in_lpxs) * self.font_scale;
+                    let ink = self.measure_row_ink(cx, row_origin, row);
+                    if let Some(rows) = self.captured_ink_rows.as_mut() {
+                        rows.push(ink);
+                    }
+                }
+            }
+            return;
+        }
         {
             self.update_draw_vars(cx);
             if let Some(mut instances) = self.many_instances.take() {
@@ -1877,6 +1920,93 @@ impl DrawText {
         cx.cx.debug.area(area, vec4(0.0, 0.0, 1.0, 1.0));
     }
 
+    fn measure_row_ink(
+        &self,
+        cx: &mut Cx2d,
+        origin_in_lpxs: Point<f32>,
+        row: &LaidoutRow,
+    ) -> Option<Rect> {
+        let dpi_factor = cx.current_dpi_factor() as f32;
+        let aa_pad_in_lpxs = (self.get_aa_pad_px(cx.cx) / dpi_factor).max(0.0);
+        let mut ink: Option<Rect> = None;
+        for glyph in &row.glyphs {
+            let glyph_origin = Point::new(
+                origin_in_lpxs.x
+                    + (glyph.origin_in_lpxs.x + glyph.offset_in_lpxs()) * self.font_scale,
+                origin_in_lpxs.y + glyph.origin_in_lpxs.y * self.font_scale,
+            );
+            let font_size_in_lpxs = glyph.font_size_in_lpxs;
+            let dpxs_per_em = font_size_in_lpxs * dpi_factor;
+            let box_rect = if glyph.font.has_glyph_raster_image(glyph.id, dpxs_per_em) {
+                makepad_font_core::raster::plan_color(&glyph.font, glyph.id, dpxs_per_em).map(
+                    |plan| {
+                        let pad = makepad_font_core::raster::COLOR_PADDING as f32;
+                        let bounds_in_dpxs = TextRect::new(
+                            Point::new(
+                                plan.origin_in_dpxs.x - pad,
+                                -plan.origin_in_dpxs.y - plan.key.size.height as f32 + pad,
+                            ),
+                            Size::new(plan.key.size.width as f32, plan.key.size.height as f32),
+                        );
+                        let bounds_in_lpxs = bounds_in_dpxs.apply_transform(
+                            Transform::from_scale_uniform(
+                                font_size_in_lpxs / plan.dpxs_per_em * self.font_scale,
+                            )
+                            .translate(glyph_origin.x, glyph_origin.y),
+                        );
+                        (
+                            bounds_in_lpxs.origin.x as f64,
+                            (bounds_in_lpxs.origin.y + self.temp_y_shift * font_size_in_lpxs)
+                                as f64,
+                            bounds_in_lpxs.size.width as f64,
+                            bounds_in_lpxs.size.height as f64,
+                        )
+                    },
+                )
+            } else {
+                glyph.font.glyph_outline_rc(glyph.id).and_then(|outline| {
+                    let bounds = outline.bounds_in_ems();
+                    if bounds.size.width <= 0.000001 || bounds.size.height <= 0.000001 {
+                        return None;
+                    }
+                    let scale = font_size_in_lpxs * self.font_scale;
+                    let left = (glyph_origin.x + bounds.origin.x * scale - aa_pad_in_lpxs) as f64;
+                    let top = (glyph_origin.y
+                        + (-bounds.origin.y - bounds.size.height) * scale
+                        - aa_pad_in_lpxs
+                        + self.temp_y_shift * font_size_in_lpxs)
+                        as f64;
+                    let width = (bounds.size.width * scale + aa_pad_in_lpxs * 2.0) as f64;
+                    let height = (bounds.size.height * scale + aa_pad_in_lpxs * 2.0) as f64;
+                    Some((left, top, width, height))
+                })
+            };
+            let Some((left, top, width, height)) = box_rect else {
+                continue;
+            };
+            let right = left + width;
+            let bottom = top + height;
+            ink = Some(match ink {
+                Some(previous) => {
+                    let x = previous.pos.x.min(left);
+                    let y = previous.pos.y.min(top);
+                    Rect {
+                        pos: dvec2(x, y),
+                        size: dvec2(
+                            (previous.pos.x + previous.size.x).max(right) - x,
+                            (previous.pos.y + previous.size.y).max(bottom) - y,
+                        ),
+                    }
+                }
+                None => Rect {
+                    pos: dvec2(left, top),
+                    size: dvec2(width, height),
+                },
+            });
+        }
+        ink
+    }
+
     fn draw_row(
         &mut self,
         cx: &mut Cx2d,
@@ -2012,6 +2142,9 @@ impl DrawText {
 
         match self.resolve_glyph(cx, glyph) {
             Some(PreparedGlyph::Slug(slug_glyph)) => {
+                if slug_glyph.curve_count == 0 {
+                    cx.pending_glyph_draws += 1;
+                }
                 self.draw_slug_glyph(
                     glyph_origin,
                     glyph.font_size_in_lpxs,
@@ -2021,13 +2154,18 @@ impl DrawText {
                     output,
                 );
             }
-            Some(PreparedGlyph::Raster(rasterized_glyph)) => self.draw_rasterized_glyph(
-                glyph_origin,
-                glyph.font_size_in_lpxs,
-                glyph.color,
-                rasterized_glyph,
-                output,
-            ),
+            Some(PreparedGlyph::Raster(rasterized_glyph)) => {
+                if rasterized_glyph.atlas_kind == AtlasKind::Unresolved {
+                    cx.pending_glyph_draws += 1;
+                }
+                self.draw_rasterized_glyph(
+                    glyph_origin,
+                    glyph.font_size_in_lpxs,
+                    glyph.color,
+                    rasterized_glyph,
+                    output,
+                );
+            }
             None => {}
         }
     }
