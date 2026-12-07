@@ -7,7 +7,7 @@ use crate::reader_page_turn::{DrawReaderPageTurn, PageTurn};
 use crate::reader_paint::apply_widget_paint;
 use crate::reader_scroll::{ScrollBoundaryTurn, ScrollbarPointer};
 use crate::reader_settings_panel::{FontMenuTap, ReaderSettingsTab};
-use crate::reader_touch::{DoubleTap, ListTap, TapOutcome, ToolbarTap};
+use crate::reader_touch::{DoubleTap, ListTap, TapOutcome, ToolbarTap, TrackpadScrollGuard};
 use crate::reader_word::word_range_at;
 use crate::ruby_word::RubyWordAction;
 use crate::sample_chapter;

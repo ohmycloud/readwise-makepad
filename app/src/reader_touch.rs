@@ -1,7 +1,27 @@
 //! Touch selection starts with a whole word; a normal swipe remains scrolling.
 use makepad_widgets::makepad_platform::event::finger::{TAP_COUNT_DISTANCE, TAP_COUNT_TIME};
-use makepad_widgets::makepad_platform::event::TouchState;
+use makepad_widgets::makepad_platform::event::{ScrollEvent, ScrollPhase, TouchState};
 use makepad_widgets::{DVec2, Event, MouseButton, Rect};
+
+/// Covers Makepad 2.0 AppKit's 0.25s momentum arming window (`touches_began`)
+/// with a small clock/scheduling margin.
+const TRACKPAD_MOMENTUM_ARM_WINDOW: f64 = 0.30;
+/// Covers Makepad 2.0 AppKit's 0.30s touch-to-tap window (`touches_ended`)
+/// with a small scheduling margin.
+const TRACKPAD_SYNTHETIC_CLICK_WINDOW: f64 = 0.36;
+/// AppKit's `touches_ended` pushes `mouse_down` and `mouse_up` back-to-back in
+/// the same callback (microseconds apart). A deliberate physical click has a
+/// longer down->up hold duration.
+const TRACKPAD_SYNTHETIC_CLICK_MAX_DURATION: f64 = 0.025;
+/// Maximum age for treating an unended `Began`/`Changed`/`Momentum` phase as
+/// still actively scrolling if the OS drops an end event.
+const TRACKPAD_ACTIVE_SCROLL_TIMEOUT: f64 = 0.25;
+/// Brief grace window when `MomentumEnded` arrives right before `Touched` as a
+/// finger lands to catch kinetic scrolling.
+const TRACKPAD_MOMENTUM_STOP_RACE: f64 = 0.08;
+/// Brief grace window after `ScrollPhase::Ended` to reject uneven-finger-lift
+/// bounce taps at the end of a trackpad swipe.
+const TRACKPAD_SCROLL_END_COOLDOWN: f64 = 0.12;
 
 type Position = (usize, usize);
 
@@ -137,10 +157,204 @@ impl DoubleTap {
     }
 }
 
+#[derive(Clone, Copy)]
+struct MomentumTouch {
+    time: f64,
+    stopped_live_scroll: bool,
+}
+
+/// Tracks OS trackpad scroll and kinetic-momentum phases so scrollable lists
+/// reject inertia-stopping touches and Makepad 2.0 AppKit's synthesized
+/// `touches_ended` clicks without blocking deliberate clicks after scrolling.
+#[derive(Default)]
+pub struct TrackpadScrollGuard {
+    scroll_active: bool,
+    momentum_active: bool,
+    last_scroll_time: Option<f64>,
+    last_scroll_end_time: Option<f64>,
+    last_momentum_time: Option<f64>,
+    momentum_touch: Option<MomentumTouch>,
+    primary_down_time: Option<f64>,
+}
+
+impl TrackpadScrollGuard {
+    pub fn reset(&mut self) {
+        *self = Self::default();
+    }
+
+    fn is_live_scroll(&self, now: f64) -> bool {
+        let active_gesture = self.scroll_active
+            && self
+                .last_scroll_time
+                .is_some_and(|t| (0.0..=TRACKPAD_ACTIVE_SCROLL_TIMEOUT).contains(&(now - t)));
+        let active_momentum = self.momentum_active
+            && self
+                .last_momentum_time
+                .is_some_and(|t| (0.0..=TRACKPAD_ACTIVE_SCROLL_TIMEOUT).contains(&(now - t)));
+        active_gesture || active_momentum
+    }
+
+    fn is_recent_scroll_end(&self, now: f64) -> bool {
+        self.last_scroll_end_time
+            .is_some_and(|t| (0.0..=TRACKPAD_SCROLL_END_COOLDOWN).contains(&(now - t)))
+    }
+
+    fn is_momentum_touch_click(
+        &self,
+        up_time: f64,
+        down_time: Option<f64>,
+        block_live_stop: bool,
+    ) -> bool {
+        let Some(touch) = self.momentum_touch else {
+            return false;
+        };
+        if !(0.0..=TRACKPAD_SYNTHETIC_CLICK_WINDOW).contains(&(up_time - touch.time)) {
+            return false;
+        }
+        if block_live_stop && touch.stopped_live_scroll {
+            return true;
+        }
+        down_time.is_some_and(|down| {
+            (0.0..TRACKPAD_SYNTHETIC_CLICK_MAX_DURATION).contains(&(up_time - down))
+        })
+    }
+
+    pub fn observe_scroll(&mut self, scroll: &ScrollEvent) {
+        match scroll.phase {
+            ScrollPhase::Began | ScrollPhase::Changed => {
+                self.scroll_active = true;
+                self.momentum_active = false;
+                self.last_scroll_time = Some(scroll.time);
+                // AppKit disqualifies its synthetic tap on Began/Changed/Ended.
+                self.momentum_touch = None;
+            }
+            ScrollPhase::Ended => {
+                self.scroll_active = false;
+                self.last_scroll_time = Some(scroll.time);
+                self.last_scroll_end_time = Some(scroll.time);
+                self.momentum_touch = None;
+            }
+            ScrollPhase::Momentum => {
+                self.scroll_active = false;
+                self.momentum_active = true;
+                self.last_momentum_time = Some(scroll.time);
+                self.momentum_touch = None;
+            }
+            ScrollPhase::MomentumEnded => {
+                self.momentum_active = false;
+                // Keep `last_momentum_time` and `momentum_touch`: AppKit does
+                // not clear `last_momentum` on `MomentumEnded`, so lifting a
+                // finger within 0.25s can still synthesize a click.
+            }
+            ScrollPhase::Touched => {
+                let live_momentum = self.momentum_active
+                    && self.last_momentum_time.is_some_and(|t| {
+                        (0.0..=TRACKPAD_ACTIVE_SCROLL_TIMEOUT).contains(&(scroll.time - t))
+                    });
+                let recent_momentum = self.last_momentum_time.is_some_and(|t| {
+                    (0.0..=TRACKPAD_MOMENTUM_ARM_WINDOW).contains(&(scroll.time - t))
+                });
+                let stopped_race = self.last_momentum_time.is_some_and(|t| {
+                    (0.0..=TRACKPAD_MOMENTUM_STOP_RACE).contains(&(scroll.time - t))
+                });
+                let live_scroll = self.scroll_active
+                    && self.last_scroll_time.is_some_and(|t| {
+                        (0.0..=TRACKPAD_ACTIVE_SCROLL_TIMEOUT).contains(&(scroll.time - t))
+                    });
+                let recent_scroll_end = self.is_recent_scroll_end(scroll.time);
+                if live_momentum || recent_momentum || live_scroll || recent_scroll_end {
+                    self.momentum_touch = Some(MomentumTouch {
+                        time: scroll.time,
+                        stopped_live_scroll: live_momentum
+                            || stopped_race
+                            || live_scroll
+                            || recent_scroll_end,
+                    });
+                } else {
+                    self.momentum_touch = None;
+                }
+                self.momentum_active = false;
+                self.scroll_active = false;
+            }
+            ScrollPhase::None => {}
+        }
+    }
+
+    pub fn observe_mouse_move(&mut self, time: f64) {
+        if let Some(touch) = self.momentum_touch {
+            if !(0.0..=TRACKPAD_SYNTHETIC_CLICK_WINDOW).contains(&(time - touch.time)) {
+                self.momentum_touch = None;
+            }
+        }
+    }
+
+    fn allow_list_mouse_down(&mut self, time: f64, primary: bool) -> bool {
+        self.primary_down_time = primary.then_some(time);
+        if !primary {
+            return false;
+        }
+        let blocked_by_live_stop = self.momentum_touch.is_some_and(|touch| {
+            touch.stopped_live_scroll
+                && (0.0..=TRACKPAD_SYNTHETIC_CLICK_WINDOW).contains(&(time - touch.time))
+        });
+        !(self.is_live_scroll(time) || self.is_recent_scroll_end(time) || blocked_by_live_stop)
+    }
+
+    fn suppress_list_mouse_up(&mut self, time: f64, primary: bool) -> bool {
+        let down_time = if primary {
+            self.primary_down_time.take()
+        } else {
+            None
+        };
+        let suppressed = self.is_live_scroll(time)
+            || self.is_recent_scroll_end(time)
+            || self.is_momentum_touch_click(time, down_time, true);
+        if primary {
+            self.momentum_touch = None;
+        }
+        suppressed
+    }
+
+    /// Returns `true` on an `Event::MouseUp(PRIMARY)` synthesized back-to-back
+    /// by Makepad 2.0's AppKit `touches_ended` handler after trackpad momentum.
+    pub fn observe_event_for_phantom_click(&mut self, event: &Event) -> bool {
+        match event {
+            Event::Scroll(scroll) => {
+                self.observe_scroll(scroll);
+                false
+            }
+            Event::MouseMove(event) => {
+                self.observe_mouse_move(event.time);
+                false
+            }
+            Event::MouseDown(event) => {
+                self.primary_down_time =
+                    (event.button == MouseButton::PRIMARY).then_some(event.time);
+                false
+            }
+            Event::MouseUp(event) => {
+                if event.button != MouseButton::PRIMARY {
+                    return false;
+                }
+                let down_time = self.primary_down_time.take();
+                let phantom = self.is_momentum_touch_click(event.time, down_time, false);
+                self.momentum_touch = None;
+                phantom
+            }
+            Event::WindowLostFocus(_) | Event::LiveEdit | Event::ScriptReapply => {
+                self.reset();
+                false
+            }
+            _ => false,
+        }
+    }
+}
+
 /// A scrolling list must remember movement even if the pointer returns to its origin.
 #[derive(Default)]
 pub struct ListTap {
     origin: Option<(u64, DVec2)>,
+    trackpad: TrackpadScrollGuard,
 }
 
 impl ListTap {
@@ -181,25 +395,36 @@ impl ListTap {
                 false
             }
             Event::MouseDown(event) => {
-                self.origin = (event.button == MouseButton::PRIMARY && rect.contains(event.abs))
-                    .then_some((0, event.abs));
+                let primary = event.button == MouseButton::PRIMARY;
+                let allowed = self.trackpad.allow_list_mouse_down(event.time, primary);
+                self.origin = (allowed && rect.contains(event.abs)).then_some((0, event.abs));
                 false
             }
             Event::MouseMove(event) => {
+                self.trackpad.observe_mouse_move(event.time);
                 self.move_to(0, event.abs);
                 false
             }
             Event::MouseUp(event) => {
                 let primary = event.button == MouseButton::PRIMARY;
+                if self.trackpad.suppress_list_mouse_up(event.time, primary) {
+                    self.cancel();
+                    return false;
+                }
                 self.release(0, event.abs, rect) && primary
             }
-            Event::LongPress(_)
-            | Event::Scroll(_)
-            | Event::MouseLeave(_)
-            | Event::WindowLostFocus(_)
-            | Event::LiveEdit
-            | Event::ScriptReapply => {
+            Event::Scroll(scroll) => {
                 self.cancel();
+                self.trackpad.observe_scroll(scroll);
+                false
+            }
+            Event::LongPress(_) | Event::MouseLeave(_) => {
+                self.cancel();
+                false
+            }
+            Event::WindowLostFocus(_) | Event::LiveEdit | Event::ScriptReapply => {
+                self.cancel();
+                self.trackpad.reset();
                 false
             }
             _ => true,
@@ -511,6 +736,249 @@ mod tests {
         tap.allows_click(&start, list_rect());
         tap.allows_click(&Event::LiveEdit, list_rect());
         assert!(!tap.allows_click(&stop, list_rect()));
+    }
+
+    fn mouse_down_at(time: f64, abs: DVec2) -> Event {
+        use makepad_widgets::makepad_platform::event::MouseDownEvent;
+        use makepad_widgets::{Area, WindowId};
+        Event::MouseDown(MouseDownEvent {
+            abs,
+            time,
+            button: MouseButton::PRIMARY,
+            window_id: WindowId(0, 0),
+            modifiers: Default::default(),
+            handled: std::cell::Cell::new(Area::Empty),
+        })
+    }
+
+    fn mouse_move_at(time: f64, abs: DVec2) -> Event {
+        use makepad_widgets::makepad_platform::event::MouseMoveEvent;
+        use makepad_widgets::{Area, WindowId};
+        Event::MouseMove(MouseMoveEvent {
+            abs,
+            lock_delta: dvec2(0.0, 0.0),
+            time,
+            window_id: WindowId(0, 0),
+            modifiers: Default::default(),
+            handled: std::cell::Cell::new(Area::Empty),
+        })
+    }
+
+    fn mouse_up_at(time: f64, abs: DVec2) -> Event {
+        use makepad_widgets::makepad_platform::event::MouseUpEvent;
+        use makepad_widgets::WindowId;
+        Event::MouseUp(MouseUpEvent {
+            abs,
+            time,
+            button: MouseButton::PRIMARY,
+            window_id: WindowId(0, 0),
+            modifiers: Default::default(),
+        })
+    }
+
+    fn scroll_event(time: f64, phase: ScrollPhase, scroll: DVec2, is_mouse: bool) -> Event {
+        Event::Scroll(ScrollEvent {
+            abs: dvec2(100.0, 200.0),
+            scroll,
+            window_id: makepad_widgets::WindowId(0, 0),
+            modifiers: Default::default(),
+            handled_x: Default::default(),
+            handled_y: Default::default(),
+            is_mouse,
+            time,
+            phase,
+        })
+    }
+
+    #[test]
+    fn list_trackpad_momentum_stop_and_phantom_click_never_activate() {
+        let p = dvec2(100.0, 200.0);
+
+        // 1. Makepad 2.0 AppKit `touches_ended` phantom click after touching
+        // trackpad to stop kinetic scrolling.
+        let mut tap = ListTap::default();
+        tap.allows_click(
+            &scroll_event(1.00, ScrollPhase::Began, dvec2(0.0, -10.0), false),
+            list_rect(),
+        );
+        tap.allows_click(
+            &scroll_event(1.02, ScrollPhase::Changed, dvec2(0.0, -30.0), false),
+            list_rect(),
+        );
+        tap.allows_click(
+            &scroll_event(1.05, ScrollPhase::Ended, dvec2(0.0, 0.0), false),
+            list_rect(),
+        );
+        tap.allows_click(
+            &scroll_event(1.07, ScrollPhase::Momentum, dvec2(0.0, -20.0), false),
+            list_rect(),
+        );
+        tap.allows_click(
+            &scroll_event(1.12, ScrollPhase::Touched, dvec2(0.0, 0.0), false),
+            list_rect(),
+        );
+        tap.allows_click(
+            &scroll_event(1.122, ScrollPhase::MomentumEnded, dvec2(0.0, 0.0), false),
+            list_rect(),
+        );
+        tap.allows_click(&mouse_down_at(1.2500, p), list_rect());
+        assert!(!tap.allows_click(&mouse_up_at(1.2501, p), list_rect()));
+
+        // 2. MomentumEnded arrives right before Touched (stop race), followed
+        // by a physical click stopping inertia.
+        let mut tap = ListTap::default();
+        tap.allows_click(
+            &scroll_event(2.00, ScrollPhase::Momentum, dvec2(0.0, -18.0), false),
+            list_rect(),
+        );
+        tap.allows_click(
+            &scroll_event(2.01, ScrollPhase::MomentumEnded, dvec2(0.0, 0.0), false),
+            list_rect(),
+        );
+        tap.allows_click(
+            &scroll_event(2.015, ScrollPhase::Touched, dvec2(0.0, 0.0), false),
+            list_rect(),
+        );
+        tap.allows_click(&mouse_down_at(2.03, p), list_rect());
+        assert!(!tap.allows_click(&mouse_up_at(2.11, p), list_rect()));
+
+        // 3. Moving the cursor with one finger within AppKit's 0.25s post-momentum
+        // window and lifting triggers a back-to-back synthetic click; must reject.
+        let mut tap = ListTap::default();
+        tap.allows_click(
+            &scroll_event(3.00, ScrollPhase::Momentum, dvec2(0.0, -12.0), false),
+            list_rect(),
+        );
+        tap.allows_click(
+            &scroll_event(3.02, ScrollPhase::MomentumEnded, dvec2(0.0, 0.0), false),
+            list_rect(),
+        );
+        tap.allows_click(
+            &scroll_event(3.18, ScrollPhase::Touched, dvec2(0.0, 0.0), false),
+            list_rect(),
+        );
+        tap.allows_click(&mouse_move_at(3.22, dvec2(140.0, 260.0)), list_rect());
+        tap.allows_click(&mouse_down_at(3.3200, dvec2(140.0, 260.0)), list_rect());
+        assert!(!tap.allows_click(&mouse_up_at(3.3201, dvec2(140.0, 260.0)), list_rect()));
+
+        // 4. Direct physical click while momentum is still active (inertia stop).
+        let mut tap = ListTap::default();
+        tap.allows_click(
+            &scroll_event(4.00, ScrollPhase::Momentum, dvec2(0.0, -15.0), false),
+            list_rect(),
+        );
+        tap.allows_click(&mouse_down_at(4.02, p), list_rect());
+        assert!(!tap.allows_click(&mouse_up_at(4.10, p), list_rect()));
+
+        // 5. Uneven-finger-lift bounce right after ScrollPhase::Ended.
+        let mut tap = ListTap::default();
+        tap.allows_click(
+            &scroll_event(5.00, ScrollPhase::Changed, dvec2(0.0, -15.0), false),
+            list_rect(),
+        );
+        tap.allows_click(
+            &scroll_event(5.02, ScrollPhase::Ended, dvec2(0.0, 0.0), false),
+            list_rect(),
+        );
+        tap.allows_click(&mouse_down_at(5.06, p), list_rect());
+        assert!(!tap.allows_click(&mouse_up_at(5.061, p), list_rect()));
+    }
+
+    #[test]
+    fn list_allows_deliberate_clicks_after_scroll_stops_and_after_mouse_wheel() {
+        let p = dvec2(100.0, 200.0);
+
+        // 1. Deliberate physical click after momentum has already ended.
+        let mut tap = ListTap::default();
+        tap.allows_click(
+            &scroll_event(1.00, ScrollPhase::Momentum, dvec2(0.0, -12.0), false),
+            list_rect(),
+        );
+        tap.allows_click(
+            &scroll_event(1.02, ScrollPhase::MomentumEnded, dvec2(0.0, 0.0), false),
+            list_rect(),
+        );
+        tap.allows_click(
+            &scroll_event(1.18, ScrollPhase::Touched, dvec2(0.0, 0.0), false),
+            list_rect(),
+        );
+        tap.allows_click(&mouse_down_at(1.20, p), list_rect());
+        assert!(tap.allows_click(&mouse_up_at(1.28, p), list_rect()));
+
+        // 2. macOS tap-to-click once outside the 0.30s post-momentum arming window.
+        let mut tap = ListTap::default();
+        tap.allows_click(
+            &scroll_event(2.00, ScrollPhase::Momentum, dvec2(0.0, -12.0), false),
+            list_rect(),
+        );
+        tap.allows_click(
+            &scroll_event(2.02, ScrollPhase::MomentumEnded, dvec2(0.0, 0.0), false),
+            list_rect(),
+        );
+        tap.allows_click(
+            &scroll_event(2.35, ScrollPhase::Touched, dvec2(0.0, 0.0), false),
+            list_rect(),
+        );
+        tap.allows_click(&mouse_down_at(2.4000, p), list_rect());
+        assert!(tap.allows_click(&mouse_up_at(2.4005, p), list_rect()));
+
+        // 3. Discrete mouse wheel scroll followed immediately by a click.
+        let mut tap = ListTap::default();
+        tap.allows_click(
+            &scroll_event(3.00, ScrollPhase::None, dvec2(0.0, -32.0), true),
+            list_rect(),
+        );
+        tap.allows_click(&mouse_down_at(3.05, p), list_rect());
+        assert!(tap.allows_click(&mouse_up_at(3.12, p), list_rect()));
+    }
+
+    #[test]
+    fn app_trackpad_guard_suppresses_only_appkit_phantom_clicks() {
+        let p = dvec2(40.0, 80.0);
+        let mut guard = TrackpadScrollGuard::default();
+
+        // Phantom click synthesized after scrolling and moving pointer to sidebar.
+        assert!(!guard.observe_event_for_phantom_click(&scroll_event(
+            1.00,
+            ScrollPhase::Momentum,
+            dvec2(0.0, -20.0),
+            false
+        )));
+        assert!(!guard.observe_event_for_phantom_click(&scroll_event(
+            1.15,
+            ScrollPhase::Touched,
+            dvec2(0.0, 0.0),
+            false
+        )));
+        assert!(!guard.observe_event_for_phantom_click(&mouse_move_at(1.20, p)));
+        assert!(!guard.observe_event_for_phantom_click(&mouse_down_at(1.2800, p)));
+        assert!(guard.observe_event_for_phantom_click(&mouse_up_at(1.2801, p)));
+
+        // Deliberate physical click on a sidebar button right after scrolling.
+        assert!(!guard.observe_event_for_phantom_click(&scroll_event(
+            2.00,
+            ScrollPhase::Momentum,
+            dvec2(0.0, -20.0),
+            false
+        )));
+        assert!(!guard.observe_event_for_phantom_click(&scroll_event(
+            2.12,
+            ScrollPhase::Touched,
+            dvec2(0.0, 0.0),
+            false
+        )));
+        assert!(!guard.observe_event_for_phantom_click(&mouse_down_at(2.14, p)));
+        assert!(!guard.observe_event_for_phantom_click(&mouse_up_at(2.22, p)));
+
+        // Normal tap-to-click with no recent trackpad momentum.
+        assert!(!guard.observe_event_for_phantom_click(&scroll_event(
+            5.00,
+            ScrollPhase::Touched,
+            dvec2(0.0, 0.0),
+            false
+        )));
+        assert!(!guard.observe_event_for_phantom_click(&mouse_down_at(5.0500, p)));
+        assert!(!guard.observe_event_for_phantom_click(&mouse_up_at(5.0502, p)));
     }
 
     #[test]

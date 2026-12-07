@@ -20,6 +20,7 @@ pub(in crate::app) struct NavigationState {
     pub(in crate::app) virtual_keyboard_height: f64,
     pub(in crate::app) safe_area_insets: SafeAreaInsets,
     pub(in crate::app) app_in_foreground: bool,
+    pub(in crate::app) trackpad_guard: TrackpadScrollGuard,
 }
 
 /// Bookshelf filtering, action menu overlay, modal editors, and import / LAN transfer state.

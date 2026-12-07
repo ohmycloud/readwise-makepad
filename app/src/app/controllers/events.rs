@@ -584,7 +584,26 @@ impl App {
         } else {
             self.customise.font_tap.cancel();
         }
-        self.ui.handle_event(cx, event, &mut Scope::empty());
+        let suppress_phantom_click = self
+            .nav
+            .trackpad_guard
+            .observe_event_for_phantom_click(event);
+        if suppress_phantom_click {
+            // Still forward MouseUp so every widget clears its finger capture
+            // and pressed visual state, while dropping phantom click actions.
+            let mut actions = cx.capture_actions(|cx| {
+                self.ui.handle_event(cx, event, &mut Scope::empty());
+            });
+            actions.retain(|action| {
+                !action.as_widget_action().is_some_and(|action| {
+                    matches!(action.cast(), ViewAction::FingerUp(_))
+                        || matches!(action.cast(), ButtonAction::Clicked(_))
+                })
+            });
+            cx.extend_actions(actions);
+        } else {
+            self.ui.handle_event(cx, event, &mut Scope::empty());
+        }
         if matches!(event, Event::Draw(_) | Event::WindowGeomChange(_)) {
             self.sync_reader_toolbar_placement(cx);
             if self.customise.draft.is_some() {
