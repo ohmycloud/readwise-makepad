@@ -2181,3 +2181,92 @@ async fn statistics_page_renders_locale_aware_numbers_and_dates() {
         "12,345"
     );
 }
+
+#[tokio::test]
+async fn pdf_reader_uses_page_labels_and_exposes_page_fragment_api() {
+    let dir = tempfile::tempdir().unwrap();
+    let state = State::open(dir.path().join("data"), vec!["localhost:3000".into()])
+        .await
+        .unwrap();
+    let assets_dir = dir.path().join("assets");
+    std::fs::create_dir_all(&assets_dir).unwrap();
+    let router = router(state, test_assets(&assets_dir));
+
+    // Import a multi-page PDF without outline (vector-figure.pdf has 6 pages).
+    let pdf_bytes = include_bytes!("../tests/fixtures/vector-figure.pdf");
+    let (status, _, body) = request(
+        &router,
+        "POST",
+        "/api/import",
+        "multipart/form-data; boundary=test-boundary",
+        multipart_file(pdf_bytes, true, "sample.pdf"),
+        "localhost:3000",
+        true,
+    )
+    .await;
+    assert_eq!(status, 200, "{body}");
+    let pdf_id = serde_json::from_str::<serde_json::Value>(&body).unwrap()["id"]
+        .as_str()
+        .unwrap()
+        .to_owned();
+
+    // Chinese SSR shows page position (not chapter position) and page navigation controls.
+    let (status, _, html) = get(&router, &format!("/read/{pdf_id}/0")).await;
+    assert_eq!(status, 200);
+    assert!(html.contains("data-is-pdf=\"true\""));
+    assert!(html.contains("data-i18n-format=\"pdf_page_position\""));
+    assert!(!html.contains("data-i18n-format=\"chapter_position\""));
+    let footer = html
+        .split("<footer class=\"chapter-navigation\">")
+        .nth(1)
+        .and_then(|s| s.split("</footer>").next())
+        .expect("chapter-navigation footer rendered");
+    assert!(footer.contains("下一页 →"));
+    assert!(!footer.contains("下一章 →"));
+    assert!(html.contains("id=\"load-next-pdf-page\""));
+
+    // Page fragment API serves annotated blocks for PDF pages.
+    let (status, _, frag_body) = get(&router, &format!("/api/books/{pdf_id}/pages/1")).await;
+    assert_eq!(status, 200, "{frag_body}");
+    let frag: serde_json::Value = serde_json::from_str(&frag_body).unwrap();
+    assert_eq!(frag["chapter"], 1);
+    assert!(frag["blocks"].as_array().is_some_and(|b| !b.is_empty()));
+    assert_eq!(frag["total"], 6);
+
+    // English locale shows Page 1 / 6 rather than Chapter 1 / 6.
+    assert_eq!(
+        post(&router, "/api/preferences", serde_json::json!({"language": "en"}))
+            .await
+            .0,
+        200
+    );
+    let (status, _, en_html) = get(&router, &format!("/read/{pdf_id}/0")).await;
+    assert_eq!(status, 200);
+    assert!(en_html.contains("Page ") && en_html.contains("6"));
+    assert!(!en_html.contains("Chapter 1"));
+
+    // EPUB still keeps chapter_position and rejects the PDF-only page fragment API.
+    let (status, _, epub_body) = request(
+        &router,
+        "POST",
+        "/api/import",
+        "multipart/form-data; boundary=test-boundary",
+        multipart(&epub(), true),
+        "localhost:3000",
+        true,
+    )
+    .await;
+    assert_eq!(status, 200, "{epub_body}");
+    let epub_id = serde_json::from_str::<serde_json::Value>(&epub_body).unwrap()["id"]
+        .as_str()
+        .unwrap()
+        .to_owned();
+    let (status, _, epub_html) = get(&router, &format!("/read/{epub_id}/0")).await;
+    assert_eq!(status, 200);
+    assert!(epub_html.contains("data-is-pdf=\"false\""));
+    assert!(epub_html.contains("data-i18n-format=\"chapter_position\""));
+    assert_eq!(
+        get(&router, &format!("/api/books/{epub_id}/pages/0")).await.0,
+        404
+    );
+}

@@ -6,7 +6,7 @@ use crate::{
 };
 use readwise_core::{
     Db,
-    books::models::BookShelfItem,
+    books::{epub_meta::TocEntry, models::BookShelfItem},
     settings::EnglishLevel,
     vocab::{lemma::lemmatize, models::VocabBookAddInput},
 };
@@ -69,6 +69,17 @@ impl Drop for BlockingDb {
     }
 }
 
+pub struct PdfChapterNav {
+    pub index: usize,
+    pub total: usize,
+    /// `None` for leading front-matter pages before the first outline entry.
+    pub title: Option<String>,
+    pub start_page: usize,
+    pub end_page: usize,
+    pub prev_chapter_page: Option<usize>,
+    pub next_chapter_page: Option<usize>,
+}
+
 pub struct ReaderPage {
     pub book: BookShelfItem,
     pub title: String,
@@ -76,6 +87,8 @@ pub struct ReaderPage {
     pub prev_chapter: Option<usize>,
     pub next_chapter: Option<usize>,
     pub total: usize,
+    pub is_pdf: bool,
+    pub pdf_chapter: Option<PdfChapterNav>,
     pub blocks: Vec<String>,
     pub toc: Vec<(String, usize, usize, Option<String>)>,
     pub preferences: Preferences,
@@ -360,6 +373,11 @@ impl Library {
         };
         let prev_chapter = (0..chapter).rev().find(|&i| !is_blank(i));
         let next_chapter = ((chapter + 1)..content.chapters.len()).find(|&i| !is_blank(i));
+        let pdf_chapter = if is_pdf {
+            pdf_chapter_nav(&content.toc, content.chapters.len(), chapter, &is_blank)
+        } else {
+            None
+        };
         Ok(Some(ReaderPage {
             book,
             title: selected.title.clone(),
@@ -367,6 +385,8 @@ impl Library {
             prev_chapter,
             next_chapter,
             total: content.chapters.len(),
+            is_pdf,
+            pdf_chapter,
             blocks,
             toc: content
                 .toc
@@ -435,6 +455,114 @@ impl Library {
     }
 }
 
+/// Derives logical PDF chapters from the document outline (`toc`), leaving
+/// underlying per-page chapter indices and highlight/anchor coordinates intact.
+/// Returns `None` when the PDF has no real outline (fallback `PDF 1..N` entries)
+/// or fewer than two distinct chapter start pages.
+pub fn pdf_chapter_nav(
+    toc: &[TocEntry],
+    total_pages: usize,
+    current_page: usize,
+    is_blank: &impl Fn(usize) -> bool,
+) -> Option<PdfChapterNav> {
+    if total_pages == 0 || current_page >= total_pages || toc.is_empty() {
+        return None;
+    }
+    let is_fallback_page_toc = toc.len() == total_pages
+        && toc
+            .iter()
+            .enumerate()
+            .all(|(i, e)| e.level == 0 && e.chapter == i && e.title == format!("PDF {}", i + 1));
+    if is_fallback_page_toc {
+        return None;
+    }
+
+    let min_level = toc.iter().map(|e| e.level).min()?;
+    let unique_at_level = |level: usize| -> Vec<(usize, String)> {
+        let mut by_page = std::collections::BTreeMap::<usize, String>::new();
+        for entry in toc {
+            if entry.level == level && entry.chapter < total_pages {
+                let title = entry.title.trim();
+                if !title.is_empty() {
+                    by_page.entry(entry.chapter).or_insert_with(|| title.to_owned());
+                }
+            }
+        }
+        by_page.into_iter().collect()
+    };
+
+    let l0 = unique_at_level(min_level);
+    let l1 = unique_at_level(min_level + 1);
+
+    let starts: Vec<(usize, String)> = if l0.len() <= 1 && l1.len() >= 2 {
+        // Single root wrapper node (e.g. Book Title at level 0, Chapters at level 1).
+        l1
+    } else if l0.len() <= 4 && total_pages >= 100 && l1.len() >= 5 {
+        // Part-grouped outline (few Part entries at level 0, Chapters at level 1).
+        // Keep level-1 chapters plus any childless level-0 entries (Preface/Appendix).
+        let mut by_page = std::collections::BTreeMap::<usize, String>::new();
+        for (i, entry) in toc.iter().enumerate() {
+            if entry.chapter >= total_pages {
+                continue;
+            }
+            let title = entry.title.trim();
+            if title.is_empty() {
+                continue;
+            }
+            if entry.level == min_level + 1 {
+                by_page.entry(entry.chapter).or_insert_with(|| title.to_owned());
+            } else if entry.level == min_level {
+                let has_child = toc[i + 1..]
+                    .iter()
+                    .take_while(|next| next.level > min_level)
+                    .any(|next| next.level == min_level + 1 && next.chapter < total_pages);
+                if !has_child {
+                    by_page.entry(entry.chapter).or_insert_with(|| title.to_owned());
+                }
+            }
+        }
+        by_page.into_iter().collect()
+    } else {
+        l0
+    };
+
+    if starts.len() < 2 {
+        return None;
+    }
+
+    let mut sections: Vec<(Option<String>, usize, usize)> = Vec::with_capacity(starts.len() + 1);
+    if starts[0].0 > 0 {
+        sections.push((None, 0, starts[0].0));
+    }
+    for (i, (start, title)) in starts.iter().enumerate() {
+        let end = starts.get(i + 1).map_or(total_pages, |(next, _)| *next);
+        if *start < end {
+            sections.push((Some(title.clone()), *start, end));
+        }
+    }
+
+    let sec_idx = sections
+        .iter()
+        .position(|(_, start, end)| current_page >= *start && current_page < *end)?;
+    let (title, start_page, end_page) = sections[sec_idx].clone();
+    let first_non_blank = |start: usize, end: usize| (start..end).find(|&p| !is_blank(p));
+    let prev_chapter_page = (0..sec_idx)
+        .rev()
+        .find_map(|i| first_non_blank(sections[i].1, sections[i].2));
+    let next_chapter_page = ((sec_idx + 1)..sections.len())
+        .find_map(|i| first_non_blank(sections[i].1, sections[i].2));
+
+    Some(PdfChapterNav {
+        index: sec_idx,
+        total: sections.len(),
+        title,
+        start_page,
+        end_page,
+        prev_chapter_page,
+        next_chapter_page,
+    })
+}
+
 pub fn validate_word(word: &str) -> Result<String, String> {
     if word.len() < 2
         || word.len() > 80
@@ -501,5 +629,57 @@ mod tests {
         ] {
             assert!(validate_word(word).is_err());
         }
+    }
+
+    #[test]
+    fn pdf_chapter_nav_ignores_fallback_page_toc() {
+        let toc: Vec<TocEntry> = (0..10)
+            .map(|p| TocEntry {
+                title: format!("PDF {}", p + 1),
+                level: 0,
+                chapter: p,
+                fragment: None,
+            })
+            .collect();
+        assert!(pdf_chapter_nav(&toc, 10, 3, &|_| false).is_none());
+    }
+
+    #[test]
+    fn pdf_chapter_nav_groups_outline_chapters_and_skips_blank_pages() {
+        let toc = vec![
+            TocEntry { title: "Chapter 1: Intro".into(), level: 0, chapter: 10, fragment: None },
+            TocEntry { title: "1.1 Overview".into(), level: 1, chapter: 11, fragment: None },
+            TocEntry { title: "Chapter 2: Prompting".into(), level: 0, chapter: 31, fragment: None },
+            TocEntry { title: "2.7 Hallucinations".into(), level: 1, chapter: 52, fragment: None },
+            TocEntry { title: "Chapter 3: Evals".into(), level: 0, chapter: 70, fragment: None },
+        ];
+        // Page 52 (human page 53) sits inside Chapter 2 (pages 31..70).
+        let nav = pdf_chapter_nav(&toc, 120, 52, &|p| p == 70).unwrap();
+        assert_eq!(nav.index, 2); // 0=front matter, 1=Ch1, 2=Ch2, 3=Ch3
+        assert_eq!(nav.total, 4);
+        assert_eq!(nav.title.as_deref(), Some("Chapter 2: Prompting"));
+        assert_eq!((nav.start_page, nav.end_page), (31, 70));
+        assert_eq!(nav.prev_chapter_page, Some(10));
+        assert_eq!(nav.next_chapter_page, Some(71)); // skipped blank page 70
+    }
+
+    #[test]
+    fn pdf_chapter_nav_promotes_part_wrapped_chapters() {
+        let toc = vec![
+            TocEntry { title: "Preface".into(), level: 0, chapter: 2, fragment: None },
+            TocEntry { title: "Part 1".into(), level: 0, chapter: 10, fragment: None },
+            TocEntry { title: "Chapter 1".into(), level: 1, chapter: 11, fragment: None },
+            TocEntry { title: "Chapter 2".into(), level: 1, chapter: 45, fragment: None },
+            TocEntry { title: "Chapter 3".into(), level: 1, chapter: 90, fragment: None },
+            TocEntry { title: "Part 2".into(), level: 0, chapter: 130, fragment: None },
+            TocEntry { title: "Chapter 4".into(), level: 1, chapter: 131, fragment: None },
+            TocEntry { title: "Chapter 5".into(), level: 1, chapter: 180, fragment: None },
+            TocEntry { title: "Appendix".into(), level: 0, chapter: 240, fragment: None },
+        ];
+        let nav = pdf_chapter_nav(&toc, 260, 52, &|_| false).unwrap();
+        assert_eq!(nav.title.as_deref(), Some("Chapter 2"));
+        assert_eq!((nav.start_page, nav.end_page), (45, 90));
+        assert_eq!(nav.prev_chapter_page, Some(11));
+        assert_eq!(nav.next_chapter_page, Some(90));
     }
 }

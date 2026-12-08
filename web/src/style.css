@@ -88,6 +88,8 @@ h2 { font-size: 20px; font-weight: 550; line-height: 1.4; }
 .reading-content::highlight(rw-selection), .reading-content::highlight(rw-0), .reading-content::highlight(rw-1), .reading-content::highlight(rw-2), .reading-content::highlight(rw-3) { background: transparent; }
 #reading-content [data-highlight-background] { background-color: var(--rw-highlight-base); background-image: var(--rw-highlight-background); background-size: 100% 100%; background-repeat: no-repeat; background-origin: border-box; }
 .chapter-kicker { font: 12px/1.5 system-ui, sans-serif; color: var(--muted); letter-spacing: .1em; margin-bottom: 32px; }
+.pdf-stream-controls { display: flex; justify-content: center; margin-top: 20px; }
+.pdf-stream-controls[hidden] { display: none; }
 .reader-block { margin-bottom: var(--paragraph-gap, .9em); }
 .reader-block p { margin-bottom: var(--paragraph-gap, .9em); text-align: var(--reader-align, left); text-indent: var(--reader-indent, 0); }
 .reader-block pre, .reader-block table, .reader-block img { max-width: 100%; break-inside: avoid-column; }

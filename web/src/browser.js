@@ -6,9 +6,14 @@ const article = $("#reading-content");
 const encoder = new TextEncoder();
 let toastTimer;
 let translate = text => text;
+let formatMessage = (key) => key;
 let pager;
+const navigateWithFlush = async url => {
+  await Promise.race([flushProgress(), new Promise(resolve => setTimeout(resolve, 1000))]);
+  location.assign(url);
+};
 const readerReady = article ? import(article.dataset.pagerSrc).then(({ createPager }) => {
-  pager = createPager({ article, textNodes, textPoint, byteOffset, pointRect, save: flushProgress });
+  pager = createPager({ article, textNodes, textPoint, byteOffset, pointRect, save: flushProgress, navigate: navigateWithFlush });
 }) : Promise.resolve();
 
 function toast(message) {
@@ -87,6 +92,16 @@ function pointRect(point) {
   return rect.height ? rect : point.node.parentElement.getBoundingClientRect();
 }
 
+function blockChapter(block) {
+  return Number(block.dataset.chapter ?? article.dataset.chapter);
+}
+
+function findBlock(chapter, blockIndex) {
+  return $$("[data-block]", article).find(
+    block => blockChapter(block) === chapter && Number(block.dataset.block) === blockIndex,
+  ) || $$("[data-block]", article).find(block => Number(block.dataset.block) === blockIndex);
+}
+
 function captureAnchor() {
   if (!article) return null;
   if (pager?.active()) return pager.capture();
@@ -109,7 +124,7 @@ function captureAnchor() {
   if (!point || !nodes.includes(point.node)) point = nodes[0] ? { node: nodes[0], offset: 0 } : null;
   const offset = point ? byteOffset(nodes, point.node, point.offset) : 0;
   return {
-    chapter: Number(article.dataset.chapter), block: Number(block.dataset.block), offset,
+    chapter: blockChapter(block), block: Number(block.dataset.block), offset,
     screenY: pointRect(point)?.top ?? rect.top,
   };
 }
@@ -117,7 +132,7 @@ function captureAnchor() {
 function restoreAnchor(anchor, saved = false) {
   if (!anchor || !article) return;
   if (pager?.restore(anchor)) return;
-  const block = $$("[data-block]", article).find(block => Number(block.dataset.block) === anchor.block);
+  const block = findBlock(anchor.chapter, anchor.block);
   if (!block) return;
   const rect = pointRect(textPoint(block, anchor.offset));
   const top = rect?.top ?? block.getBoundingClientRect().top;
@@ -168,7 +183,11 @@ if (article) {
     await document.fonts.ready;
     pager.configure(JSON.parse(article.dataset.preferences));
     await new Promise(resolve => requestAnimationFrame(() => requestAnimationFrame(resolve)));
-    if (!location.hash) {
+    if (new URLSearchParams(location.search).get("edge") === "end") {
+      if (pager.active()) pager.jumpToEnd();
+      else window.scrollTo(0, document.documentElement.scrollHeight);
+      history.replaceState(null, "", location.pathname + location.hash);
+    } else if (!location.hash) {
       let anchor = {
         chapter: Number(article.dataset.chapter), block: Number(article.dataset.resumeBlock),
         offset: Number(article.dataset.resumeOffset),
@@ -350,10 +369,13 @@ function readSelection() {
     }
   }
   const parts = [];
+  const segmentsByChapter = new Map();
   let firstPoint, lastPoint;
   for (const block of $$("[data-block]", article)) {
     if (!range.intersectsNode(block)) continue;
     let text = "";
+    const ch = blockChapter(block);
+    const blockIdx = Number(block.dataset.block);
     const nodes = textNodes(block);
     for (const node of nodes) {
       if (!range.intersectsNode(node)) continue;
@@ -361,15 +383,24 @@ function readSelection() {
       const end = node === range.endContainer ? range.endOffset : node.length;
       const part = node.textContent.slice(start, end);
       if (part) {
-        firstPoint ||= { block: Number(block.dataset.block), offset: byteOffset(nodes, node, start) };
-        lastPoint = { block: Number(block.dataset.block), offset: byteOffset(nodes, node, end) };
+        const startByte = byteOffset(nodes, node, start);
+        const endByte = byteOffset(nodes, node, end);
+        firstPoint ||= { chapter: ch, block: blockIdx, offset: startByte };
+        lastPoint = { chapter: ch, block: blockIdx, offset: endByte };
+        let seg = segmentsByChapter.get(ch);
+        if (!seg) {
+          seg = { chapter: ch, start: { block: blockIdx, offset: startByte }, end: { block: blockIdx, offset: endByte } };
+          segmentsByChapter.set(ch, seg);
+        } else {
+          seg.end = { block: blockIdx, offset: endByte };
+        }
         text += part;
       }
     }
     if (text) parts.push(text);
   }
   const text = parts.join("\n\n");
-  return text.trim() ? { text, range: range.cloneRange(), start: firstPoint, end: lastPoint } : null;
+  return text.trim() ? { text, range: range.cloneRange(), start: firstPoint, end: lastPoint, segments: [...segmentsByChapter.values()] } : null;
 }
 
 function positionSelection() {
@@ -461,7 +492,7 @@ if (article && selectionToolbar) {
     savingExcerpt = true;
     button.disabled = true;
     try {
-      await api("/api/excerpts", { book_id: article.dataset.bookId, chapter: Number(article.dataset.chapter), text: excerpt.text });
+      await api("/api/excerpts", { book_id: article.dataset.bookId, chapter: excerpt.start?.chapter ?? Number(article.dataset.chapter), text: excerpt.text });
       // A slow save must not clear a different selection made in the meantime.
       if (selectedExcerpt && selectedExcerpt.range.compareBoundaryPoints(Range.START_TO_START, excerpt.range) === 0
         && selectedExcerpt.range.compareBoundaryPoints(Range.END_TO_END, excerpt.range) === 0) {
@@ -486,6 +517,8 @@ Promise.all([
 ]).then(async ([, appearanceModule, selectionModule, highlightModule]) => {
   const appearance = await appearanceModule.initializeAppearance({ $, $$, api, toast, article, captureAnchor, restoreAnchor, getPager: () => pager, channel });
   translate = appearance.t;
+  formatMessage = appearance.format;
+  document.dispatchEvent(new Event("readwise-i18n-ready"));
   const shelf = $(".shelf-page");
   if (shelf) (await import(shelf.dataset.shelfSrc)).initializeShelf({ api, toast, t: appearance.t, format: appearance.format });
   selectionModule?.initializeSelection({ $, $$, api, toast, article, textNodes, textPoint, positionSelection,
@@ -554,7 +587,8 @@ document.addEventListener("click", async event => {
 // Reading session timer, bookmarks, and notes drawer in the reader.
 if (article) {
   const bookId = article.dataset.bookId;
-  const chapterNo = Number(article.dataset.chapter);
+  const isPdf = article.dataset.isPdf === "true";
+  const currentChapterNo = () => Number(article.dataset.chapter);
   let sessionId = null;
   let sessionTimer = null;
 
@@ -594,7 +628,7 @@ if (article) {
   const bookmarksEmpty = $("#bookmarks-empty");
 
   function currentBookmarkMatch() {
-    const anchor = captureAnchor() || { chapter: chapterNo, block: 0, offset: 0 };
+    const anchor = captureAnchor() || { chapter: currentChapterNo(), block: 0, offset: 0 };
     return bookmarks.find(b => b.chapter === anchor.chapter && b.block === anchor.block)
       || bookmarks.find(b => b.chapter === anchor.chapter);
   }
@@ -615,10 +649,10 @@ if (article) {
       link.className = "drawer-item-link";
       link.href = item.href;
       const title = document.createElement("strong");
-      title.textContent = item.label || `第 ${item.chapter + 1} 章`;
+      title.textContent = item.label || (isPdf ? `PDF 第 ${item.chapter + 1} 页` : `第 ${item.chapter + 1} 章`);
       const meta = document.createElement("span");
       meta.className = "small muted";
-      meta.textContent = `Ch.${item.chapter + 1} · #${item.block + 1}`;
+      meta.textContent = `${isPdf ? "P." : "Ch."}${item.chapter + 1} · #${item.block + 1}`;
       link.append(title, meta);
       const del = document.createElement("button");
       del.type = "button";
@@ -656,8 +690,8 @@ if (article) {
         bookmarks = res.bookmarks || [];
         toast("已移除书签");
       } else {
-        const anchor = captureAnchor() || { chapter: chapterNo, block: 0, offset: 0 };
-        const blockEl = article.querySelector(`[data-block="${anchor.block}"]`);
+        const anchor = captureAnchor() || { chapter: currentChapterNo(), block: 0, offset: 0 };
+        const blockEl = findBlock(anchor.chapter, anchor.block);
         const snippet = (blockEl?.textContent || "").replace(/\s+/g, " ").trim().slice(0, 60);
         const res = await api("/api/bookmarks", {
           book_id: bookId,
@@ -671,6 +705,161 @@ if (article) {
     } catch (err) { toast(err.message); }
     finally { toggleBookmarkBtn.disabled = false; }
   });
+
+  if (isPdf) {
+    const totalPdfPages = Number(article.dataset.total || 0);
+    const pdfRangeEnd = Number(article.dataset.pdfRangeEnd || totalPdfPages);
+    const pdfChapterIndex = article.dataset.pdfChapterIndex ? Number(article.dataset.pdfChapterIndex) : null;
+    const pdfChapterTotal = article.dataset.pdfChapterTotal ? Number(article.dataset.pdfChapterTotal) : null;
+    const hasOutlineChapters = pdfChapterIndex !== null && pdfChapterTotal !== null;
+    const streamControls = $("#pdf-stream-controls");
+    const loadNextBtn = $("#load-next-pdf-page");
+    const kicker = $(".chapter-kicker", article);
+    const footerPosition = $("#footer-position-label");
+    const footerNextLink = $("#footer-next-link");
+
+    let nextAppendPage = article.dataset.nextPage !== undefined && article.dataset.nextPage !== ""
+      ? Number(article.dataset.nextPage) : null;
+    if (nextAppendPage !== null && nextAppendPage >= pdfRangeEnd) nextAppendPage = null;
+    let loadingPdfPage = false;
+    let activePdfPage = Number(article.dataset.chapter);
+    let userScrollIntent = false;
+
+    const hasMoreToAppend = () => nextAppendPage !== null;
+
+    function syncPdfControls() {
+      const more = hasMoreToAppend();
+      article.dataset.pdfStreamHasMore = String(more);
+      if (streamControls) streamControls.hidden = !more || Boolean(pager?.active());
+      if (loadNextBtn && nextAppendPage !== null) {
+        const args = { page: nextAppendPage + 1 };
+        loadNextBtn.dataset.i18nFormat = "load_next_pdf_page";
+        loadNextBtn.dataset.i18nArgs = JSON.stringify(args);
+        if (!loadingPdfPage) {
+          const formatted = formatMessage("load_next_pdf_page", args);
+          loadNextBtn.textContent = formatted === "load_next_pdf_page" ? `继续加载第 ${nextAppendPage + 1} 页` : formatted;
+        }
+        loadNextBtn.disabled = loadingPdfPage;
+      }
+    }
+
+    function updateVisiblePdfPage() {
+      if (pager?.active()) return;
+      const anchor = captureAnchor();
+      if (!anchor || anchor.chapter === activePdfPage) return;
+      activePdfPage = anchor.chapter;
+      article.dataset.chapter = String(activePdfPage);
+      if (kicker) {
+        if (hasOutlineChapters) {
+          const args = { chapter: pdfChapterIndex, chapters: pdfChapterTotal, page: activePdfPage + 1, total: totalPdfPages };
+          kicker.dataset.i18nFormat = "pdf_chapter_page_position";
+          kicker.dataset.i18nArgs = JSON.stringify(args);
+          const formatted = formatMessage("pdf_chapter_page_position", args);
+          kicker.textContent = formatted === "pdf_chapter_page_position"
+            ? `第 ${pdfChapterIndex} / ${pdfChapterTotal} 章 · 第 ${activePdfPage + 1} / ${totalPdfPages} 页`
+            : formatted;
+        } else {
+          const args = { page: activePdfPage + 1, total: totalPdfPages };
+          kicker.dataset.i18nFormat = "pdf_page_position";
+          kicker.dataset.i18nArgs = JSON.stringify(args);
+          const formatted = formatMessage("pdf_page_position", args);
+          kicker.textContent = formatted === "pdf_page_position"
+            ? `第 ${activePdfPage + 1} / ${totalPdfPages} 页`
+            : formatted;
+        }
+      }
+      if (footerPosition) footerPosition.textContent = `PDF ${activePdfPage + 1}`;
+      history.replaceState(null, "", `/read/${bookId}/${activePdfPage}`);
+      renderBookmarks();
+    }
+
+    async function loadNextPdfPage({ fillViewport = false } = {}) {
+      if (loadingPdfPage || !hasMoreToAppend() || pager?.active()) return false;
+      const target = nextAppendPage;
+      loadingPdfPage = true;
+      if (loadNextBtn) {
+        loadNextBtn.disabled = true;
+        loadNextBtn.textContent = translate("正在加载下一页…");
+      }
+      try {
+        const data = await api(`/api/books/${bookId}/pages/${target}`, null, { method: "GET" });
+        const group = document.createElement("div");
+        group.className = "pdf-page-group";
+        group.dataset.chapter = String(data.chapter);
+
+        data.blocks.forEach((html, idx) => {
+          const section = document.createElement("section");
+          section.className = "reader-block";
+          section.dataset.chapter = String(data.chapter);
+          section.dataset.block = String(idx);
+          section.id = `web-page-${data.chapter}-block-${idx}`;
+          section.innerHTML = html;
+          group.append(section);
+        });
+        article.append(group);
+
+        article.dataset.nextPage = data.next_page !== null && data.next_page !== undefined ? String(data.next_page) : "";
+        nextAppendPage = data.next_page !== null && data.next_page !== undefined && data.next_page < pdfRangeEnd
+          ? data.next_page : null;
+
+        if (!hasOutlineChapters && footerNextLink) {
+          if (data.next_page !== null && data.next_page !== undefined) {
+            footerNextLink.href = `/read/${bookId}/${data.next_page}`;
+          } else {
+            const done = document.createElement("span");
+            done.className = "muted";
+            done.dataset.i18n = "本书完";
+            done.textContent = translate("本书完");
+            footerNextLink.replaceWith(done);
+          }
+        }
+        document.dispatchEvent(new CustomEvent("readwise-pdf-page-appended", { detail: { chapter: data.chapter } }));
+        syncKnown();
+        return true;
+      } catch (err) {
+        toast(err.message);
+        return false;
+      } finally {
+        loadingPdfPage = false;
+        syncPdfControls();
+        if (fillViewport && hasMoreToAppend() && !pager?.active()
+          && article.getBoundingClientRect().bottom - window.innerHeight < 600) {
+          requestAnimationFrame(() => maybeAutoLoadPdf());
+        }
+      }
+    }
+
+    function maybeAutoLoadPdf() {
+      if (restoring || !userScrollIntent || pager?.active() || !hasMoreToAppend()) return;
+      if (article.getBoundingClientRect().bottom - window.innerHeight < 1400) {
+        loadNextPdfPage({ fillViewport: true });
+      }
+    }
+
+    syncPdfControls();
+    document.addEventListener("readwise-i18n-ready", syncPdfControls);
+    loadNextBtn?.addEventListener("click", () => { userScrollIntent = true; loadNextPdfPage(); });
+    window.addEventListener("scroll", () => {
+      if (restoring) return;
+      updateVisiblePdfPage();
+      if (window.scrollY > 4) userScrollIntent = true;
+      maybeAutoLoadPdf();
+    }, { passive: true });
+    window.addEventListener("wheel", event => {
+      if (event.deltaY > 0) { userScrollIntent = true; maybeAutoLoadPdf(); }
+    }, { passive: true });
+    window.addEventListener("touchmove", () => {
+      userScrollIntent = true;
+      maybeAutoLoadPdf();
+    }, { passive: true });
+    document.addEventListener("keydown", event => {
+      if (["PageDown", "ArrowDown", " "].includes(event.key)
+        && !event.target.closest("input,textarea,select,button,[contenteditable=true],dialog")) {
+        userScrollIntent = true;
+        maybeAutoLoadPdf();
+      }
+    });
+  }
 
   async function refreshReaderNotes() {
     const list = $("#reader-notes-list");

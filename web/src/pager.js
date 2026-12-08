@@ -1,21 +1,28 @@
 // CSS multicolumn pagination: paint/translate the SAME article, never rebuild it.
-export function createPager({ article, textNodes, textPoint, byteOffset, pointRect, save }) {
+export function createPager({ article, textNodes, textPoint, byteOffset, pointRect, save, navigate }) {
   const viewport = document.querySelector("#reader-viewport");
   const main = document.querySelector("[data-reader-main]");
   const navigation = document.querySelector("#page-navigation");
   const previous = document.querySelector("#previous-page");
   const next = document.querySelector("#next-page");
   const indicator = document.querySelector("#page-indicator");
+  const streamControls = document.querySelector("#pdf-stream-controls");
+  const isPdf = article.dataset.isPdf === "true";
+  const bookId = article.dataset.bookId;
   let preferences = JSON.parse(article.dataset.preferences);
   let index = 0, count = 1, stride = 1, anchor = null, resizing, animationTimer;
   let touch = null;
+  let navigating = false;
   const active = () => preferences.turn_mode !== "scroll";
+  const prevPageUrl = () => (isPdf && article.dataset.prevPage ? `/read/${bookId}/${article.dataset.prevPage}` : null);
+  const nextPageUrl = () => (isPdf && article.dataset.nextPage ? `/read/${bookId}/${article.dataset.nextPage}` : null);
   const pointFor = (node, offset) => {
     const block = (node.nodeType === Node.ELEMENT_NODE ? node : node.parentElement).closest("[data-block]");
     if (!block) return null;
     const nodes = textNodes(block);
     if (!nodes.includes(node)) { node = nodes[0]; offset = 0; }
-    return node ? { chapter: Number(article.dataset.chapter), block: Number(block.dataset.block), offset: byteOffset(nodes, node, offset), screenY: viewport.getBoundingClientRect().top } : null;
+    const chapter = Number(block.dataset.chapter ?? article.dataset.chapter);
+    return node ? { chapter, block: Number(block.dataset.block), offset: byteOffset(nodes, node, offset), screenY: viewport.getBoundingClientRect().top } : null;
   };
   function capture() {
     if (!active()) return null;
@@ -40,7 +47,8 @@ export function createPager({ article, textNodes, textPoint, byteOffset, pointRe
     article.classList.toggle("turn-curl", animate && preferences.turn_mode === "curl");
     article.style.transform = active() ? `translate3d(${-index * stride}px,0,0)` : "";
     indicator.textContent = `${index + 1} / ${count}`;
-    previous.disabled = index === 0; next.disabled = index >= count - 1;
+    previous.disabled = index === 0 && !prevPageUrl();
+    next.disabled = index >= count - 1 && !nextPageUrl();
     article.dataset.page = String(index); article.dataset.pages = String(count);
     clearTimeout(animationTimer);
     if (animate) animationTimer = setTimeout(() => article.classList.remove("turn-slide", "turn-curl"), 220);
@@ -54,7 +62,9 @@ export function createPager({ article, textNodes, textPoint, byteOffset, pointRe
   }
   function restore(location) {
     if (!active() || !location) return false;
-    const block = article.querySelector(`[data-block="${location.block}"]`);
+    const block = (location.chapter !== undefined
+      ? article.querySelector(`[data-chapter="${location.chapter}"][data-block="${location.block}"]`)
+      : null) || article.querySelector(`[data-block="${location.block}"]`);
     const point = block && textPoint(block, location.offset);
     const rect = pointRect(point);
     if (!rect) return true;
@@ -70,13 +80,30 @@ export function createPager({ article, textNodes, textPoint, byteOffset, pointRe
     main.dataset.textWidth = prefs.text_width;
     main.style.setProperty("--margin-scale", String(1 + prefs.margin / 100));
     navigation.hidden = !active();
+    if (streamControls) streamControls.hidden = active() || article.dataset.pdfStreamHasMore !== "true";
     if (active()) window.scrollTo(0, 0);
     if (!active()) { index = 0; article.style.transform = ""; }
     measure(); paint();
     if (active() && location) restore(location);
   }
+  function jumpToEnd() {
+    if (!active()) return;
+    index = Math.max(0, count - 1);
+    paint(false);
+    anchor = capture();
+  }
   async function turn(delta) {
-    if (!active() || document.querySelector("dialog[open]") || getSelection()?.isCollapsed === false) return;
+    if (!active() || navigating || document.querySelector("dialog[open]") || getSelection()?.isCollapsed === false) return;
+    if (delta > 0 && index >= count - 1) {
+      const targetUrl = nextPageUrl();
+      if (targetUrl && navigate) { navigating = true; await navigate(targetUrl); }
+      return;
+    }
+    if (delta < 0 && index === 0) {
+      const targetUrl = prevPageUrl();
+      if (targetUrl && navigate) { navigating = true; await navigate(`${targetUrl}?edge=end`); }
+      return;
+    }
     const target = Math.max(0, Math.min(count - 1, index + delta));
     if (target === index) return;
     index = target; paint(true);
@@ -106,5 +133,5 @@ export function createPager({ article, textNodes, textPoint, byteOffset, pointRe
     resizing = setTimeout(() => { configure(preferences, anchor); document.dispatchEvent(new Event("readwise-layout")); }, 100);
   });
   configure(preferences);
-  return { active, capture, restore, configure, refreshAnchor() { anchor = capture(); } };
+  return { active, capture, restore, configure, jumpToEnd, refreshAnchor() { anchor = capture(); } };
 }

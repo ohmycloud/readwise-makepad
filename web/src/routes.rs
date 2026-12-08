@@ -6,13 +6,13 @@ use crate::{
 };
 use readwise_core::vocab::models::VocabBookAddInput;
 use schemars::JsonSchema;
-use serde::Deserialize;
+use serde::{Deserialize, Serialize};
 use std::path::Path;
 use tokio::io::{AsyncReadExt, AsyncWriteExt};
 use topcoat::{
     Result,
     context::{Cx, context},
-    openapi::Operation,
+    openapi::{Operation, Parameter},
     router::{
         BodyLimit, Compression, StatusCode,
         content::{Json, multipart::Multipart},
@@ -384,6 +384,62 @@ async fn image(path: std::path::PathBuf) -> Result<impl IntoResponse> {
         return Err(not_found().into());
     }
     Ok(([(header::CONTENT_TYPE, mime)], bytes))
+}
+
+#[derive(Serialize, JsonSchema)]
+struct PdfPageFragment {
+    chapter: usize,
+    title: String,
+    total: usize,
+    next_page: Option<usize>,
+    blocks: Vec<String>,
+}
+
+#[route(
+    GET "/api/books/{book_id}/pages/{chapter_no}",
+    with(Operation::new()
+        .tag("books")
+        .summary(
+            "获取 PDF 单页注音与公式 HTML 片段（用于连续滚动续载）",
+        )
+        .no_security()
+        .parameter(
+            Parameter::path("chapter_no")
+                .schema::<usize>()
+                .description("PDF 原始页索引（从 0 开始）"),
+        )
+        .response_with::<Json<PdfPageFragment>>(
+            StatusCode::OK,
+            "单页正文块与下一页索引",
+        )
+        .response(
+            StatusCode::NOT_FOUND,
+            "书籍或页面不存在，或书籍并非 PDF",
+        ))
+)]
+async fn pdf_page_fragment(cx: &Cx) -> Result<Json<PdfPageFragment>> {
+    let id = validated_book_id(cx)?;
+    let chapter = *chapter_no(cx)?;
+    let fragment = state(cx)
+        .call(move |library| {
+            let preferences = Preferences::load(&library.db)?;
+            let Some(reader) = library.reader_with_preferences(&id, chapter, preferences)? else {
+                return Ok(None);
+            };
+            if !reader.is_pdf {
+                return Ok(None);
+            }
+            Ok(Some(PdfPageFragment {
+                chapter: reader.chapter,
+                title: reader.title,
+                total: reader.total,
+                next_page: reader.next_chapter,
+                blocks: reader.blocks,
+            }))
+        })
+        .await?
+        .ok_or_else(not_found)?;
+    Ok(Json(fragment))
 }
 
 #[route(GET "/cover/{book_id}", with(Compression::disable()))]

@@ -360,6 +360,25 @@ async fn read_chapter(cx: &Cx) -> Result<impl View> {
     let id = reader.book.id.clone();
     let title = reader.book.title.clone();
     let preferences = reader.preferences;
+    let is_pdf = reader.is_pdf;
+    let pdf_chapter = reader.pdf_chapter;
+    let pdf_range_end = if is_pdf {
+        pdf_chapter.as_ref().map_or(reader.total, |ch| ch.end_page)
+    } else {
+        0
+    };
+    let next_in_range = if is_pdf {
+        reader.next_chapter.filter(|&p| p < pdf_range_end)
+    } else {
+        None
+    };
+    let footer_prev = pdf_chapter
+        .as_ref()
+        .map_or(reader.prev_chapter, |ch| ch.prev_chapter_page);
+    let footer_next = pdf_chapter
+        .as_ref()
+        .map_or(reader.next_chapter, |ch| ch.next_chapter_page);
+    let footer_uses_page_unit = is_pdf && pdf_chapter.is_none();
     Ok(view! {
         shell(
             title: &title,
@@ -421,8 +440,33 @@ async fn read_chapter(cx: &Cx) -> Result<impl View> {
                         data-preferences=(serde_json::to_string(&preferences)?)
                         data-turn-mode=(&preferences.turn_mode)
                         data-columns=(&preferences.columns)
+                        data-is-pdf=(if is_pdf { "true" } else { "false" })
                         data-chapter=(reader.chapter)
                         data-total=(reader.total)
+                        data-prev-page=(if is_pdf {
+                            reader.prev_chapter.map(|p| p.to_string())
+                        } else {
+                            None
+                        })
+                        data-next-page=(if is_pdf {
+                            reader.next_chapter.map(|p| p.to_string())
+                        } else {
+                            None
+                        })
+                        data-pdf-chapter-start=(pdf_chapter
+                            .as_ref()
+                            .map(|ch| ch.start_page.to_string()))
+                        data-pdf-range-end=(if is_pdf {
+                            Some(pdf_range_end.to_string())
+                        } else {
+                            None
+                        })
+                        data-pdf-chapter-index=(pdf_chapter
+                            .as_ref()
+                            .map(|ch| (ch.index + 1).to_string()))
+                        data-pdf-chapter-total=(pdf_chapter
+                            .as_ref()
+                            .map(|ch| ch.total.to_string()))
                         data-resume-block=(reader.resume.block)
                         data-resume-offset=(reader.resume.offset)
                         data-gloss-enabled=(if preferences.gloss_enabled {
@@ -431,22 +475,63 @@ async fn read_chapter(cx: &Cx) -> Result<impl View> {
                             "false"
                         })
                     >
-                        <p
-                            class="chapter-kicker"
-                            data-i18n-format="chapter_position"
-                            data-i18n-args=(serde_json::json!({"chapter": reader.chapter + 1, "total": reader.total}).to_string(
+                        if let Some(ref ch) = pdf_chapter {
+                            <p
+                                class="chapter-kicker"
+                                data-i18n-format="pdf_chapter_page_position"
+                                data-i18n-args=(serde_json::json!({
+                                    "chapter": ch.index + 1,
+                                    "chapters": ch.total,
+                                    "page": reader.chapter + 1,
+                                    "total": reader.total,
+                                }).to_string(
 
-                            ))
-                        >
-                            (t!(
-                                chapter_position,
-                                chapter: reader.chapter + 1,
-                                total: reader.total,
-                            ))
-                        </p>
+                                ))
+                            >
+                                (t!(
+                                    pdf_chapter_page_position,
+                                    chapter: ch.index + 1,
+                                    chapters: ch.total,
+                                    page: reader.chapter + 1,
+                                    total: reader.total,
+                                ))
+                            </p>
+                        } else if is_pdf {
+                            <p
+                                class="chapter-kicker"
+                                data-i18n-format="pdf_page_position"
+                                data-i18n-args=(serde_json::json!({
+                                    "page": reader.chapter + 1,
+                                    "total": reader.total,
+                                }).to_string(
+
+                                ))
+                            >
+                                (t!(
+                                    pdf_page_position,
+                                    page: reader.chapter + 1,
+                                    total: reader.total,
+                                ))
+                            </p>
+                        } else {
+                            <p
+                                class="chapter-kicker"
+                                data-i18n-format="chapter_position"
+                                data-i18n-args=(serde_json::json!({"chapter": reader.chapter + 1, "total": reader.total}).to_string(
+
+                                ))
+                            >
+                                (t!(
+                                    chapter_position,
+                                    chapter: reader.chapter + 1,
+                                    total: reader.total,
+                                ))
+                            </p>
+                        }
                         for (index, block) in reader.blocks.into_iter().enumerate() {
                             <section
                                 class="reader-block"
+                                data-chapter=(reader.chapter)
                                 data-block=(index)
                                 id=(format!("web-block-{index}"))
                             >
@@ -455,6 +540,28 @@ async fn read_chapter(cx: &Cx) -> Result<impl View> {
                         }
                     </article>
                 </div>
+                if is_pdf {
+                    <div
+                        id="pdf-stream-controls"
+                        class="pdf-stream-controls"
+                        hidden=(next_in_range.is_none()
+                            || preferences.turn_mode != "scroll")
+                    >
+                        if let Some(next_p) = next_in_range {
+                            <button
+                                type="button"
+                                class="button quiet"
+                                id="load-next-pdf-page"
+                                data-i18n-format="load_next_pdf_page"
+                                data-i18n-args=(serde_json::json!({"page": next_p + 1}).to_string(
+
+                                ))
+                            >
+                                (t!(load_next_pdf_page, page: next_p + 1))
+                            </button>
+                        }
+                    </div>
+                }
                 <nav
                     id="page-navigation"
                     class="page-navigation"
@@ -471,23 +578,45 @@ async fn read_chapter(cx: &Cx) -> Result<impl View> {
                     </button>
                 </nav>
                 <footer class="chapter-navigation">
-                    if let Some(prev) = reader.prev_chapter {
+                    if let Some(prev) = footer_prev {
                         <a
                             class="button"
+                            id="footer-prev-link"
                             href=(href!(read_chapter, book_id: &id, chapter_no: prev))
                         >
-                            (text(cx, "← 上一章"))
+                            if footer_uses_page_unit {
+                                (text(cx, "← 上一页"))
+                            } else {
+                                (text(cx, "← 上一章"))
+                            }
                         </a>
                     } else {
                         <span></span>
                     }
-                    <span class="muted">(reader.title)</span>
-                    if let Some(next) = reader.next_chapter {
+                    if let Some(ref ch) = pdf_chapter {
+                        <span class="muted">
+                            if let Some(ref ch_title) = ch.title {
+                                (ch_title)
+                            } else {
+                                (text(cx, "前言"))
+                            }
+                        </span>
+                    } else {
+                        <span class="muted" id="footer-position-label">
+                            (reader.title)
+                        </span>
+                    }
+                    if let Some(next) = footer_next {
                         <a
                             class="button"
+                            id="footer-next-link"
                             href=(href!(read_chapter, book_id: &id, chapter_no: next))
                         >
-                            (text(cx, "下一章 →"))
+                            if footer_uses_page_unit {
+                                (text(cx, "下一页 →"))
+                            } else {
+                                (text(cx, "下一章 →"))
+                            }
                         </a>
                     } else {
                         <span class="muted">(text(cx, "本书完"))</span>

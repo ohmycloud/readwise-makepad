@@ -800,6 +800,35 @@ fn catalog(locale: &Locale) -> BTreeMap<&'static str, String> {
             "对话已删除",
             t!(thread_deleted).resolve_in(locale).into_owned(),
         ),
+        (
+            "pdf_page_position",
+            t!(pdf_page_position, page: "{page}", total: "{total}")
+                .resolve_in(locale)
+                .into_owned(),
+        ),
+        (
+            "pdf_chapter_page_position",
+            t!(
+                pdf_chapter_page_position,
+                chapter: "{chapter}",
+                chapters: "{chapters}",
+                page: "{page}",
+                total: "{total}",
+            )
+            .resolve_in(locale)
+            .into_owned(),
+        ),
+        (
+            "load_next_pdf_page",
+            t!(load_next_pdf_page, page: "{page}")
+                .resolve_in(locale)
+                .into_owned(),
+        ),
+        (
+            "正在加载下一页…",
+            t!(loading_next_pdf_page).resolve_in(locale).into_owned(),
+        ),
+        ("前言", t!(pdf_front_matter).resolve_in(locale).into_owned()),
     ])
 }
 
