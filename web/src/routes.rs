@@ -9,8 +9,9 @@ use std::path::Path;
 use tokio::io::{AsyncReadExt, AsyncWriteExt};
 use topcoat::{
     Result,
-    context::{Cx, app_context},
+    context::{Cx, context},
     router::{
+        BodyLimit,
         content::{Json, multipart::Multipart},
         error::{bad_request, not_found},
         header, path_param,
@@ -20,15 +21,15 @@ use topcoat::{
 };
 
 path_param!(pub book_id);
-path_param!(pub chapter_no: usize, error = not_found);
-path_param!(media_no: usize, error = not_found);
+path_param!(pub chapter_no: usize else not_found);
+path_param!(media_no: usize else not_found);
 
 pub fn state(cx: &Cx) -> State {
-    app_context::<State>(cx).clone()
+    context::<State>(cx).clone()
 }
 
-pub fn book_id(cx: &Cx) -> Result<String> {
-    let id = path_param::<BookId>(cx);
+pub fn validated_book_id(cx: &Cx) -> Result<String> {
+    let id = book_id(cx);
     uuid::Uuid::parse_str(id).map_err(|_| not_found())?;
     Ok(id.to_owned())
 }
@@ -52,7 +53,8 @@ mod tests {
 }
 
 #[route(GET "/api/health")]
-async fn health() -> Result<Json<serde_json::Value>> {
+async fn health(cx: &Cx) -> Result<Json<serde_json::Value>> {
+    let _ = cx;
     Ok(Json(
         serde_json::json!({"status": "ok", "service": "readwise-web"}),
     ))
@@ -82,7 +84,7 @@ fn upload_name(filename: &str, extension: &str) -> String {
     )
 }
 
-#[route(POST "/api/import")]
+#[route(POST "/api/import", with(BodyLimit::max(MAX_UPLOAD + 1024 * 1024)))]
 async fn import(cx: &Cx, mut multipart: Multipart) -> Result<Json<serde_json::Value>> {
     let state = state(cx);
     let mut field = multipart
@@ -304,7 +306,7 @@ async fn image(path: std::path::PathBuf) -> Result<impl IntoResponse> {
 
 #[route(GET "/cover/{book_id}")]
 async fn cover(cx: &Cx) -> Result<impl IntoResponse> {
-    let id = book_id(cx)?;
+    let id = validated_book_id(cx)?;
     let path = state(cx)
         .call(move |library| {
             let Some(book) = library.book(&id)? else {
@@ -327,8 +329,8 @@ async fn cover(cx: &Cx) -> Result<impl IntoResponse> {
 
 #[route(GET "/media/{book_id}/{media_no}")]
 async fn media(cx: &Cx) -> Result<impl IntoResponse> {
-    let id = book_id(cx)?;
-    let index = *path_param::<MediaNo>(cx)?;
+    let id = validated_book_id(cx)?;
+    let index = *media_no(cx)?;
     let path = state(cx)
         .call(move |library| {
             let Some(book) = library.book(&id)? else {

@@ -27,11 +27,11 @@ Web 是新增的 **Topcoat 服务端渲染客户端**，不是把 Makepad 编译
 
 ## 环境与启动
 
-- Rust **1.99+**，项目固定 `topcoat = "=0.11.0"`。
-- Topcoat CLI **0.11.0**（与资源协议匹配）。
+- Rust **1.99+**，项目固定 `topcoat = "=0.12.1"`。
+- Topcoat CLI **0.12.1**（与资源协议匹配）。
 
 ```bash
-cargo install topcoat-cli --version 0.11.0 --locked
+cargo install topcoat-cli --version 0.12.1 --locked
 scripts/run_web.sh
 ```
 
@@ -96,7 +96,7 @@ READWISE_WEB_BIND="127.0.0.1:3100" \
 
 ### Fluent 界面本地化
 
-Topcoat 固定为 0.11.0，最低 Rust 1.99，CLI 必须同为 0.11.0。每个页面请求在 layer 中读取一次 `Preferences`，将不可变快照和已保存语言的 `Locale` 放入请求上下文。页面外壳、设置控件及正文注音使用同一快照；API 写入后下一请求重新读取，不使用跨请求设置缓存。浏览器语言不会覆盖用户已保存的选择。
+Topcoat 固定为 0.12.1，最低 Rust 1.99，CLI 必须同为 0.12.1。每个页面路由通过路由上下文 `with(PageContext)` 声明需要界面上下文，layer 仅对页面请求读取一次 `Preferences`，将不可变快照和已保存语言的 `Locale` 放入请求上下文。页面外壳、设置控件及正文注音使用同一快照；API 写入后下一请求重新读取，不使用跨请求设置缓存。浏览器语言不会覆盖用户已保存的选择。
 
 `web/src/l10n/{zh-CN,en}.ftl` 是界面译文来源，`i18n.rs` 用 Topcoat `messages!` / `t!` 在服务端解析。英文标题、按钮、ARIA、placeholder 和数量文案不依赖 JavaScript 才能显示。`i18n.rs` 保留中文调用别名以兼容既有浏览器动作；新增文案需同时增加 Fluent key 和别名映射。运行 `topcoat l10n check -p readwise-web` 检查两种语言的 key、变量和引用。
 

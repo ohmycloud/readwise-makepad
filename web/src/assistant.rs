@@ -314,7 +314,7 @@ async fn create_thread(
 
 #[route(GET "/api/threads/{thread_id}")]
 async fn get_thread(cx: &Cx) -> Result<Json<ThreadView>> {
-    let id = path_param::<ThreadId>(cx).to_owned();
+    let id = thread_id(cx).to_owned();
     uuid::Uuid::parse_str(&id).map_err(|_| not_found())?;
     let thread = routes::state(cx)
         .call(move |library| library.db.get_thread(&id))
@@ -325,7 +325,7 @@ async fn get_thread(cx: &Cx) -> Result<Json<ThreadView>> {
 
 #[route(POST "/api/threads/{thread_id}/delete")]
 async fn delete_thread(cx: &Cx) -> Result<Json<serde_json::Value>> {
-    let id = path_param::<ThreadId>(cx).to_owned();
+    let id = thread_id(cx).to_owned();
     uuid::Uuid::parse_str(&id).map_err(|_| not_found())?;
     routes::state(cx)
         .call(move |library| library.db.delete_thread(&id))
@@ -382,7 +382,7 @@ async fn send_thread_message(
     cx: &Cx,
     Json(input): Json<ThreadMessageInput>,
 ) -> Result<Sse<impl Stream<Item = Result<Event>> + use<>>> {
-    let id = path_param::<ThreadId>(cx).to_owned();
+    let id = thread_id(cx).to_owned();
     uuid::Uuid::parse_str(&id).map_err(|_| not_found())?;
     let user_text = input.message.trim().to_owned();
     if user_text.is_empty() || user_text.len() > 16_000 {

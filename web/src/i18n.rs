@@ -663,8 +663,8 @@ fn catalog(locale: &Locale) -> BTreeMap<&'static str, String> {
             t!(enter_a_colour_as_rrggbb).resolve_in(locale).into_owned(),
         ),
         (
-            "Web 预览版 · Topcoat 0.11 · 本机单用户。数据与原生客户端默认独立，暂不提供云同步。",
-            t!(web_preview_topcoat_0_11_single_user_loopback_only_desktop_data_i)
+            "Web 预览版 · Topcoat 0.12 · 本机单用户。数据与原生客户端默认独立，暂不提供云同步。",
+            t!(web_preview_topcoat_0_12_single_user_loopback_only_desktop_data_i)
                 .resolve_in(locale)
                 .into_owned(),
         ),
@@ -690,25 +690,25 @@ fn catalog(locale: &Locale) -> BTreeMap<&'static str, String> {
         ),
         (
             "shelf_count",
-            t!(shelf_count, count = "{count}")
+            t!(shelf_count, count: "{count}")
                 .resolve_in(locale)
                 .into_owned(),
         ),
         (
             "chapter_position",
-            t!(chapter_position, chapter = "{chapter}", total = "{total}")
+            t!(chapter_position, chapter: "{chapter}", total: "{total}")
                 .resolve_in(locale)
                 .into_owned(),
         ),
         (
             "vocabulary_counts",
-            t!(vocabulary_counts, saved = "{saved}", known = "{known}")
+            t!(vocabulary_counts, saved: "{saved}", known: "{known}")
                 .resolve_in(locale)
                 .into_owned(),
         ),
         (
             "known_count",
-            t!(known_count, count = "{count}")
+            t!(known_count, count: "{count}")
                 .resolve_in(locale)
                 .into_owned(),
         ),
@@ -846,7 +846,7 @@ mod tests {
             translate(&english, "Not an interface message 中文🌿"),
             "Not an interface message 中文🌿"
         );
-        let position = t!(chapter_position, chapter = 2, total = 8).resolve(&english);
+        let position = t!(chapter_position, chapter: 2, total: 8).resolve(&english);
         assert!(position.starts_with("Chapter "));
         assert!(position.contains('2') && position.contains('8'));
     }

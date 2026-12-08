@@ -1,7 +1,7 @@
 //! Web-only annotation coordinates. Never put DOM offsets into native book_notes.
 use crate::{
     library::{Location, State},
-    routes::{self, ChapterNo},
+    routes::{self, chapter_no},
     settings::Preferences,
 };
 use serde::{Deserialize, Serialize};
@@ -93,8 +93,8 @@ async fn validate_chapter(
 
 #[route(GET "/api/highlights/{book_id}/{chapter_no}")]
 async fn highlights(cx: &Cx) -> Result<Json<Vec<Annotation>>> {
-    let id = routes::book_id(cx)?;
-    let chapter = *path_param::<ChapterNo>(cx)?;
+    let id = routes::validated_book_id(cx)?;
+    let chapter = *chapter_no(cx)?;
     let state = routes::state(cx);
     validate_chapter(&state, id.clone(), chapter, None).await?;
     let rows = sqlx::query("SELECT id,start_block,start_offset,end_block,end_offset,color FROM web_highlights WHERE book_id=? AND chapter=? ORDER BY rowid")
@@ -258,7 +258,8 @@ async fn marker(cx: &Cx, Json(input): Json<MarkerInput>) -> Result<Json<Preferen
 }
 
 #[route(GET "/api/preferences/desktop")]
-async fn desktop_preferences() -> Result<Json<Preferences>> {
+async fn desktop_preferences(cx: &Cx) -> Result<Json<Preferences>> {
+    let _ = cx;
     let directory = std::env::var_os("READWISE_WEB_DESKTOP_DATA_DIR")
         .map(std::path::PathBuf::from)
         .unwrap_or_else(readwise_core::paths::app_data_dir);
@@ -411,7 +412,7 @@ fn format_bookmarks(
 
 #[route(GET "/api/bookmarks/{book_id}")]
 async fn list_bookmarks(cx: &Cx) -> Result<Json<Vec<BookmarkView>>> {
-    let id = routes::book_id(cx)?;
+    let id = routes::validated_book_id(cx)?;
     let state = routes::state(cx);
     let list = state
         .call(move |library| {
@@ -579,7 +580,7 @@ async fn update_note(
     cx: &Cx,
     Json(input): Json<UpdateNoteInput>,
 ) -> Result<Json<NoteView>> {
-    let id = path_param::<NoteId>(cx).to_owned();
+    let id = note_id(cx).to_owned();
     uuid::Uuid::parse_str(&id).map_err(|_| not_found())?;
     if input.content.trim().is_empty() || input.content.len() > 36_000 {
         return Err(bad_request("笔记内容不能为空，且不能超过 36000 字节").into());
@@ -593,7 +594,7 @@ async fn update_note(
 
 #[route(POST "/api/notes/{note_id}/delete")]
 async fn delete_note(cx: &Cx) -> Result<Json<serde_json::Value>> {
-    let id = path_param::<NoteId>(cx).to_owned();
+    let id = note_id(cx).to_owned();
     uuid::Uuid::parse_str(&id).map_err(|_| not_found())?;
     routes::state(cx)
         .call(move |library| library.db.delete_note(&id))

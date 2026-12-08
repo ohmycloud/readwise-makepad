@@ -1,19 +1,21 @@
 use crate::{
     i18n::{t, text, translate},
     library::Location,
-    routes::{self, BookId, ChapterNo},
+    routes::{self, book_id, chapter_no},
     settings::{BACKGROUND, GLOSS, Preferences, WORD},
 };
 use topcoat::{
     Result,
     asset::{Asset, asset},
-    context::{Cx, request_context},
-    router::{
-        error::not_found, error::see_other, href, page, path_param, response::IntoResponse, route,
-    },
+    context::{Cx, context},
+    router::{error::not_found, error::see_other, href, page, response::IntoResponse, route},
     runtime::{Signal, signal},
     view::{Child, Unescaped, View, component, view},
 };
+
+/// Route-context marker attached to HTML pages that require the immutable
+/// `Preferences` and `Locale` snapshot loaded by `interface_context`.
+pub(crate) struct PageContext;
 
 pub(super) const STYLE: Asset = asset!("./style.css");
 pub(super) const SCRIPT: Asset = asset!("./browser.js");
@@ -32,7 +34,7 @@ async fn shell(
     #[default] book_title: bool,
     #[default] child: Child<'_>,
 ) -> Result<impl View> {
-    let preferences = request_context::<Preferences>(cx);
+    let preferences = context::<Preferences>(cx);
     Ok(view! {
         <!DOCTYPE html>
         <html
@@ -124,7 +126,8 @@ async fn shell(
 }
 
 #[component]
-async fn nav_icon(name: &str) -> Result<impl View> {
+async fn nav_icon(cx: &Cx, name: &str) -> Result<impl View> {
+    let _ = cx;
     let path = match name {
         "read" => {
             "M3 4h6a3 3 0 0 1 3 3v14a4 4 0 0 0-4-3H3V4Zm18 0h-6a3 3 0 0 0-3 3v14a4 4 0 0 1 4-3h5V4Z"
@@ -150,7 +153,7 @@ async fn nav_icon(name: &str) -> Result<impl View> {
     })
 }
 
-#[page("/")]
+#[page("/", with(PageContext))]
 async fn home(cx: &Cx) -> Result<impl View> {
     let books = routes::state(cx)
         .call(|library| library.db.get_shelf_items())
@@ -246,7 +249,7 @@ async fn home(cx: &Cx) -> Result<impl View> {
                             >
                                 <a
                                     class="book-link"
-                                    href=(href!(resume_reader, BookId(&book.id)))
+                                    href=(href!(resume_reader, book_id: &book.id))
                                 >
                                     <div class="cover">
                                         if book.cover_abs_path.is_some() {
@@ -320,7 +323,7 @@ async fn continue_reading(cx: &Cx) -> Result<impl IntoResponse> {
 
 #[route(GET "/read/{book_id}")]
 async fn resume_reader(cx: &Cx) -> Result<impl IntoResponse> {
-    let id = routes::book_id(cx)?;
+    let id = routes::validated_book_id(cx)?;
     let url = routes::state(cx)
         .call(move |library| {
             let Some(book) = library.book(&id)? else {
@@ -344,11 +347,11 @@ async fn resume_reader(cx: &Cx) -> Result<impl IntoResponse> {
     Ok(see_other(url))
 }
 
-#[page("/read/{book_id}/{chapter_no}")]
+#[page("/read/{book_id}/{chapter_no}", with(PageContext))]
 async fn read_chapter(cx: &Cx) -> Result<impl View> {
-    let id = routes::book_id(cx)?;
-    let chapter = *path_param::<ChapterNo>(cx)?;
-    let preferences = request_context::<Preferences>(cx).clone();
+    let id = routes::validated_book_id(cx)?;
+    let chapter = *chapter_no(cx)?;
+    let preferences = context::<Preferences>(cx).clone();
     let reader = routes::state(cx)
         .call(move |library| library.reader_with_preferences(&id, chapter, preferences))
         .await?
@@ -436,8 +439,8 @@ async fn read_chapter(cx: &Cx) -> Result<impl View> {
                         >
                             (t!(
                                 chapter_position,
-                                chapter = reader.chapter + 1,
-                                total = reader.total,
+                                chapter: reader.chapter + 1,
+                                total: reader.total,
                             ))
                         </p>
                         for (index, block) in reader.blocks.into_iter().enumerate() {
@@ -470,11 +473,7 @@ async fn read_chapter(cx: &Cx) -> Result<impl View> {
                     if let Some(prev) = reader.prev_chapter {
                         <a
                             class="button"
-                            href=(href!(
-                                read_chapter,
-                                BookId(&id),
-                                ChapterNo(prev),
-                            ))
+                            href=(href!(read_chapter, book_id: &id, chapter_no: prev))
                         >
                             (text(cx, "← 上一章"))
                         </a>
@@ -485,11 +484,7 @@ async fn read_chapter(cx: &Cx) -> Result<impl View> {
                     if let Some(next) = reader.next_chapter {
                         <a
                             class="button"
-                            href=(href!(
-                                read_chapter,
-                                BookId(&id),
-                                ChapterNo(next),
-                            ))
+                            href=(href!(read_chapter, book_id: &id, chapter_no: next))
                         >
                             (text(cx, "下一章 →"))
                         </a>
@@ -515,7 +510,10 @@ async fn read_chapter(cx: &Cx) -> Result<impl View> {
                 <div class="dialog-heading">
                     <h2>(text(cx, "笔记"))</h2>
                     <div class="dialog-heading-actions">
-                        <a class="button quiet small" href=(href!(excerpts, BookId(&id)))>
+                        <a
+                            class="button quiet small"
+                            href=(href!(excerpts, book_id: &id))
+                        >
                             (text(cx, "打开完整摘录页"))
                         </a>
                         <button class="button quiet" data-close="" type="button">
@@ -542,7 +540,7 @@ async fn read_chapter(cx: &Cx) -> Result<impl View> {
                 >
                     for (label, level, index, fragment) in reader.toc {
                         <a
-                            href=(href!(read_chapter, BookId(&id), ChapterNo(index)).fragment(
+                            href=(href!(read_chapter, book_id: &id, chapter_no: index).fragment(
                                 fragment
                                     .map(|f| format!("content-{f}"))
                                     .unwrap_or_default(),
@@ -595,9 +593,9 @@ async fn read_chapter(cx: &Cx) -> Result<impl View> {
     })
 }
 
-#[page("/excerpts/{book_id}")]
+#[page("/excerpts/{book_id}", with(PageContext))]
 async fn excerpts(cx: &Cx) -> Result<impl View> {
-    let id = routes::book_id(cx)?;
+    let id = routes::validated_book_id(cx)?;
     let data = routes::state(cx)
         .call(move |library| {
             let Some(book) = library.book(&id)? else {
@@ -615,7 +613,10 @@ async fn excerpts(cx: &Cx) -> Result<impl View> {
             <main id="main-content" class="page excerpts-page" data-notes-page="">
                 <div class="page-heading">
                     <div>
-                        <a class="back-link" href=(href!(resume_reader, BookId(&book.id)))>
+                        <a
+                            class="back-link"
+                            href=(href!(resume_reader, book_id: &book.id))
+                        >
                             (text(cx, "← 返回阅读"))
                         </a>
                         <h1>(text(cx, "摘录笔记"))</h1>
@@ -638,21 +639,35 @@ async fn excerpts(cx: &Cx) -> Result<impl View> {
                         <article class="excerpt-entry" data-note-id=(&note.id)>
                             <pre class="excerpt-text">(&note.content)</pre>
                             <form class="note-edit-form" hidden=(true)>
-                                <textarea class="note-editor" rows="5" maxlength="36000">(&note.content)</textarea>
+                                <textarea class="note-editor" rows="5" maxlength="36000">
+                                    (&note.content)
+                                </textarea>
                                 <div class="note-entry-actions">
                                     <button type="submit" class="button primary">
                                         (text(cx, "保存修改"))
                                     </button>
-                                    <button type="button" class="button quiet" data-cancel-note-edit="">
+                                    <button
+                                        type="button"
+                                        class="button quiet"
+                                        data-cancel-note-edit=""
+                                    >
                                         (text(cx, "取消"))
                                     </button>
                                 </div>
                             </form>
                             <div class="note-entry-actions">
-                                <button type="button" class="button quiet" data-edit-note=(&note.id)>
+                                <button
+                                    type="button"
+                                    class="button quiet"
+                                    data-edit-note=(&note.id)
+                                >
                                     (text(cx, "编辑"))
                                 </button>
-                                <button type="button" class="button quiet danger" data-delete-note=(&note.id)>
+                                <button
+                                    type="button"
+                                    class="button quiet danger"
+                                    data-delete-note=(&note.id)
+                                >
                                     (text(cx, "删除"))
                                 </button>
                             </div>
@@ -664,7 +679,7 @@ async fn excerpts(cx: &Cx) -> Result<impl View> {
     })
 }
 
-#[page("/notes")]
+#[page("/notes", with(PageContext))]
 async fn notes_page(cx: &Cx) -> Result<impl View> {
     let notes = routes::state(cx)
         .call(|library| library.db.get_all_notes())
@@ -700,7 +715,10 @@ async fn notes_page(cx: &Cx) -> Result<impl View> {
                             if let Some(book_title) = note.book_title {
                                 <div class="note-meta">
                                     if let Some(book_id) = note.book_id {
-                                        <a class="note-book-link" href=(href!(resume_reader, BookId(&book_id)))>
+                                        <a
+                                            class="note-book-link"
+                                            href=(href!(resume_reader, book_id: &book_id))
+                                        >
                                             (book_title)
                                         </a>
                                     } else {
@@ -710,21 +728,35 @@ async fn notes_page(cx: &Cx) -> Result<impl View> {
                             }
                             <pre class="excerpt-text">(&note.content)</pre>
                             <form class="note-edit-form" hidden=(true)>
-                                <textarea class="note-editor" rows="5" maxlength="36000">(&note.content)</textarea>
+                                <textarea class="note-editor" rows="5" maxlength="36000">
+                                    (&note.content)
+                                </textarea>
                                 <div class="note-entry-actions">
                                     <button type="submit" class="button primary">
                                         (text(cx, "保存修改"))
                                     </button>
-                                    <button type="button" class="button quiet" data-cancel-note-edit="">
+                                    <button
+                                        type="button"
+                                        class="button quiet"
+                                        data-cancel-note-edit=""
+                                    >
                                         (text(cx, "取消"))
                                     </button>
                                 </div>
                             </form>
                             <div class="note-entry-actions">
-                                <button type="button" class="button quiet" data-edit-note=(&note.id)>
+                                <button
+                                    type="button"
+                                    class="button quiet"
+                                    data-edit-note=(&note.id)
+                                >
                                     (text(cx, "编辑"))
                                 </button>
-                                <button type="button" class="button quiet danger" data-delete-note=(&note.id)>
+                                <button
+                                    type="button"
+                                    class="button quiet danger"
+                                    data-delete-note=(&note.id)
+                                >
                                     (text(cx, "删除"))
                                 </button>
                             </div>
@@ -977,9 +1009,9 @@ async fn swatch_row(
     })
 }
 
-#[page("/settings")]
+#[page("/settings", with(PageContext))]
 async fn settings(cx: &Cx) -> Result<impl View> {
-    let preferences = request_context::<Preferences>(cx);
+    let preferences = context::<Preferences>(cx);
     Ok(view! {
         shell(
             title: "我与设置",
@@ -994,7 +1026,10 @@ async fn settings(cx: &Cx) -> Result<impl View> {
                         </p>
                     </div>
                 </section>
-                <nav class="profile-shortcuts" aria-label=(translate(cx, "我与设置"))>
+                <nav
+                    class="profile-shortcuts"
+                    aria-label=(translate(cx, "我与设置"))
+                >
                     <a class="button" href=(href!(statistics))>
                         (text(cx, "阅读记录"))
                     </a>
@@ -1015,7 +1050,7 @@ async fn settings(cx: &Cx) -> Result<impl View> {
                 <p class="muted small">
                     (text(
                         cx,
-                        "Web 预览版 · Topcoat 0.11 · 本机单用户。数据与原生客户端默认独立，暂不提供云同步。",
+                        "Web 预览版 · Topcoat 0.12 · 本机单用户。数据与原生客户端默认独立，暂不提供云同步。",
                     ))
                 </p>
             </main>
@@ -1023,7 +1058,7 @@ async fn settings(cx: &Cx) -> Result<impl View> {
     })
 }
 
-#[page("/vocabulary")]
+#[page("/vocabulary", with(PageContext))]
 async fn vocabulary(cx: &Cx) -> Result<impl View> {
     let (entries, known) = routes::state(cx)
         .call(|library| Ok((library.db.vocab_book_list()?, library.db.get_known_words()?)))
@@ -1046,8 +1081,8 @@ async fn vocabulary(cx: &Cx) -> Result<impl View> {
                         >
                             (t!(
                                 vocabulary_counts,
-                                saved = entries.len(),
-                                known = known.len(),
+                                saved: entries.len(),
+                                known: known.len(),
                             ))
                         </p>
                     </div>
@@ -1087,7 +1122,7 @@ async fn vocabulary(cx: &Cx) -> Result<impl View> {
 
                         ))
                     >
-                        (t!(known_count, count = known.len()))
+                        (t!(known_count, count: known.len()))
                     </summary>
                     <ul>
                         for lemma in known {
@@ -1133,9 +1168,9 @@ fn format_reading_duration(seconds: i64, english: bool) -> String {
     }
 }
 
-#[page("/statistics")]
+#[page("/statistics", with(PageContext))]
 async fn statistics(cx: &Cx) -> Result<impl View> {
-    let preferences = request_context::<Preferences>(cx);
+    let preferences = context::<Preferences>(cx);
     let english = preferences.language == "en";
     let snapshot = routes::state(cx)
         .call(|library| library.db.statistics_snapshot())
@@ -1169,11 +1204,21 @@ async fn statistics(cx: &Cx) -> Result<impl View> {
                 </section>
                 <div class="stats-grid">
                     <article>
-                        <strong>(format_reading_duration(snapshot.total_reading_seconds, english))</strong>
+                        <strong>
+                            (format_reading_duration(
+                                snapshot.total_reading_seconds,
+                                english,
+                            ))
+                        </strong>
                         <span>(text(cx, "累计阅读时长"))</span>
                     </article>
                     <article>
-                        <strong>(format_reading_duration(snapshot.today_reading_seconds, english))</strong>
+                        <strong>
+                            (format_reading_duration(
+                                snapshot.today_reading_seconds,
+                                english,
+                            ))
+                        </strong>
                         <span>(text(cx, "今日阅读"))</span>
                     </article>
                     <article>
@@ -1218,7 +1263,7 @@ async fn statistics(cx: &Cx) -> Result<impl View> {
                                                 4
                                             } else {
                                                 ((day.duration_seconds * 100) / max_daily).clamp(8, 100)
-                                            }
+                                            },
                                         ))
                                     ></div>
                                 </div>
@@ -1234,7 +1279,7 @@ async fn statistics(cx: &Cx) -> Result<impl View> {
     })
 }
 
-#[page("/chat")]
+#[page("/chat", with(PageContext))]
 async fn chat_page(cx: &Cx) -> Result<impl View> {
     let (threads, books, skills, configured) = routes::state(cx)
         .call(|library| {
@@ -1279,13 +1324,20 @@ async fn chat_page(cx: &Cx) -> Result<impl View> {
                 <div class="chat-layout">
                     <aside class="chat-sidebar settings-card">
                         <div class="chat-sidebar-controls">
-                            <select id="chat-book-select" aria-label=(translate(cx, "书架"))>
+                            <select
+                                id="chat-book-select"
+                                aria-label=(translate(cx, "书架"))
+                            >
                                 <option value="">(text(cx, "不关联书籍"))</option>
                                 for book in books {
                                     <option value=(book.id)>(book.title)</option>
                                 }
                             </select>
-                            <button type="button" id="new-thread-btn" class="button primary">
+                            <button
+                                type="button"
+                                id="new-thread-btn"
+                                class="button primary"
+                            >
                                 (text(cx, "新建对话"))
                             </button>
                         </div>
@@ -1293,12 +1345,19 @@ async fn chat_page(cx: &Cx) -> Result<impl View> {
                         <div id="thread-list" class="thread-list">
                             if threads.is_empty() {
                                 <p id="threads-empty" class="muted small">
-                                    (text(cx, "暂无对话，点击「新建对话」开始。"))
+                                    (text(
+                                        cx,
+                                        "暂无对话，点击「新建对话」开始。",
+                                    ))
                                 </p>
                             }
                             for thread in threads {
                                 <div class="thread-item" data-thread-id=(&thread.id)>
-                                    <button type="button" class="thread-select" data-select-thread=(&thread.id)>
+                                    <button
+                                        type="button"
+                                        class="thread-select"
+                                        data-select-thread=(&thread.id)
+                                    >
                                         <span>(&thread.title)</span>
                                     </button>
                                     <button
@@ -1321,8 +1380,17 @@ async fn chat_page(cx: &Cx) -> Result<impl View> {
                                 (active_skills.join(" · "))
                             </p>
                         }
-                        <div id="chat-messages" class="chat-messages" aria-live="polite">
-                            <p class="muted small">(text(cx, "暂无对话，点击「新建对话」开始。"))</p>
+                        <div
+                            id="chat-messages"
+                            class="chat-messages"
+                            aria-live="polite"
+                        >
+                            <p class="muted small">
+                                (text(
+                                    cx,
+                                    "暂无对话，点击「新建对话」开始。",
+                                ))
+                            </p>
                         </div>
                         <form id="chat-composer" class="chat-composer">
                             <textarea
@@ -1333,10 +1401,19 @@ async fn chat_page(cx: &Cx) -> Result<impl View> {
                                 data-i18n-placeholder="输入你想讨论的问题…"
                             ></textarea>
                             <div class="chat-composer-actions">
-                                <button type="button" id="chat-stop-btn" class="button quiet" hidden=(true)>
+                                <button
+                                    type="button"
+                                    id="chat-stop-btn"
+                                    class="button quiet"
+                                    hidden=(true)
+                                >
                                     (text(cx, "停止"))
                                 </button>
-                                <button type="submit" id="chat-send-btn" class="button primary">
+                                <button
+                                    type="submit"
+                                    id="chat-send-btn"
+                                    class="button primary"
+                                >
                                     (text(cx, "发送"))
                                 </button>
                             </div>
@@ -1348,7 +1425,7 @@ async fn chat_page(cx: &Cx) -> Result<impl View> {
     })
 }
 
-#[page("/skills")]
+#[page("/skills", with(PageContext))]
 async fn skills_page(cx: &Cx) -> Result<impl View> {
     let skills = routes::state(cx)
         .call(|library| library.db.list_skills())
@@ -1376,21 +1453,42 @@ async fn skills_page(cx: &Cx) -> Result<impl View> {
                         <input type="hidden" id="skill-id" name="id" value="">
                         <label>
                             (text(cx, "技能名称"))
-                            <input id="skill-name" name="name" required=(true) maxlength="200">
+                            <input
+                                id="skill-name"
+                                name="name"
+                                required=(true)
+                                maxlength="200"
+                            >
                         </label>
                         <label>
                             (text(cx, "系统提示词内容"))
-                            <textarea id="skill-content" name="content" rows="4" required=(true) maxlength="16000"></textarea>
+                            <textarea
+                                id="skill-content"
+                                name="content"
+                                rows="4"
+                                required=(true)
+                                maxlength="16000"
+                            ></textarea>
                         </label>
                         <label class="check-line">
-                            <input type="checkbox" id="skill-active" name="is_active" checked=(true)>
+                            <input
+                                type="checkbox"
+                                id="skill-active"
+                                name="is_active"
+                                checked=(true)
+                            >
                             (text(cx, "启用"))
                         </label>
                         <div class="note-entry-actions">
                             <button type="submit" class="button primary">
                                 (text(cx, "保存技能"))
                             </button>
-                            <button type="button" id="skill-cancel-btn" class="button quiet" hidden=(true)>
+                            <button
+                                type="button"
+                                id="skill-cancel-btn"
+                                class="button quiet"
+                                hidden=(true)
+                            >
                                 (text(cx, "取消"))
                             </button>
                         </div>
@@ -1428,11 +1526,19 @@ async fn skills_page(cx: &Cx) -> Result<impl View> {
                             </div>
                             <pre class="excerpt-text">(&skill.content)</pre>
                             <div class="note-entry-actions">
-                                <button type="button" class="button quiet" data-edit-skill=(&skill.id)>
+                                <button
+                                    type="button"
+                                    class="button quiet"
+                                    data-edit-skill=(&skill.id)
+                                >
                                     (text(cx, "编辑"))
                                 </button>
                                 if !skill.is_system {
-                                    <button type="button" class="button quiet danger" data-delete-skill=(&skill.id)>
+                                    <button
+                                        type="button"
+                                        class="button quiet danger"
+                                        data-delete-skill=(&skill.id)
+                                    >
                                         (text(cx, "删除"))
                                     </button>
                                 }

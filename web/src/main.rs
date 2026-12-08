@@ -14,31 +14,30 @@ mod settings;
 mod shelf;
 mod syntax;
 
-use library::{MAX_UPLOAD, State};
+use library::State;
 use std::{net::SocketAddr, path::PathBuf};
 use topcoat::{
     asset::{AssetBundle, RouterBuilderAssetExt},
-    context::{Cx, app_context},
+    context::{Cx, context, try_context},
     router::{
         Body, BodyLimit, LayerFn, Next, Router, RouterBuilderDiscoverExt,
         error::{bad_request, forbidden},
         module_router, request,
         response::Response,
     },
-    runtime::RouterBuilderRuntimeExt,
+    runtime::RuntimeLayer,
 };
 
 fn router(state: State, assets: AssetBundle) -> Router {
     module_router!()
         .discover()
-        .app_context(state)
-        .layer(BodyLimit::max(64 * 1024))
-        .layer(BodyLimit::max(MAX_UPLOAD + 1024 * 1024).at("/api/import"))
+        .with(state)
+        .with(BodyLimit::max(64 * 1024))
         .assets(assets)
         .layer(LayerFn::new(None::<&str>, |cx, body, next| {
             Box::pin(interface_context(cx, body, next))
         }))
-        .runtime()
+        .layer(RuntimeLayer::new())
         .layer(LayerFn::new(None::<&str>, |cx, body, next| {
             Box::pin(security(cx, body, next))
         }))
@@ -46,16 +45,11 @@ fn router(state: State, assets: AssetBundle) -> Router {
 }
 
 /// One immutable settings snapshot supplies locale, shell, controls and reader.
-/// Assets and mutation endpoints do not need a settings query or a stale snapshot.
+/// Pages opt in via route context (`with(PageContext)`); assets, redirects and
+/// mutation endpoints do not need a settings query or a stale snapshot.
 async fn interface_context(cx: &Cx, body: Body, next: Next<'_>) -> topcoat::Result<Response> {
-    let path = request::uri(cx).path();
-    if matches!(
-        path,
-        "/" | "/settings" | "/vocabulary" | "/statistics" | "/notes" | "/chat" | "/skills"
-    ) || path.starts_with("/read/")
-        || path.starts_with("/excerpts/")
-    {
-        let preferences = app_context::<State>(cx)
+    if try_context::<pages::PageContext>(cx).is_some() {
+        let preferences = context::<State>(cx)
             .call(|library| settings::Preferences::load(&library.db))
             .await?;
         let locale = if preferences.language == "en" {
@@ -71,7 +65,7 @@ async fn interface_context(cx: &Cx, body: Body, next: Next<'_>) -> topcoat::Resu
 
 async fn security(cx: &Cx, body: Body, next: Next<'_>) -> topcoat::Result<Response> {
     let headers = request::headers(cx);
-    let state = app_context::<State>(cx);
+    let state = context::<State>(cx);
     let host = headers
         .get("host")
         .and_then(|v| v.to_str().ok())

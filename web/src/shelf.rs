@@ -53,7 +53,7 @@ enum BookAction {
 
 #[route(POST "/api/books/{book_id}")]
 async fn manage_book(cx: &Cx, Json(action): Json<BookAction>) -> Result<Json<serde_json::Value>> {
-    let id = routes::book_id(cx)?;
+    let id = routes::validated_book_id(cx)?;
     let result = routes::state(cx)
         .call(move |library| {
             library.book(&id)?.ok_or("书籍不存在")?;

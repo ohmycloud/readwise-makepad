@@ -7,7 +7,8 @@ use topcoat::{
 };
 
 #[component]
-pub async fn icon(name: &str) -> Result<impl View> {
+pub async fn icon(cx: &Cx, name: &str) -> Result<impl View> {
+    let _ = cx;
     let svg = match name {
         "explain" => include_str!("../../app/resources/icons/selection_explain.svg"),
         "define" => include_str!("../../app/resources/icons/selection_define.svg"),

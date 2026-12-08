@@ -65,7 +65,7 @@ cargo run -p readwise-app --release  # 发布模式运行
 ### Web 端（Topcoat，本机单用户）
 
 ```bash
-cargo install topcoat-cli --version 0.11.0 --locked
+cargo install topcoat-cli --version 0.12.1 --locked
 scripts/run_web.sh                   # 启动后访问 http://127.0.0.1:3000
 ```
 

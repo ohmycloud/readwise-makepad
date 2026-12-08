@@ -1923,3 +1923,52 @@ async fn ai_threads_and_skills_endpoints_and_pages_enforce_validation_and_csrf()
         initial_count
     );
 }
+
+#[tokio::test]
+async fn router_introspection_verifies_page_context_and_import_body_limit() {
+    let dir = tempfile::tempdir().unwrap();
+    let state = State::open(dir.path().join("data"), vec!["localhost:3000".into()])
+        .await
+        .unwrap();
+    let assets_dir = dir.path().join("assets");
+    std::fs::create_dir_all(&assets_dir).unwrap();
+    let router = router(state, test_assets(&assets_dir));
+
+    assert_eq!(
+        router.context().get::<BodyLimit>(),
+        Some(&BodyLimit::max(64 * 1024)),
+        "router default body limit should remain 64 KiB"
+    );
+
+    let import_route = router
+        .routes()
+        .find(|r| r.path().as_str() == "/api/import")
+        .expect("/api/import route registered");
+    assert_eq!(
+        import_route.context().get::<BodyLimit>(),
+        Some(&BodyLimit::max(library::MAX_UPLOAD + 1024 * 1024)),
+        "/api/import must override BodyLimit via route context"
+    );
+    assert!(!import_route.context().contains::<pages::PageContext>());
+
+    let mut page_paths: Vec<&str> = router
+        .routes()
+        .filter(|r| r.context().contains::<pages::PageContext>())
+        .map(|r| r.path().as_str())
+        .collect();
+    page_paths.sort_unstable();
+    assert_eq!(
+        page_paths,
+        [
+            "", // Topcoat normalizes the root path "/" to "".
+            "/chat",
+            "/excerpts/{book_id}",
+            "/notes",
+            "/read/{book_id}/{chapter_no}",
+            "/settings",
+            "/skills",
+            "/statistics",
+            "/vocabulary",
+        ]
+    );
+}
