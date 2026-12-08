@@ -1,5 +1,5 @@
 //! Presentation data for word cards. Never mutates reader text or pagination.
-#[derive(Debug)]
+#[derive(Clone, Debug)]
 pub struct Content {
     pub phonetic: String,
     pub part_of_speech: String,

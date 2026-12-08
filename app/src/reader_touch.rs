@@ -57,6 +57,38 @@ impl DoubleTap {
         self.second_press
     }
 
+    /// True when this press would start the second half of a double-tap.
+    /// Allows an immediately opened word card to yield cleanly to double-click
+    /// word selection without adding a 500 ms wait to every single click.
+    pub fn would_begin_second_press(&self, event: &Event, rect: Rect) -> bool {
+        let Some(last) = self.previous else {
+            return false;
+        };
+        let sample = match event {
+            Event::MouseDown(event) if event.button == MouseButton::PRIMARY => TapSample {
+                uid: None,
+                abs: event.abs,
+                time: event.time,
+            },
+            Event::TouchUpdate(event) if event.touches.len() == 1 => {
+                let touch = &event.touches[0];
+                if touch.state != TouchState::Start {
+                    return false;
+                }
+                TapSample {
+                    uid: Some(touch.uid),
+                    abs: touch.abs,
+                    time: event.time,
+                }
+            }
+            _ => return false,
+        };
+        rect.contains(sample.abs)
+            && last.uid.is_some() == sample.uid.is_some()
+            && (0.0..TAP_COUNT_TIME).contains(&(sample.time - last.time))
+            && (sample.abs - last.abs).length() < TAP_COUNT_DISTANCE
+    }
+
     fn begin(&mut self, sample: TapSample, rect: Rect) {
         if !rect.contains(sample.abs) {
             self.cancel();
@@ -586,6 +618,57 @@ mod tests {
         tap.track(&tap_at(1.1, TouchState::Stop, p), list_rect());
         tap.track(&tap_at(1.7, TouchState::Start, p), list_rect());
         assert!(!tap.second_press());
+    }
+
+    #[test]
+    fn would_begin_second_press_matches_only_nearby_timely_same_family_press() {
+        use makepad_widgets::makepad_platform::event::{MouseDownEvent, MouseUpEvent};
+        use makepad_widgets::{Area, WindowId};
+        let p = dvec2(100.0, 200.0);
+        let mouse_down = |time, abs, button| {
+            Event::MouseDown(MouseDownEvent {
+                abs,
+                time,
+                button,
+                window_id: WindowId(0, 0),
+                modifiers: Default::default(),
+                handled: std::cell::Cell::new(Area::Empty),
+            })
+        };
+        let mouse_up = |time, abs| {
+            Event::MouseUp(MouseUpEvent {
+                abs,
+                time,
+                button: MouseButton::PRIMARY,
+                window_id: WindowId(0, 0),
+                modifiers: Default::default(),
+            })
+        };
+        let mut tap = DoubleTap::default();
+        assert!(!tap.would_begin_second_press(&mouse_down(1.0, p, MouseButton::PRIMARY), list_rect()));
+        tap.track(&mouse_down(1.0, p, MouseButton::PRIMARY), list_rect());
+        assert!(matches!(
+            tap.track(&mouse_up(1.08, p), list_rect()),
+            TapOutcome::Single
+        ));
+        assert!(tap.would_begin_second_press(
+            &mouse_down(1.2, p + dvec2(2.0, 1.0), MouseButton::PRIMARY),
+            list_rect()
+        ));
+        // Secondary button, distant click, expired window, or touch family must not match.
+        assert!(!tap.would_begin_second_press(
+            &mouse_down(1.2, p, MouseButton::SECONDARY),
+            list_rect()
+        ));
+        assert!(!tap.would_begin_second_press(
+            &mouse_down(1.2, p + dvec2(40.0, 0.0), MouseButton::PRIMARY),
+            list_rect()
+        ));
+        assert!(!tap.would_begin_second_press(
+            &mouse_down(1.7, p, MouseButton::PRIMARY),
+            list_rect()
+        ));
+        assert!(!tap.would_begin_second_press(&tap_at(1.2, TouchState::Start, p), list_rect()));
     }
 
     #[test]

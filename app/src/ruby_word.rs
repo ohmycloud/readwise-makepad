@@ -208,9 +208,33 @@ pub struct RubyWord {
     #[rust]
     drawn_areas: Vec<Area>,
     #[rust]
+    gloss_hit_index: Option<usize>,
+    #[rust]
+    gloss_hit_margin: Option<Inset>,
+    #[rust]
     word: String,
     #[rust]
     gloss: String,
+}
+
+fn gloss_hit_margin(word_rect: Rect, gloss_pos: DVec2, gloss_w: f64) -> Inset {
+    Inset {
+        left: (word_rect.pos.x - gloss_pos.x).max(0.0) + 2.0,
+        right: ((gloss_pos.x + gloss_w) - (word_rect.pos.x + word_rect.size.x)).max(0.0) + 2.0,
+        top: (word_rect.pos.y - gloss_pos.y).max(0.0) + 1.0,
+        bottom: 0.0,
+    }
+}
+
+fn clamped_word_anchor(abs: DVec2, rect: Rect) -> DVec2 {
+    if rect.size.x > 0.0 && rect.size.y > 0.0 {
+        dvec2(
+            abs.x.clamp(rect.pos.x, rect.pos.x + rect.size.x),
+            abs.y.clamp(rect.pos.y, rect.pos.y + rect.size.y),
+        )
+    } else {
+        abs
+    }
 }
 
 impl ScriptHook for RubyWord {
@@ -244,12 +268,28 @@ impl WidgetNode for RubyWord {
             self.drawn_areas.iter().for_each(|area| area.redraw(cx));
         }
     }
-    /// 命中区域 = 词的各行绘制段。词卡点击和正文拖选会同时收到按下事件，
-    /// 最终由 FingerUp 的 `was_tap()` 区分单击弹卡片与拖动选择文字。
+    /// 命中区域 = 词的各行绘制段，以及最宽段上方对应的中文注音区域。
+    /// 词卡点击和正文拖选会同时收到按下事件，最终由 FingerUp 的 `was_tap()`
+    /// 区分单击弹卡片与拖动选择文字。
     fn point_hits_area(&self, cx: &Cx, point: DVec2) -> bool {
-        self.drawn_areas
-            .iter()
-            .any(|a| a.is_valid(cx) && a.rect(cx).contains(point))
+        if self.preview || self.gloss.is_empty() {
+            return false;
+        }
+        self.drawn_areas.iter().enumerate().any(|(i, a)| {
+            if !a.is_valid(cx) {
+                return false;
+            }
+            let rect = a.clipped_rect(cx);
+            if rect.size.x <= 0.0 || rect.size.y <= 0.0 {
+                return false;
+            }
+            let margin = if self.gloss_hit_index == Some(i) {
+                self.gloss_hit_margin
+            } else {
+                None
+            };
+            Inset::rect_contains_with_inset(point, &rect, &margin)
+        })
     }
 }
 
@@ -375,17 +415,21 @@ impl Widget for RubyWord {
             self.drawn_areas = tf.areas_tracker.areas[start..end].to_vec();
         }
 
+        self.gloss_hit_index = None;
+        self.gloss_hit_margin = None;
+
         // 词在行尾折行时首段是个小残段，注音要锚在最宽的那段（词的主体）上
         let widest = self
             .drawn_areas
             .iter()
-            .max_by(|a, b| {
+            .enumerate()
+            .max_by(|(_, a), (_, b)| {
                 let wa = a.rect(cx).size.x;
                 let wb = b.rect(cx).size.x;
                 wa.partial_cmp(&wb).unwrap_or(std::cmp::Ordering::Equal)
             })
-            .copied();
-        if let Some(first) = widest {
+            .map(|(i, a)| (i, *a));
+        if let Some((widest_idx, first)) = widest {
             let word_rect = first.rect(cx);
             // Keep page-cut geometry identical when a known word loses its gloss.
             crate::reader_hit::capture_overlay(
@@ -439,6 +483,8 @@ impl Widget for RubyWord {
                     raw_x
                 };
                 let y = rect.pos.y - gloss_box_h - self.gloss_gap as f64;
+                self.gloss_hit_index = Some(widest_idx);
+                self.gloss_hit_margin = Some(gloss_hit_margin(rect, dvec2(x, y), gloss_w));
                 if let Some((r, g, b, a)) = appearance.background {
                     self.draw_fill.color = Vec4f {
                         x: r,
@@ -494,7 +540,23 @@ impl Widget for RubyWord {
         }
         for i in 0..self.drawn_areas.len() {
             let area = self.drawn_areas[i];
-            match event.hits(cx, area) {
+            let hit = if self.gloss_hit_index == Some(i) {
+                if let Some(margin) = self.gloss_hit_margin {
+                    event.hits_with_options(
+                        cx,
+                        area,
+                        HitOptions {
+                            margin: Some(margin),
+                            ..Default::default()
+                        },
+                    )
+                } else {
+                    event.hits(cx, area)
+                }
+            } else {
+                event.hits(cx, area)
+            };
+            match hit {
                 Hit::FingerHoverIn(_) => {
                     cx.set_cursor(MouseCursor::Hand);
                 }
@@ -504,7 +566,7 @@ impl Widget for RubyWord {
                         RubyWordAction::Clicked {
                             word: self.word.clone(),
                             gloss: self.gloss.clone(),
-                            anchor: lp.abs,
+                            anchor: clamped_word_anchor(lp.abs, lp.rect),
                         },
                     );
                 }
@@ -515,7 +577,7 @@ impl Widget for RubyWord {
                             RubyWordAction::Clicked {
                                 word: self.word.clone(),
                                 gloss: self.gloss.clone(),
-                                anchor: fu.abs,
+                                anchor: clamped_word_anchor(fu.abs, fu.rect),
                             },
                         );
                     }
@@ -523,5 +585,58 @@ impl Widget for RubyWord {
                 _ => {}
             }
         }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn gloss_hit_margin_covers_gloss_box_above_and_around_word() {
+        let word_rect = Rect {
+            pos: dvec2(100.0, 200.0),
+            size: dvec2(40.0, 18.0),
+        };
+        let gloss_pos = dvec2(92.0, 184.0);
+        let gloss_w = 56.0;
+        let margin = gloss_hit_margin(word_rect, gloss_pos, gloss_w);
+        assert!(Inset::rect_contains_with_inset(
+            dvec2(120.0, 188.0),
+            &word_rect,
+            &Some(margin)
+        ));
+        assert!(Inset::rect_contains_with_inset(
+            dvec2(93.0, 188.0),
+            &word_rect,
+            &Some(margin)
+        ));
+        assert!(Inset::rect_contains_with_inset(
+            dvec2(147.0, 188.0),
+            &word_rect,
+            &Some(margin)
+        ));
+        // Does not bleed into the line below.
+        assert!(!Inset::rect_contains_with_inset(
+            dvec2(120.0, 222.0),
+            &word_rect,
+            &Some(margin)
+        ));
+    }
+
+    #[test]
+    fn clamped_word_anchor_projects_gloss_click_onto_word_row() {
+        let word_rect = Rect {
+            pos: dvec2(100.0, 200.0),
+            size: dvec2(60.0, 18.0),
+        };
+        assert_eq!(
+            clamped_word_anchor(dvec2(125.0, 186.0), word_rect),
+            dvec2(125.0, 200.0)
+        );
+        assert_eq!(
+            clamped_word_anchor(dvec2(130.0, 209.0), word_rect),
+            dvec2(130.0, 209.0)
+        );
     }
 }

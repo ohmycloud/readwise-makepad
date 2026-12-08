@@ -156,11 +156,12 @@ pub(in crate::app) fn reader_last_page_start(block_count: usize, blocks_per_page
 pub(in crate::app) fn reader_tap_opens_inline(action: &Action) -> bool {
     reader_tap_selectable_inline(action)
         || action.as_widget_action().is_some_and(|action| {
-            matches!(
-                action.cast(),
-                crate::chapter_image::ChapterImageAction::Open(_)
-                    | crate::chapter_image::ChapterImageAction::OpenData(_)
-            )
+            matches!(action.cast(), RubyWordAction::Clicked { .. })
+                || matches!(
+                    action.cast(),
+                    crate::chapter_image::ChapterImageAction::Open(_)
+                        | crate::chapter_image::ChapterImageAction::OpenData(_)
+                )
         })
 }
 
@@ -168,11 +169,13 @@ pub(in crate::app) fn reader_tap_selectable_inline(action: &Action) -> bool {
     let Some(action) = action.as_widget_action() else {
         return false;
     };
-    matches!(action.cast(), RubyWordAction::Clicked { .. })
-        || matches!(
-            action.cast(),
-            makepad_widgets::html::HtmlLinkAction::Clicked { .. }
-        )
+    // Links navigate away so they wait for the double-tap word-selection window.
+    // Ruby word cards are reversible overlays: open them immediately on tap and
+    // dismiss/yield if a second press starts a double-tap word selection.
+    matches!(
+        action.cast(),
+        makepad_widgets::html::HtmlLinkAction::Clicked { .. }
+    )
 }
 
 pub(in crate::app) fn should_keep_started_reading_session(

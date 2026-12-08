@@ -83,10 +83,20 @@ impl App {
                 let card_rect =
                     current_clipped_rect(cx, self.ui.widget(cx, ids!(word_card)).area());
                 if !card_rect.contains(abs) {
+                    let continue_double_tap = self.nav.on_reader_page
+                        && self
+                            .ui
+                            .widget(cx, ids!(chapter_list))
+                            .borrow::<ChapterList>()
+                            .is_some_and(|reader| reader.would_begin_double_tap(cx, event));
                     self.close_word_card(cx);
-                    return None;
+                    if !continue_double_tap {
+                        return None;
+                    }
+                    false
+                } else {
+                    true
                 }
-                true
             } else if let Event::Scroll(scroll) = event {
                 // Wheel input has its own hit test. The press capture is
                 // deliberately cleared on release and cannot describe it.

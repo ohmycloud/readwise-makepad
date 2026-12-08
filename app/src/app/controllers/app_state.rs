@@ -95,6 +95,10 @@ pub(in crate::app) struct ReaderOverlayState {
     pub(in crate::app) pending_word_card_layout: bool,
     /// 释义卡片当前展示的 (word, lemma, gloss)。
     pub(in crate::app) card: Option<(String, String, String)>,
+    /// 缓存当前词卡的词典解析结果，避免打开与定位时重复查询词典。
+    pub(in crate::app) word_card_content: Option<crate::reader_word_card::Content>,
+    /// 缓存最近一次已应用到词卡 5 个按钮的 (width_bits, is_english)，减少重复 script_apply_eval。
+    pub(in crate::app) word_card_action_style_key: Option<(u64, bool)>,
 }
 
 /// Reader customise (aA) popover draft, active tab, font preview, and open dropdown state.

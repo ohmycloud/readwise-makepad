@@ -171,19 +171,21 @@ mod passive_action_tests {
 
     #[test]
     fn deferred_reader_taps_inspect_widget_payloads() {
-        assert!(reader_tap_opens_inline(&widget_action(
-            RubyWordAction::Clicked {
-                word: "solitude".into(),
-                gloss: "孤独".into(),
-                anchor: dvec2(100.0, 200.0),
-            }
-        )));
-        assert!(reader_tap_opens_inline(&widget_action(
-            makepad_widgets::html::HtmlLinkAction::Clicked {
-                url: "chapter.xhtml".into(),
-                key_modifiers: Default::default(),
-            }
-        )));
+        let ruby_click = widget_action(RubyWordAction::Clicked {
+            word: "solitude".into(),
+            gloss: "孤独".into(),
+            anchor: dvec2(100.0, 200.0),
+        });
+        let link_click = widget_action(makepad_widgets::html::HtmlLinkAction::Clicked {
+            url: "chapter.xhtml".into(),
+            key_modifiers: Default::default(),
+        });
+        assert!(reader_tap_opens_inline(&ruby_click));
+        assert!(reader_tap_opens_inline(&link_click));
+        // Ruby word cards open immediately without waiting for the 500 ms
+        // double-tap timer; links still defer so double-click can select words.
+        assert!(!reader_tap_selectable_inline(&ruby_click));
+        assert!(reader_tap_selectable_inline(&link_click));
         assert!(!reader_tap_opens_inline(&widget_action(
             ButtonAction::Clicked(Default::default())
         )));

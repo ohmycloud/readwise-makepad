@@ -6,10 +6,11 @@ use unicode_segmentation::UnicodeSegmentation;
 static CHINESE: LazyLock<Jieba> = LazyLock::new(Jieba::new);
 
 pub fn warm_up() {
-    // Parse the embedded dictionary before the first reading gesture.
+    // Warm the English lookup dictionary before the heavier Jieba model so
+    // clicking a ruby word shortly after launch never stalls behind Jieba init.
     std::thread::spawn(|| {
-        LazyLock::force(&CHINESE);
         readwise_core::vocab::dictionary::warm_up();
+        LazyLock::force(&CHINESE);
     });
 }
 

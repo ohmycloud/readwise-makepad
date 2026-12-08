@@ -17,6 +17,11 @@ impl ChapterList {
         self.cancel_pending_reader_tap(cx);
     }
 
+    pub fn would_begin_double_tap(&self, cx: &mut Cx, event: &Event) -> bool {
+        self.word_tap
+            .would_begin_second_press(event, self.reader_rect(cx))
+    }
+
     pub fn defer_reader_tap(&mut self, cx: &mut Cx, actions: ActionsBuf) {
         if actions.is_empty() {
             return;
@@ -505,7 +510,13 @@ impl ChapterList {
             return;
         }
         if !matches!(event, Event::TouchUpdate(_) | Event::LongPress(_)) {
-            self.view.handle_event(cx, event, scope);
+            if selecting_touch {
+                // Deliver release for capture cleanup (e.g. RubyWord / ReaderList)
+                // without re-opening a word card or link on a double-click release.
+                let _ = cx.capture_actions(|cx| self.view.handle_event(cx, event, scope));
+            } else {
+                self.view.handle_event(cx, event, scope);
+            }
             return;
         }
         // Keep selection metadata enabled while drawing, but let ChapterList

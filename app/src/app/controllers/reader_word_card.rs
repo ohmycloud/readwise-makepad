@@ -76,12 +76,12 @@ impl App {
         self.ui.widget(cx, ids!(word_card_layer)).redraw(cx);
     }
 
-    pub(in crate::app) fn project_word_card(&self, cx: &mut Cx) {
-        let Some((word, lemma, gloss)) = &self.overlays.card else {
+    pub(in crate::app) fn project_word_card(&mut self, cx: &mut Cx) {
+        let Some((word, lemma, gloss)) = self.overlays.card.clone() else {
             return;
         };
-        let content = crate::reader_word_card::content(word, lemma, gloss);
-        self.ui.label(cx, ids!(card_word)).set_text(cx, word);
+        let content = crate::reader_word_card::content(&word, &lemma, &gloss);
+        self.ui.label(cx, ids!(card_word)).set_text(cx, &word);
         self.ui
             .label(cx, ids!(card_gloss))
             .set_text(cx, &content.meanings);
@@ -97,6 +97,7 @@ impl App {
         self.ui
             .widget(cx, ids!(card_pos_badge))
             .set_visible(cx, !content.part_of_speech.is_empty());
+        self.overlays.word_card_content = Some(content);
         self.ui
             .label(cx, ids!(card_context))
             .set_text(cx, &self.overlays.word_card_context);
@@ -127,7 +128,7 @@ impl App {
 
     /// Fixed outer bounds on the very first frame; only the body scrolls.
     /// No measured-height correction that would move the card under a pointer.
-    pub(in crate::app) fn position_word_card(&self, cx: &mut Cx) -> bool {
+    pub(in crate::app) fn position_word_card(&mut self, cx: &mut Cx) -> bool {
         let Some(anchor) = self.overlays.word_card_anchor else {
             return false;
         };
@@ -147,7 +148,8 @@ impl App {
         let card = self.ui.view(cx, ids!(word_card));
         let width = word_card_width(viewport);
         let narrow = width < 400.0;
-        let action_style = word_card_action_style(width, app_language() == AppLanguage::English);
+        let is_english = app_language() == AppLanguage::English;
+        let action_style = word_card_action_style(width, is_english);
         let body_font_size = (READER_FONT_SIZE
             .read()
             .unwrap()
@@ -156,8 +158,13 @@ impl App {
             .clamp(10.5, 12.0);
         let mut meanings = String::new();
         let mut phonetic_visible = false;
-        if let Some((word, lemma, gloss)) = &self.overlays.card {
-            let content = crate::reader_word_card::content(word, lemma, gloss);
+        let content = self.overlays.word_card_content.clone().or_else(|| {
+            let (word, lemma, gloss) = self.overlays.card.as_ref()?;
+            let resolved = crate::reader_word_card::content(word, lemma, gloss);
+            self.overlays.word_card_content = Some(resolved.clone());
+            Some(resolved)
+        });
+        if let Some(content) = content {
             meanings = content.meanings;
             self.ui
                 .widget(cx, ids!(card_pos_badge))
@@ -218,32 +225,36 @@ impl App {
         if let Some(mut actions_row) = self.ui.view(cx, ids!(card_actions)).borrow_mut() {
             actions_row.layout.spacing = action_style.row_spacing;
         }
-        let button_padding = Inset {
-            left: action_style.button_pad_x,
-            right: action_style.button_pad_x,
-            top: 4.0,
-            bottom: 4.0,
-        };
-        let icon_walk = Walk {
-            width: Size::Fixed(action_style.icon_size),
-            height: Size::Fixed(action_style.icon_size),
-            ..Walk::default()
-        };
-        for id in [
-            id!(add_vocab_btn),
-            id!(card_dictionary_btn),
-            id!(card_more_btn),
-            id!(know_btn),
-            id!(card_copy_btn),
-        ] {
-            let mut button = self.ui.widget(cx, &[id]);
-            script_apply_eval!(cx, button, {
-                height: #(action_style.button_height)
-                padding: #(button_padding)
-                spacing: #(action_style.button_spacing)
-                icon_walk: #(icon_walk)
-                draw_text +: { text_style +: { font_size: #(action_style.font_size) } }
-            });
+        let style_key = (width.to_bits(), is_english);
+        if self.overlays.word_card_action_style_key != Some(style_key) {
+            let button_padding = Inset {
+                left: action_style.button_pad_x,
+                right: action_style.button_pad_x,
+                top: 4.0,
+                bottom: 4.0,
+            };
+            let icon_walk = Walk {
+                width: Size::Fixed(action_style.icon_size),
+                height: Size::Fixed(action_style.icon_size),
+                ..Walk::default()
+            };
+            for id in [
+                id!(add_vocab_btn),
+                id!(card_dictionary_btn),
+                id!(card_more_btn),
+                id!(know_btn),
+                id!(card_copy_btn),
+            ] {
+                let mut button = self.ui.widget(cx, &[id]);
+                script_apply_eval!(cx, button, {
+                    height: #(action_style.button_height)
+                    padding: #(button_padding)
+                    spacing: #(action_style.button_spacing)
+                    icon_walk: #(icon_walk)
+                    draw_text +: { text_style +: { font_size: #(action_style.font_size) } }
+                });
+            }
+            self.overlays.word_card_action_style_key = Some(style_key);
         }
         if let Some(mut label) = self.ui.label(cx, ids!(card_word)).borrow_mut() {
             label.walk.width = Size::Fit {
@@ -306,6 +317,7 @@ impl App {
 
     pub(in crate::app) fn close_word_card(&mut self, cx: &mut Cx) {
         self.overlays.card = None;
+        self.overlays.word_card_content = None;
         self.overlays.word_card_anchor = None;
         self.overlays.pending_word_card_layout = false;
         self.overlays.word_card_context.clear();
