@@ -1,17 +1,20 @@
 use crate::{
     content::{media_type, private_media},
     library::{Location, MAX_UPLOAD, State, validate_epub, validate_word},
+    openapi::MultipartUpload,
     settings::Preferences,
 };
 use readwise_core::vocab::models::VocabBookAddInput;
+use schemars::JsonSchema;
 use serde::Deserialize;
 use std::path::Path;
 use tokio::io::{AsyncReadExt, AsyncWriteExt};
 use topcoat::{
     Result,
     context::{Cx, context},
+    openapi::Operation,
     router::{
-        BodyLimit,
+        BodyLimit, Compression, StatusCode,
         content::{Json, multipart::Multipart},
         error::{bad_request, not_found},
         header, path_param,
@@ -52,7 +55,14 @@ mod tests {
     }
 }
 
-#[route(GET "/api/health")]
+#[route(
+    GET "/api/health",
+    with(Operation::new()
+        .tag("system")
+        .summary("服务健康检查")
+        .no_security()
+        .response_with::<Json<serde_json::Value>>(StatusCode::OK, "服务运行正常"))
+)]
 async fn health(cx: &Cx) -> Result<Json<serde_json::Value>> {
     let _ = cx;
     Ok(Json(
@@ -84,7 +94,19 @@ fn upload_name(filename: &str, extension: &str) -> String {
     )
 }
 
-#[route(POST "/api/import", with(BodyLimit::max(MAX_UPLOAD + 1024 * 1024)))]
+#[route(
+    POST "/api/import",
+    with(BodyLimit::max(MAX_UPLOAD + 1024 * 1024)),
+    with(Operation::new()
+        .tag("books")
+        .summary("上传并导入单本 EPUB 或 PDF 书籍")
+        .request::<MultipartUpload>()
+        .response_with::<Json<serde_json::Value>>(
+            StatusCode::OK,
+            "导入成功，返回书籍 ID 与标题",
+        )
+        .response(StatusCode::BAD_REQUEST, "文件格式、大小或内容校验失败"))
+)]
 async fn import(cx: &Cx, mut multipart: Multipart) -> Result<Json<serde_json::Value>> {
     let state = state(cx);
     let mut field = multipart
@@ -146,7 +168,14 @@ async fn import(cx: &Cx, mut multipart: Multipart) -> Result<Json<serde_json::Va
     ))
 }
 
-#[route(GET "/api/preferences")]
+#[route(
+    GET "/api/preferences",
+    with(Operation::new()
+        .tag("preferences")
+        .summary("读取当前阅读外观与偏好设置")
+        .no_security()
+        .response_with::<Json<Preferences>>(StatusCode::OK, "当前偏好快照"))
+)]
 async fn get_preferences(cx: &Cx) -> Result<Json<Preferences>> {
     Ok(Json(
         state(cx)
@@ -155,7 +184,18 @@ async fn get_preferences(cx: &Cx) -> Result<Json<Preferences>> {
     ))
 }
 
-#[route(POST "/api/preferences")]
+#[route(
+    POST "/api/preferences",
+    with(Operation::new()
+        .tag("preferences")
+        .summary("部分更新并保存阅读偏好设置")
+        .request::<Json<serde_json::Value>>()
+        .response_with::<Json<Preferences>>(
+            StatusCode::OK,
+            "合并保存后的完整偏好快照",
+        )
+        .response(StatusCode::BAD_REQUEST, "字段名未知或参数超出允许范围"))
+)]
 async fn save_preferences(
     cx: &Cx,
     Json(patch): Json<serde_json::Value>,
@@ -184,7 +224,14 @@ async fn save_preferences(
     Ok(Json(saved))
 }
 
-#[route(GET "/api/known")]
+#[route(
+    GET "/api/known",
+    with(Operation::new()
+        .tag("vocabulary")
+        .summary("获取所有已认识词（词形原形列表）")
+        .no_security()
+        .response_with::<Json<Vec<String>>>(StatusCode::OK, "已认识词原形列表"))
+)]
 async fn known(cx: &Cx) -> Result<Json<Vec<String>>> {
     Ok(Json(
         state(cx)
@@ -193,13 +240,20 @@ async fn known(cx: &Cx) -> Result<Json<Vec<String>>> {
     ))
 }
 
-#[derive(Deserialize)]
+#[derive(Deserialize, JsonSchema)]
 struct KnownInput {
     lemma: String,
     known: bool,
 }
 
-#[route(POST "/api/known")]
+#[route(
+    POST "/api/known",
+    with(Operation::new()
+        .tag("vocabulary")
+        .summary("标为已认识或恢复注音")
+        .request::<Json<KnownInput>>()
+        .response_with::<Json<serde_json::Value>>(StatusCode::OK, "更新成功"))
+)]
 async fn save_known(cx: &Cx, Json(input): Json<KnownInput>) -> Result<Json<serde_json::Value>> {
     let lemma = validate_word(&input.lemma).map_err(bad_request)?;
     state(cx)
@@ -214,7 +268,14 @@ async fn save_known(cx: &Cx, Json(input): Json<KnownInput>) -> Result<Json<serde
     Ok(Json(serde_json::json!({"saved": true})))
 }
 
-#[route(POST "/api/vocabulary")]
+#[route(
+    POST "/api/vocabulary",
+    with(Operation::new()
+        .tag("vocabulary")
+        .summary("将生词加入词汇本")
+        .request::<Json<serde_json::Value>>()
+        .response_with::<Json<serde_json::Value>>(StatusCode::OK, "入库结果"))
+)]
 async fn add_vocabulary(
     cx: &Cx,
     Json(mut input): Json<VocabBookAddInput>,
@@ -226,12 +287,19 @@ async fn add_vocabulary(
     Ok(Json(serde_json::json!({"added": added})))
 }
 
-#[derive(Deserialize)]
+#[derive(Deserialize, JsonSchema)]
 struct RemoveVocabulary {
     lemma: String,
 }
 
-#[route(POST "/api/vocabulary/remove")]
+#[route(
+    POST "/api/vocabulary/remove",
+    with(Operation::new()
+        .tag("vocabulary")
+        .summary("从词汇本移除生词")
+        .request::<Json<RemoveVocabulary>>()
+        .response_with::<Json<serde_json::Value>>(StatusCode::OK, "移除成功"))
+)]
 async fn remove_vocabulary(
     cx: &Cx,
     Json(input): Json<RemoveVocabulary>,
@@ -243,7 +311,7 @@ async fn remove_vocabulary(
     Ok(Json(serde_json::json!({"saved": true})))
 }
 
-#[derive(Deserialize)]
+#[derive(Deserialize, JsonSchema)]
 struct ExcerptInput {
     book_id: String,
     chapter: usize,
@@ -252,7 +320,14 @@ struct ExcerptInput {
     note: String,
 }
 
-#[route(POST "/api/excerpts")]
+#[route(
+    POST "/api/excerpts",
+    with(Operation::new()
+        .tag("notes")
+        .summary("保存选文摘录与笔记")
+        .request::<Json<ExcerptInput>>()
+        .response_with::<Json<serde_json::Value>>(StatusCode::OK, "摘录已保存"))
+)]
 async fn save_excerpt(cx: &Cx, Json(input): Json<ExcerptInput>) -> Result<Json<serde_json::Value>> {
     uuid::Uuid::parse_str(&input.book_id).map_err(|_| bad_request("书籍 ID 无效"))?;
     if input.text.trim().is_empty() || input.text.len() > 24_000 || input.note.len() > 12_000 {
@@ -267,13 +342,20 @@ async fn save_excerpt(cx: &Cx, Json(input): Json<ExcerptInput>) -> Result<Json<s
     Ok(Json(serde_json::json!({"saved": true, "id": id})))
 }
 
-#[derive(Deserialize)]
+#[derive(Deserialize, JsonSchema)]
 struct ProgressInput {
     book_id: String,
     location: Location,
 }
 
-#[route(POST "/api/progress")]
+#[route(
+    POST "/api/progress",
+    with(Operation::new()
+        .tag("books")
+        .summary("保存书籍当前阅读锚点进度")
+        .request::<Json<ProgressInput>>()
+        .response_with::<Json<serde_json::Value>>(StatusCode::OK, "进度已保存"))
+)]
 async fn save_progress(
     cx: &Cx,
     Json(input): Json<ProgressInput>,
@@ -304,7 +386,7 @@ async fn image(path: std::path::PathBuf) -> Result<impl IntoResponse> {
     Ok(([(header::CONTENT_TYPE, mime)], bytes))
 }
 
-#[route(GET "/cover/{book_id}")]
+#[route(GET "/cover/{book_id}", with(Compression::disable()))]
 async fn cover(cx: &Cx) -> Result<impl IntoResponse> {
     let id = validated_book_id(cx)?;
     let path = state(cx)
@@ -327,7 +409,7 @@ async fn cover(cx: &Cx) -> Result<impl IntoResponse> {
     image(path).await
 }
 
-#[route(GET "/media/{book_id}/{media_no}")]
+#[route(GET "/media/{book_id}/{media_no}", with(Compression::disable()))]
 async fn media(cx: &Cx) -> Result<impl IntoResponse> {
     let id = validated_book_id(cx)?;
     let index = *media_no(cx)?;

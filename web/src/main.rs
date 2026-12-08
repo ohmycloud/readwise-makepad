@@ -6,6 +6,7 @@ mod i18n;
 mod integration_tests;
 mod library;
 mod math;
+mod openapi;
 mod pages;
 mod reading;
 mod routes;
@@ -20,7 +21,7 @@ use topcoat::{
     asset::{AssetBundle, RouterBuilderAssetExt},
     context::{Cx, context, try_context},
     router::{
-        Body, BodyLimit, LayerFn, Next, Router, RouterBuilderDiscoverExt,
+        Body, BodyLimit, Compression, LayerFn, Next, Router, RouterBuilderDiscoverExt,
         error::{bad_request, forbidden},
         module_router, request,
         response::Response,
@@ -33,6 +34,7 @@ fn router(state: State, assets: AssetBundle) -> Router {
         .discover()
         .with(state)
         .with(BodyLimit::max(64 * 1024))
+        .with(Compression::default())
         .assets(assets)
         .layer(LayerFn::new(None::<&str>, |cx, body, next| {
             Box::pin(interface_context(cx, body, next))

@@ -1971,4 +1971,213 @@ async fn router_introspection_verifies_page_context_and_import_body_limit() {
             "/vocabulary",
         ]
     );
+
+    assert!(
+        router.context().contains::<Compression>(),
+        "router should register default response compression"
+    );
+    for path in [
+        "/cover/{book_id}",
+        "/media/{book_id}/{media_no}",
+        "/api/threads/{thread_id}/messages",
+    ] {
+        let route = router
+            .routes()
+            .find(|r| r.path().as_str() == path)
+            .unwrap_or_else(|| panic!("{path} route registered"));
+        assert!(
+            route.context().contains::<Compression>(),
+            "{path} should explicitly override Compression in route context"
+        );
+    }
+}
+
+#[tokio::test]
+async fn openapi_spec_documents_all_api_routes_and_security_scheme() {
+    let dir = tempfile::tempdir().unwrap();
+    let state = State::open(dir.path().join("data"), vec!["localhost:3000".into()])
+        .await
+        .unwrap();
+    let assets_dir = dir.path().join("assets");
+    std::fs::create_dir_all(&assets_dir).unwrap();
+    let router = router(state, test_assets(&assets_dir));
+
+    let (status, headers, body) = get(&router, "/api/openapi.json").await;
+    assert_eq!(status, 200);
+    assert!(
+        headers
+            .get("content-type")
+            .and_then(|v| v.to_str().ok())
+            .is_some_and(|v| v.starts_with("application/json"))
+    );
+
+    let spec: serde_json::Value = serde_json::from_str(&body).unwrap();
+    assert!(
+        spec["openapi"]
+            .as_str()
+            .is_some_and(|v| v.starts_with("3.")),
+        "expected OpenAPI 3.x, got {:?}",
+        spec["openapi"]
+    );
+    assert_eq!(spec["info"]["title"], "ReadWise Web API");
+    assert_eq!(
+        spec["components"]["securitySchemes"][openapi::CSRF_SECURITY]["in"],
+        "header"
+    );
+    assert_eq!(
+        spec["components"]["securitySchemes"][openapi::CSRF_SECURITY]["name"],
+        "x-readwise-request"
+    );
+
+    let paths = spec["paths"].as_object().unwrap();
+    for route in router.routes() {
+        let path = route.path().as_str();
+        if path.starts_with("/api/") {
+            assert!(
+                paths.contains_key(path),
+                "OpenAPI document missing registered API route {path}"
+            );
+        } else {
+            assert!(
+                !paths.contains_key(path),
+                "HTML/media route {path} should not leak into OpenAPI document"
+            );
+        }
+    }
+
+    // Verify GET health has no CSRF requirement while POST import requires CSRF + multipart.
+    assert_eq!(
+        paths["/api/health"]["get"]["security"],
+        serde_json::json!([])
+    );
+    assert_eq!(
+        paths["/api/import"]["post"]["security"],
+        serde_json::json!([{ openapi::CSRF_SECURITY: [] }])
+    );
+    assert!(
+        paths["/api/import"]["post"]["requestBody"]["content"]["multipart/form-data"].is_object()
+    );
+    assert!(
+        paths["/api/threads/{thread_id}/messages"]["post"]["responses"]["200"]["content"]
+            ["text/event-stream"]
+            .is_object()
+    );
+    assert!(
+        paths["/api/notes"]["get"]["parameters"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .any(|p| p["name"] == "book_id" && p["in"] == "query")
+    );
+    let schemas = spec["components"]["schemas"].as_object().unwrap();
+    for expected in ["Preferences", "BookAction", "HighlightInput", "NoteView"] {
+        assert!(
+            schemas.contains_key(expected),
+            "OpenAPI components.schemas missing {expected}"
+        );
+    }
+}
+
+#[tokio::test]
+async fn response_compression_negotiates_gzip_for_json_and_html_but_skips_disabled_routes() {
+    let dir = tempfile::tempdir().unwrap();
+    let state = State::open(dir.path().join("data"), vec!["localhost:3000".into()])
+        .await
+        .unwrap();
+    let assets_dir = dir.path().join("assets");
+    std::fs::create_dir_all(&assets_dir).unwrap();
+    let router = router(state, test_assets(&assets_dir));
+
+    // Plain request without Accept-Encoding remains uncompressed.
+    let (status, plain_headers, plain_body) = get(&router, "/api/openapi.json").await;
+    assert_eq!(status, 200);
+    assert!(plain_headers.get("content-encoding").is_none());
+
+    // Request with Accept-Encoding: gzip compresses the OpenAPI JSON response.
+    let req = http::Request::builder()
+        .method("GET")
+        .uri("/api/openapi.json")
+        .header("host", "localhost:3000")
+        .header("accept-encoding", "gzip")
+        .body(Body::empty())
+        .unwrap();
+    let res = router.handle(req).await;
+    assert_eq!(res.status(), 200);
+    assert_eq!(
+        res.headers()
+            .get("content-encoding")
+            .and_then(|v| v.to_str().ok()),
+        Some("gzip")
+    );
+    let compressed_bytes = res.into_body().collect().await.unwrap().to_bytes();
+    assert!(
+        compressed_bytes.len() < plain_body.len(),
+        "gzip payload ({}) should be smaller than plain JSON ({})",
+        compressed_bytes.len(),
+        plain_body.len()
+    );
+
+    // HTML pages also negotiate gzip cleanly.
+    let html_req = http::Request::builder()
+        .method("GET")
+        .uri("/statistics")
+        .header("host", "localhost:3000")
+        .header("accept-encoding", "gzip")
+        .body(Body::empty())
+        .unwrap();
+    let html_res = router.handle(html_req).await;
+    assert_eq!(html_res.status(), 200);
+    assert_eq!(
+        html_res
+            .headers()
+            .get("content-encoding")
+            .and_then(|v| v.to_str().ok()),
+        Some("gzip")
+    );
+}
+
+#[tokio::test]
+async fn statistics_page_renders_locale_aware_numbers_and_dates() {
+    let dir = tempfile::tempdir().unwrap();
+    let state = State::open(dir.path().join("data"), vec!["localhost:3000".into()])
+        .await
+        .unwrap();
+    let assets_dir = dir.path().join("assets");
+    std::fs::create_dir_all(&assets_dir).unwrap();
+    let router = router(state, test_assets(&assets_dir));
+
+    // Default zh-CN locale renders localized Chinese date titles on <time> elements.
+    let (status, _, zh_html) = get(&router, "/statistics").await;
+    assert_eq!(status, 200);
+    assert!(zh_html.contains("<time class=\"daily-date small muted\" datetime=\""));
+    assert!(
+        zh_html.contains("年") && zh_html.contains("月") && zh_html.contains("日"),
+        "expected localized zh-CN date tooltip in /statistics"
+    );
+
+    // Switch preference to English and verify English locale date formatting.
+    let (status, _, _) = post(
+        &router,
+        "/api/preferences",
+        serde_json::json!({ "language": "en" }),
+    )
+    .await;
+    assert_eq!(status, 200);
+    let (status, _, en_html) = get(&router, "/statistics").await;
+    assert_eq!(status, 200);
+    assert!(en_html.contains("<time class=\"daily-date small muted\" datetime=\""));
+    assert!(
+        en_html.contains(", 20"),
+        "expected localized English date tooltip (e.g. 'Dec 8, 2026') in /statistics"
+    );
+
+    // Verify Topcoat l10n::Number formatting across locales.
+    assert_eq!(
+        topcoat::l10n::Number::new(12345.0).resolve_in(&topcoat::l10n::locale!("en")),
+        "12,345"
+    );
+    assert_eq!(
+        topcoat::l10n::Number::new(12345.0).resolve_in(&topcoat::l10n::locale!("zh-CN")),
+        "12,345"
+    );
 }

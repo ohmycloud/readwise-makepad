@@ -94,6 +94,10 @@ READWISE_WEB_BIND="127.0.0.1:3100" \
 - 全局设置与 aA 写入相同偏好；API 部分更新合并已有值，不因旧客户端只提交注音字段就重置主题/文本设置。
 - 英语水平变化需要重新选择注音词集合，因此保存位置后重载当前章节。
 
+- `topcoat::router::Compression`：路由级默认启用 gzip / brotli 响应协商压缩，并在 SSE 流式对话（`POST /api/threads/{thread_id}/messages`）与二进制封面/媒体路由（`GET /cover/{book_id}`、`GET /media/{book_id}/{media_no}`）上通过 `with(Compression::disable())` 显式关闭压缩。
+- `topcoat::openapi`：所有 `/api/*` 路由均通过 `/api` 层与路由级 `with(Operation::new()...)` 自动汇总为 OpenAPI 3.x 文档，可通过 `GET /api/openapi.json` 获取（包含 `X-ReadWise-Request: 1` 安全方案、请求/响应 JSON Schema、`multipart/form-data` 上传与 `text/event-stream` SSE 说明）。
+- `topcoat::l10n::{Number, DateTime}`：`/statistics` 阅读记录页的计数字段与近 7 日 `<time datetime="..." title="...">` 日期提示按当前语言（`zh-CN` / `en`）本地化格式化。
+
 ### Fluent 界面本地化
 
 Topcoat 固定为 0.12.1，最低 Rust 1.99，CLI 必须同为 0.12.1。每个页面路由通过路由上下文 `with(PageContext)` 声明需要界面上下文，layer 仅对页面请求读取一次 `Preferences`，将不可变快照和已保存语言的 `Locale` 放入请求上下文。页面外壳、设置控件及正文注音使用同一快照；API 写入后下一请求重新读取，不使用跨请求设置缓存。浏览器语言不会覆盖用户已保存的选择。

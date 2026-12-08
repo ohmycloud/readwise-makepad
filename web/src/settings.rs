@@ -1,5 +1,6 @@
 //! One validated preference contract for the global page and all three aA tabs.
 use readwise_core::settings::*;
+use schemars::JsonSchema;
 use serde::{Deserialize, Serialize};
 
 pub const GLOSS: &[(&str, &str)] = &[
@@ -46,7 +47,7 @@ pub const SCENES: &[(&str, &str, &str, &str)] = &[
 pub const COLOUR_EXTENSION: &str = "web.annotation_colours.v1";
 pub const MAX_FAVORITES: usize = 32;
 
-#[derive(Debug, Clone, Serialize, Deserialize, PartialEq, Eq)]
+#[derive(Debug, Clone, Serialize, Deserialize, PartialEq, Eq, JsonSchema)]
 #[serde(deny_unknown_fields)]
 pub struct ColourScheme {
     pub colors: [String; 4],
@@ -65,7 +66,7 @@ pub fn is_hex_colour(value: &str) -> bool {
         && value.as_bytes()[1..].iter().all(u8::is_ascii_hexdigit)
 }
 
-#[derive(Debug, Clone, Serialize, Deserialize, PartialEq)]
+#[derive(Debug, Clone, Serialize, Deserialize, PartialEq, JsonSchema)]
 #[serde(default)]
 pub struct Preferences {
     pub language: String,

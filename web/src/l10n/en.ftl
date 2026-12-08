@@ -247,7 +247,6 @@ known_count = Known words ({ $count })
 bookmarks = { "Bookmarks" }
 toggle_bookmark = { "Toggle bookmark" }
 no_bookmarks_yet = { "No bookmarks yet. Click ☆ in the toolbar to bookmark this position." }
-notes_label = { "Notes" }
 all_notes = { "All Notes" }
 edit_action = { "Edit" }
 save_changes = { "Save changes" }

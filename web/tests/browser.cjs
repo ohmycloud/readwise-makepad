@@ -228,7 +228,9 @@ async function run() {
   await page.keyboard.press("Escape");
   await page.locator("#selection-toolbar").waitFor({ state: "hidden" });
   assert.deepEqual(await positions(), selectionBefore);
-  await page.getByRole("link", { name: "摘录", exact: true }).click();
+  await page.getByRole("button", { name: "笔记", exact: true }).click();
+  await page.locator("#notes-dialog[open]").waitFor();
+  await page.getByRole("link", { name: "打开完整摘录页", exact: true }).click();
   await page.locator(".excerpt-entry").waitFor();
   assert.equal(await page.locator(".excerpt-entry").count(), 1);
   assert.equal(await page.locator(".excerpt-text").textContent(), `${excerptText}\n\n—— The Forest`);

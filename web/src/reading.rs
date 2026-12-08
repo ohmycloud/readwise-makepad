@@ -4,6 +4,7 @@ use crate::{
     routes::{self, chapter_no},
     settings::Preferences,
 };
+use schemars::JsonSchema;
 use serde::{Deserialize, Serialize};
 use sqlx::{
     Row,
@@ -13,7 +14,9 @@ use std::{path::Path, time::Duration};
 use topcoat::{
     Result,
     context::Cx,
+    openapi::{Operation, Parameter},
     router::{
+        StatusCode,
         content::Json,
         error::{bad_request, not_found},
         path_param, request, route,
@@ -41,19 +44,19 @@ pub async fn open_storage(directory: &Path) -> Result<sqlx::SqlitePool> {
     Ok(pool)
 }
 
-#[derive(Clone, Copy, Debug, Deserialize, Serialize, PartialEq, Eq, PartialOrd, Ord)]
+#[derive(Clone, Copy, Debug, Deserialize, Serialize, PartialEq, Eq, PartialOrd, Ord, JsonSchema)]
 pub struct TextPoint {
     pub block: usize,
     pub offset: usize,
 }
-#[derive(Debug, Deserialize, Serialize)]
+#[derive(Debug, Deserialize, Serialize, JsonSchema)]
 pub struct Annotation {
     pub id: String,
     pub start: TextPoint,
     pub end: TextPoint,
     pub color: usize,
 }
-#[derive(Deserialize)]
+#[derive(Deserialize, JsonSchema)]
 struct HighlightInput {
     book_id: String,
     chapter: usize,
@@ -91,7 +94,19 @@ async fn validate_chapter(
         .map_err(|e| bad_request(e.to_string()).into())
 }
 
-#[route(GET "/api/highlights/{book_id}/{chapter_no}")]
+#[route(
+    GET "/api/highlights/{book_id}/{chapter_no}",
+    with(Operation::new()
+        .tag("reading")
+        .summary("读取章节内的全部 Web 高亮标注")
+        .no_security()
+        .parameter(
+            Parameter::path("chapter_no")
+                .schema::<usize>()
+                .description("章节索引（从 0 开始）"),
+        )
+        .response_with::<Json<Vec<Annotation>>>(StatusCode::OK, "章节高亮列表"))
+)]
 async fn highlights(cx: &Cx) -> Result<Json<Vec<Annotation>>> {
     let id = routes::validated_book_id(cx)?;
     let chapter = *chapter_no(cx)?;
@@ -102,7 +117,14 @@ async fn highlights(cx: &Cx) -> Result<Json<Vec<Annotation>>> {
     Ok(Json(rows.into_iter().map(annotation_from_row).collect()))
 }
 
-#[route(POST "/api/highlights")]
+#[route(
+    POST "/api/highlights",
+    with(Operation::new()
+        .tag("reading")
+        .summary("新增一条正文高亮")
+        .request::<Json<HighlightInput>>()
+        .response_with::<Json<Annotation>>(StatusCode::OK, "新建的高亮对象"))
+)]
 async fn add_highlight(cx: &Cx, Json(input): Json<HighlightInput>) -> Result<Json<Annotation>> {
     if input.color > 3 {
         return Err(bad_request("高亮颜色无效").into());
@@ -129,7 +151,17 @@ async fn add_highlight(cx: &Cx, Json(input): Json<HighlightInput>) -> Result<Jso
 
 // A colour swatch applies a colour, unlike the pen's add/remove toggle. Replace
 // overlaps in one transaction and retain their portions outside the selection.
-#[route(POST "/api/highlights/apply")]
+#[route(
+    POST "/api/highlights/apply",
+    with(Operation::new()
+        .tag("reading")
+        .summary("按色板原子覆写选区高亮颜色并保留未重叠片段")
+        .request::<Json<HighlightInput>>()
+        .response_with::<Json<Vec<Annotation>>>(
+            StatusCode::OK,
+            "更新后的章节高亮列表",
+        ))
+)]
 async fn apply_highlight(
     cx: &Cx,
     Json(input): Json<HighlightInput>,
@@ -205,13 +237,20 @@ fn annotation_from_row(row: sqlx::sqlite::SqliteRow) -> Annotation {
     }
 }
 
-#[derive(Deserialize)]
+#[derive(Deserialize, JsonSchema)]
 struct RemoveInput {
     book_id: String,
     chapter: usize,
     ids: Vec<String>,
 }
-#[route(POST "/api/highlights/remove")]
+#[route(
+    POST "/api/highlights/remove",
+    with(Operation::new()
+        .tag("reading")
+        .summary("批量删除指定章节的高亮")
+        .request::<Json<RemoveInput>>()
+        .response_with::<Json<serde_json::Value>>(StatusCode::OK, "已删除条数"))
+)]
 async fn remove_highlights(
     cx: &Cx,
     Json(input): Json<RemoveInput>,
@@ -236,11 +275,18 @@ async fn remove_highlights(
     Ok(Json(serde_json::json!({"removed": removed})))
 }
 
-#[derive(Deserialize)]
+#[derive(Deserialize, JsonSchema)]
 struct MarkerInput {
     slot: usize,
 }
-#[route(POST "/api/marker")]
+#[route(
+    POST "/api/marker",
+    with(Operation::new()
+        .tag("preferences")
+        .summary("切换默认高亮标记色槽位（4..=7）")
+        .request::<Json<MarkerInput>>()
+        .response_with::<Json<Preferences>>(StatusCode::OK, "更新后的偏好快照"))
+)]
 async fn marker(cx: &Cx, Json(input): Json<MarkerInput>) -> Result<Json<Preferences>> {
     if !(4..=7).contains(&input.slot) {
         return Err(bad_request("标记颜色无效").into());
@@ -257,7 +303,17 @@ async fn marker(cx: &Cx, Json(input): Json<MarkerInput>) -> Result<Json<Preferen
     ))
 }
 
-#[route(GET "/api/preferences/desktop")]
+#[route(
+    GET "/api/preferences/desktop",
+    with(Operation::new()
+        .tag("preferences")
+        .summary("只读载入本机桌面端阅读设置快照")
+        .no_security()
+        .response_with::<Json<Preferences>>(
+            StatusCode::OK,
+            "桌面端设置快照（不写入桌面数据库）",
+        ))
+)]
 async fn desktop_preferences(cx: &Cx) -> Result<Json<Preferences>> {
     let _ = cx;
     let directory = std::env::var_os("READWISE_WEB_DESKTOP_DATA_DIR")
@@ -349,12 +405,22 @@ mod tests {
     }
 }
 
-#[derive(Deserialize)]
+#[derive(Deserialize, JsonSchema)]
 struct SearchInput {
     book_id: String,
     query: String,
 }
-#[route(POST "/api/book-search")]
+#[route(
+    POST "/api/book-search",
+    with(Operation::new()
+        .tag("reading")
+        .summary("在指定书籍全文中搜索关键词（最多返回 100 条）")
+        .request::<Json<SearchInput>>()
+        .response_with::<Json<serde_json::Value>>(
+            StatusCode::OK,
+            "命中片段与章节锚点列表",
+        ))
+)]
 async fn book_search(cx: &Cx, Json(input): Json<SearchInput>) -> Result<Json<serde_json::Value>> {
     if input.query.trim().is_empty() || input.query.len() > 400 {
         return Err(bad_request("搜索文本须在 1 至 400 字节之间").into());
@@ -376,7 +442,7 @@ async fn book_search(cx: &Cx, Json(input): Json<SearchInput>) -> Result<Json<ser
     Ok(Json(serde_json::json!({"results": results})))
 }
 
-#[derive(Debug, Serialize)]
+#[derive(Debug, Serialize, JsonSchema)]
 pub struct BookmarkView {
     pub id: String,
     pub location: String,
@@ -410,7 +476,14 @@ fn format_bookmarks(
         .collect()
 }
 
-#[route(GET "/api/bookmarks/{book_id}")]
+#[route(
+    GET "/api/bookmarks/{book_id}",
+    with(Operation::new()
+        .tag("reading")
+        .summary("获取书籍全部书签")
+        .no_security()
+        .response_with::<Json<Vec<BookmarkView>>>(StatusCode::OK, "书签列表"))
+)]
 async fn list_bookmarks(cx: &Cx) -> Result<Json<Vec<BookmarkView>>> {
     let id = routes::validated_book_id(cx)?;
     let state = routes::state(cx);
@@ -427,7 +500,7 @@ async fn list_bookmarks(cx: &Cx) -> Result<Json<Vec<BookmarkView>>> {
     Ok(Json(list))
 }
 
-#[derive(Deserialize)]
+#[derive(Deserialize, JsonSchema)]
 struct BookmarkInput {
     book_id: String,
     location: Location,
@@ -435,7 +508,17 @@ struct BookmarkInput {
     label: String,
 }
 
-#[route(POST "/api/bookmarks")]
+#[route(
+    POST "/api/bookmarks",
+    with(Operation::new()
+        .tag("reading")
+        .summary("添加书签（按锚点幂等去重）")
+        .request::<Json<BookmarkInput>>()
+        .response_with::<Json<serde_json::Value>>(
+            StatusCode::OK,
+            "保存后的书签列表",
+        ))
+)]
 async fn add_bookmark(
     cx: &Cx,
     Json(input): Json<BookmarkInput>,
@@ -475,13 +558,23 @@ async fn add_bookmark(
     })))
 }
 
-#[derive(Deserialize)]
+#[derive(Deserialize, JsonSchema)]
 struct RemoveBookmarkInput {
     book_id: String,
     bookmark_id: String,
 }
 
-#[route(POST "/api/bookmarks/remove")]
+#[route(
+    POST "/api/bookmarks/remove",
+    with(Operation::new()
+        .tag("reading")
+        .summary("删除指定书签")
+        .request::<Json<RemoveBookmarkInput>>()
+        .response_with::<Json<serde_json::Value>>(
+            StatusCode::OK,
+            "删除后的书签列表",
+        ))
+)]
 async fn remove_bookmark(
     cx: &Cx,
     Json(input): Json<RemoveBookmarkInput>,
@@ -508,7 +601,7 @@ async fn remove_bookmark(
     })))
 }
 
-#[derive(Debug, Serialize)]
+#[derive(Debug, Serialize, JsonSchema)]
 pub struct NoteView {
     pub id: String,
     pub book_id: Option<String>,
@@ -548,7 +641,17 @@ pub fn query_value<'a>(cx: &'a Cx, key: &str) -> Option<&'a str> {
     None
 }
 
-#[route(GET "/api/notes")]
+#[route(
+    GET "/api/notes",
+    with(Operation::new()
+        .tag("notes")
+        .summary("列出全部笔记或指定书籍的笔记")
+        .no_security()
+        .parameter(
+            Parameter::query("book_id").description("可选，按书籍 UUID 筛选"),
+        )
+        .response_with::<Json<Vec<NoteView>>>(StatusCode::OK, "笔记列表"))
+)]
 async fn list_notes(cx: &Cx) -> Result<Json<Vec<NoteView>>> {
     let book_id = match query_value(cx, "book_id") {
         Some(value) => {
@@ -570,12 +673,19 @@ async fn list_notes(cx: &Cx) -> Result<Json<Vec<NoteView>>> {
     Ok(Json(notes))
 }
 
-#[derive(Deserialize)]
+#[derive(Deserialize, JsonSchema)]
 struct UpdateNoteInput {
     content: String,
 }
 
-#[route(POST "/api/notes/{note_id}")]
+#[route(
+    POST "/api/notes/{note_id}",
+    with(Operation::new()
+        .tag("notes")
+        .summary("更新指定笔记内容")
+        .request::<Json<UpdateNoteInput>>()
+        .response_with::<Json<NoteView>>(StatusCode::OK, "更新后的笔记"))
+)]
 async fn update_note(
     cx: &Cx,
     Json(input): Json<UpdateNoteInput>,
@@ -592,7 +702,13 @@ async fn update_note(
     Ok(Json(NoteView::from(updated)))
 }
 
-#[route(POST "/api/notes/{note_id}/delete")]
+#[route(
+    POST "/api/notes/{note_id}/delete",
+    with(Operation::new()
+        .tag("notes")
+        .summary("删除指定笔记")
+        .response_with::<Json<serde_json::Value>>(StatusCode::OK, "删除确认"))
+)]
 async fn delete_note(cx: &Cx) -> Result<Json<serde_json::Value>> {
     let id = note_id(cx).to_owned();
     uuid::Uuid::parse_str(&id).map_err(|_| not_found())?;
@@ -603,12 +719,19 @@ async fn delete_note(cx: &Cx) -> Result<Json<serde_json::Value>> {
     Ok(Json(serde_json::json!({"deleted": true})))
 }
 
-#[derive(Deserialize)]
+#[derive(Deserialize, JsonSchema)]
 struct StartSessionInput {
     book_id: String,
 }
 
-#[route(POST "/api/reading-session/start")]
+#[route(
+    POST "/api/reading-session/start",
+    with(Operation::new()
+        .tag("reading")
+        .summary("开始阅读计时会话")
+        .request::<Json<StartSessionInput>>()
+        .response_with::<Json<serde_json::Value>>(StatusCode::OK, "新会话 ID"))
+)]
 async fn start_reading_session(
     cx: &Cx,
     Json(input): Json<StartSessionInput>,
@@ -626,12 +749,19 @@ async fn start_reading_session(
     Ok(Json(serde_json::json!({"id": id})))
 }
 
-#[derive(Deserialize)]
+#[derive(Deserialize, JsonSchema)]
 struct SessionIdInput {
     id: String,
 }
 
-#[route(POST "/api/reading-session/checkpoint")]
+#[route(
+    POST "/api/reading-session/checkpoint",
+    with(Operation::new()
+        .tag("reading")
+        .summary("上报阅读会话心跳检查点")
+        .request::<Json<SessionIdInput>>()
+        .response_with::<Json<serde_json::Value>>(StatusCode::OK, "上报成功"))
+)]
 async fn checkpoint_reading_session(
     cx: &Cx,
     Json(input): Json<SessionIdInput>,
@@ -644,7 +774,14 @@ async fn checkpoint_reading_session(
     Ok(Json(serde_json::json!({"saved": true})))
 }
 
-#[route(POST "/api/reading-session/finish")]
+#[route(
+    POST "/api/reading-session/finish",
+    with(Operation::new()
+        .tag("reading")
+        .summary("结束阅读计时会话")
+        .request::<Json<SessionIdInput>>()
+        .response_with::<Json<serde_json::Value>>(StatusCode::OK, "结束成功"))
+)]
 async fn finish_reading_session(
     cx: &Cx,
     Json(input): Json<SessionIdInput>,

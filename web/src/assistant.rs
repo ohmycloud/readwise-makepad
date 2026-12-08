@@ -1,12 +1,13 @@
 //! OpenAI-compatible selection assistant, multi-turn chat threads (SSE), and AI skills.
 //! Secrets never enter HTML or GET responses.
-use crate::{reading::query_value, routes};
+use crate::{openapi::EventStream, reading::query_value, routes};
 use futures_core::Stream;
 use readwise_core::{
     ai::{AiSettings, normalize_chat_endpoint},
     skills::models::Skill,
     threads::models::{Thread, ThreadMessage, ThreadRole},
 };
+use schemars::JsonSchema;
 use serde::{Deserialize, Serialize};
 use std::{
     pin::Pin,
@@ -17,7 +18,9 @@ use tokio::sync::mpsc;
 use topcoat::{
     Result,
     context::Cx,
+    openapi::{Operation, Parameter},
     router::{
+        Compression, StatusCode,
         content::{
             Json,
             sse::{Event, KeepAlive, Sse},
@@ -29,7 +32,17 @@ use topcoat::{
 
 path_param!(thread_id);
 
-#[route(GET "/api/ai/settings")]
+#[route(
+    GET "/api/ai/settings",
+    with(Operation::new()
+        .tag("ai")
+        .summary("读取已脱敏的 AI 接口与模型配置（不返回密钥）")
+        .no_security()
+        .response_with::<Json<serde_json::Value>>(
+            StatusCode::OK,
+            "接口地址、模型名与密钥配置状态",
+        ))
+)]
 async fn ai_settings(cx: &Cx) -> Result<Json<serde_json::Value>> {
     let settings = routes::state(cx).call(|l| l.db.load_ai_settings()).await?;
     Ok(Json(
@@ -37,7 +50,7 @@ async fn ai_settings(cx: &Cx) -> Result<Json<serde_json::Value>> {
     ))
 }
 
-#[derive(Deserialize)]
+#[derive(Deserialize, JsonSchema)]
 struct ConfigInput {
     endpoint: String,
     model: String,
@@ -45,7 +58,14 @@ struct ConfigInput {
     #[serde(default)]
     clear_key: bool,
 }
-#[route(POST "/api/ai/settings")]
+#[route(
+    POST "/api/ai/settings",
+    with(Operation::new()
+        .tag("ai")
+        .summary("保存 OpenAI 兼容接口地址、模型名与可选密钥")
+        .request::<Json<ConfigInput>>()
+        .response_with::<Json<serde_json::Value>>(StatusCode::OK, "保存确认"))
+)]
 async fn save_ai_settings(
     cx: &Cx,
     Json(input): Json<ConfigInput>,
@@ -87,14 +107,21 @@ async fn save_ai_settings(
     Ok(Json(serde_json::json!({"saved": true})))
 }
 
-#[derive(Deserialize)]
+#[derive(Deserialize, JsonSchema)]
 struct AskInput {
     book_id: String,
     chapter: usize,
     text: String,
     question: String,
 }
-#[route(POST "/api/ai/ask")]
+#[route(
+    POST "/api/ai/ask",
+    with(Operation::new()
+        .tag("ai")
+        .summary("针对当前选文发起单轮 AI 问答/解释/释义")
+        .request::<Json<AskInput>>()
+        .response_with::<Json<serde_json::Value>>(StatusCode::OK, "AI 回答内容"))
+)]
 async fn ask(cx: &Cx, Json(input): Json<AskInput>) -> Result<Json<serde_json::Value>> {
     if input.text.trim().is_empty()
         || input.text.len() > 24000
@@ -169,7 +196,7 @@ async fn ask(cx: &Cx, Json(input): Json<AskInput>) -> Result<Json<serde_json::Va
     Ok(Json(serde_json::json!({"answer": answer})))
 }
 
-#[derive(Debug, Serialize)]
+#[derive(Debug, Serialize, JsonSchema)]
 pub struct ThreadSummary {
     pub id: String,
     pub book_id: Option<String>,
@@ -192,11 +219,12 @@ impl From<&Thread> for ThreadSummary {
     }
 }
 
-#[derive(Debug, Serialize)]
+#[derive(Debug, Serialize, JsonSchema)]
 pub struct ThreadView {
     pub id: String,
     pub book_id: Option<String>,
     pub title: String,
+    #[schemars(with = "Vec<serde_json::Value>")]
     pub messages: Vec<ThreadMessage>,
     pub created_at: i64,
     pub updated_at: i64,
@@ -215,7 +243,7 @@ impl From<Thread> for ThreadView {
     }
 }
 
-#[derive(Debug, Serialize)]
+#[derive(Debug, Serialize, JsonSchema)]
 pub struct SkillView {
     pub id: String,
     pub name: String,
@@ -253,7 +281,19 @@ fn compact_thread_title(text: &str) -> String {
     }
 }
 
-#[route(GET "/api/threads")]
+#[route(
+    GET "/api/threads",
+    with(Operation::new()
+        .tag("ai")
+        .summary("列出多轮 AI 对话历史")
+        .no_security()
+        .parameter(
+            Parameter::query("book_id").description(
+                "可选，按关联书籍 UUID 筛选",
+            ),
+        )
+        .response_with::<Json<Vec<ThreadSummary>>>(StatusCode::OK, "对话摘要列表"))
+)]
 async fn list_threads(cx: &Cx) -> Result<Json<Vec<ThreadSummary>>> {
     let book_id = match query_value(cx, "book_id") {
         Some(value) => {
@@ -272,7 +312,7 @@ async fn list_threads(cx: &Cx) -> Result<Json<Vec<ThreadSummary>>> {
     Ok(Json(threads))
 }
 
-#[derive(Deserialize)]
+#[derive(Deserialize, JsonSchema)]
 struct CreateThreadInput {
     #[serde(default)]
     book_id: Option<String>,
@@ -280,7 +320,14 @@ struct CreateThreadInput {
     title: String,
 }
 
-#[route(POST "/api/threads")]
+#[route(
+    POST "/api/threads",
+    with(Operation::new()
+        .tag("ai")
+        .summary("新建多轮 AI 对话线程")
+        .request::<Json<CreateThreadInput>>()
+        .response_with::<Json<ThreadView>>(StatusCode::OK, "新建的对话详情"))
+)]
 async fn create_thread(
     cx: &Cx,
     Json(input): Json<CreateThreadInput>,
@@ -312,7 +359,15 @@ async fn create_thread(
     Ok(Json(ThreadView::from(created)))
 }
 
-#[route(GET "/api/threads/{thread_id}")]
+#[route(
+    GET "/api/threads/{thread_id}",
+    with(Operation::new()
+        .tag("ai")
+        .summary("读取单条对话线程及其消息历史")
+        .no_security()
+        .response_with::<Json<ThreadView>>(StatusCode::OK, "对话详情")
+        .response(StatusCode::NOT_FOUND, "对话不存在"))
+)]
 async fn get_thread(cx: &Cx) -> Result<Json<ThreadView>> {
     let id = thread_id(cx).to_owned();
     uuid::Uuid::parse_str(&id).map_err(|_| not_found())?;
@@ -323,7 +378,13 @@ async fn get_thread(cx: &Cx) -> Result<Json<ThreadView>> {
     Ok(Json(ThreadView::from(thread)))
 }
 
-#[route(POST "/api/threads/{thread_id}/delete")]
+#[route(
+    POST "/api/threads/{thread_id}/delete",
+    with(Operation::new()
+        .tag("ai")
+        .summary("删除指定对话线程")
+        .response_with::<Json<serde_json::Value>>(StatusCode::OK, "删除确认"))
+)]
 async fn delete_thread(cx: &Cx) -> Result<Json<serde_json::Value>> {
     let id = thread_id(cx).to_owned();
     uuid::Uuid::parse_str(&id).map_err(|_| not_found())?;
@@ -370,14 +431,22 @@ fn extract_sse_delta(line: &str) -> Option<Option<String>> {
     }
 }
 
-#[derive(Deserialize)]
+#[derive(Deserialize, JsonSchema)]
 struct ThreadMessageInput {
     message: String,
     #[serde(default)]
     skill_id: Option<String>,
 }
 
-#[route(POST "/api/threads/{thread_id}/messages")]
+#[route(
+    POST "/api/threads/{thread_id}/messages",
+    with(Compression::disable()),
+    with(Operation::new()
+        .tag("ai")
+        .summary("向对话发送消息并以 SSE 流式返回 AI 回复")
+        .request::<Json<ThreadMessageInput>>()
+        .response_with::<EventStream>(StatusCode::OK, "SSE 流式回复事件流"))
+)]
 async fn send_thread_message(
     cx: &Cx,
     Json(input): Json<ThreadMessageInput>,
@@ -679,7 +748,14 @@ async fn send_thread_message(
     Ok(Sse::new(SseChannelStream { rx }).keep_alive(KeepAlive::new()))
 }
 
-#[route(GET "/api/skills")]
+#[route(
+    GET "/api/skills",
+    with(Operation::new()
+        .tag("ai")
+        .summary("列出全部系统内置与自定义 AI 技能")
+        .no_security()
+        .response_with::<Json<Vec<SkillView>>>(StatusCode::OK, "技能列表"))
+)]
 async fn list_skills(cx: &Cx) -> Result<Json<Vec<SkillView>>> {
     let skills = routes::state(cx)
         .call(|library| {
@@ -690,7 +766,7 @@ async fn list_skills(cx: &Cx) -> Result<Json<Vec<SkillView>>> {
     Ok(Json(skills))
 }
 
-#[derive(Deserialize)]
+#[derive(Deserialize, JsonSchema)]
 struct SaveSkillInput {
     #[serde(default)]
     id: Option<String>,
@@ -704,7 +780,14 @@ fn default_active() -> bool {
     true
 }
 
-#[route(POST "/api/skills/save")]
+#[route(
+    POST "/api/skills/save",
+    with(Operation::new()
+        .tag("ai")
+        .summary("创建或更新自定义 AI 技能")
+        .request::<Json<SaveSkillInput>>()
+        .response_with::<Json<SkillView>>(StatusCode::OK, "保存后的技能对象"))
+)]
 async fn save_skill(
     cx: &Cx,
     Json(input): Json<SaveSkillInput>,
@@ -736,13 +819,20 @@ async fn save_skill(
     Ok(Json(SkillView::from(saved)))
 }
 
-#[derive(Deserialize)]
+#[derive(Deserialize, JsonSchema)]
 struct ToggleSkillInput {
     id: String,
     is_active: bool,
 }
 
-#[route(POST "/api/skills/toggle")]
+#[route(
+    POST "/api/skills/toggle",
+    with(Operation::new()
+        .tag("ai")
+        .summary("启用或停用指定 AI 技能")
+        .request::<Json<ToggleSkillInput>>()
+        .response_with::<Json<serde_json::Value>>(StatusCode::OK, "切换确认"))
+)]
 async fn toggle_skill(
     cx: &Cx,
     Json(input): Json<ToggleSkillInput>,
@@ -757,12 +847,19 @@ async fn toggle_skill(
     Ok(Json(serde_json::json!({"saved": true})))
 }
 
-#[derive(Deserialize)]
+#[derive(Deserialize, JsonSchema)]
 struct DeleteSkillInput {
     id: String,
 }
 
-#[route(POST "/api/skills/delete")]
+#[route(
+    POST "/api/skills/delete",
+    with(Operation::new()
+        .tag("ai")
+        .summary("删除自定义 AI 技能")
+        .request::<Json<DeleteSkillInput>>()
+        .response_with::<Json<serde_json::Value>>(StatusCode::OK, "删除确认"))
+)]
 async fn delete_skill(
     cx: &Cx,
     Json(input): Json<DeleteSkillInput>,

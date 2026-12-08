@@ -8,6 +8,7 @@ use topcoat::{
     Result,
     asset::{Asset, asset},
     context::{Cx, context},
+    l10n::{DateTime, DateTimeStyle, Number},
     router::{error::not_found, error::see_other, href, page, response::IntoResponse, route},
     runtime::{Signal, signal},
     view::{Child, Unescaped, View, component, view},
@@ -1168,6 +1169,21 @@ fn format_reading_duration(seconds: i64, english: bool) -> String {
     }
 }
 
+fn localized_iso_date(cx: &Cx, iso: &str) -> Option<String> {
+    let mut parts = iso.split('-');
+    let year: i32 = parts.next()?.parse().ok()?;
+    let month: u8 = parts.next()?.parse().ok()?;
+    let day: u8 = parts.next()?.parse().ok()?;
+    if parts.next().is_some() {
+        return None;
+    }
+    Some(
+        DateTime::date(year, month, day)?
+            .date_style(DateTimeStyle::Medium)
+            .resolve(cx),
+    )
+}
+
 #[page("/statistics", with(PageContext))]
 async fn statistics(cx: &Cx) -> Result<impl View> {
     let preferences = context::<Preferences>(cx);
@@ -1222,27 +1238,27 @@ async fn statistics(cx: &Cx) -> Result<impl View> {
                         <span>(text(cx, "今日阅读"))</span>
                     </article>
                     <article>
-                        <strong>(snapshot.active_days)</strong>
+                        <strong>(Number::new(snapshot.active_days as f64))</strong>
                         <span>(text(cx, "活跃天数"))</span>
                     </article>
                     <article>
-                        <strong>(snapshot.total_books)</strong>
+                        <strong>(Number::new(snapshot.total_books as f64))</strong>
                         <span>(text(cx, "藏书"))</span>
                     </article>
                     <article>
-                        <strong>(snapshot.reading_books)</strong>
+                        <strong>(Number::new(snapshot.reading_books as f64))</strong>
                         <span>(text(cx, "在读"))</span>
                     </article>
                     <article>
-                        <strong>(snapshot.completed_books)</strong>
+                        <strong>(Number::new(snapshot.completed_books as f64))</strong>
                         <span>(text(cx, "已读完"))</span>
                     </article>
                     <article>
-                        <strong>(snapshot.vocab_total)</strong>
+                        <strong>(Number::new(snapshot.vocab_total as f64))</strong>
                         <span>(text(cx, "词汇收藏"))</span>
                     </article>
                     <article>
-                        <strong>(snapshot.total_notes)</strong>
+                        <strong>(Number::new(snapshot.total_notes as f64))</strong>
                         <span>(text(cx, "笔记"))</span>
                     </article>
                 </div>
@@ -1267,9 +1283,15 @@ async fn statistics(cx: &Cx) -> Result<impl View> {
                                         ))
                                     ></div>
                                 </div>
-                                <span class="daily-date small muted">
+                                <time
+                                    class="daily-date small muted"
+                                    datetime=(&day.date)
+                                    title=(localized_iso_date(cx, &day.date).unwrap_or_else(
+                                        || day.date.clone(),
+                                    ))
+                                >
                                     (day.date.get(5..).unwrap_or(&day.date))
-                                </span>
+                                </time>
                             </div>
                         }
                     </div>

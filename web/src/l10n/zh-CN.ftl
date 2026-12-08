@@ -247,7 +247,6 @@ known_count = 已认识词（{ $count }）
 bookmarks = { "书签" }
 toggle_bookmark = { "添加或取消书签" }
 no_bookmarks_yet = { "暂无书签，点击顶栏 ☆ 收藏当前位置。" }
-notes_label = { "笔记" }
 all_notes = { "全部笔记" }
 edit_action = { "编辑" }
 save_changes = { "保存修改" }

@@ -4,12 +4,14 @@ use crate::{
     routes,
 };
 use readwise_core::books::models::BookShelfItem;
+use schemars::JsonSchema;
 use serde::Deserialize;
 use topcoat::{
     Result,
     asset::{Asset, asset},
     context::Cx,
-    router::{content::Json, error::bad_request, route},
+    openapi::Operation,
+    router::{StatusCode, content::Json, error::bad_request, route},
     view::{View, component, view},
 };
 
@@ -41,7 +43,7 @@ pub fn localized_status(cx: &Cx, book: &BookShelfItem) -> String {
     }
 }
 
-#[derive(Deserialize)]
+#[derive(Deserialize, JsonSchema)]
 #[serde(tag = "action", rename_all = "snake_case", deny_unknown_fields)]
 enum BookAction {
     Rename { title: String },
@@ -51,7 +53,17 @@ enum BookAction {
     Delete,
 }
 
-#[route(POST "/api/books/{book_id}")]
+#[route(
+    POST "/api/books/{book_id}",
+    with(Operation::new()
+        .tag("books")
+        .summary("管理书籍（改名、欲读、标签、标记读完、删除）")
+        .request::<Json<BookAction>>()
+        .response_with::<Json<serde_json::Value>>(
+            StatusCode::OK,
+            "更新后的书籍元数据或删除确认",
+        ))
+)]
 async fn manage_book(cx: &Cx, Json(action): Json<BookAction>) -> Result<Json<serde_json::Value>> {
     let id = routes::validated_book_id(cx)?;
     let result = routes::state(cx)

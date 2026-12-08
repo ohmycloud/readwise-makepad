@@ -121,7 +121,7 @@ async function run() {
   console.log("PASS: real two-column page turns and later-page mark-known keep DOM, pagination and geometry");
 
   const selected = await selectText();
-  assert.equal(await page.locator("#selection-toolbar").evaluate(node => getComputedStyle(node).backgroundColor), "rgb(48, 38, 23)");
+  assert.equal(await page.locator("#selection-toolbar").evaluate(node => getComputedStyle(node).backgroundColor), "rgb(255, 253, 248)");
   for (const name of ["问 AI", "解释", "释义"]) assert.equal(await page.getByRole("button", { name, exact: true }).isVisible(), true);
   assert.equal(await page.locator(".selection-colour").count(), 4);
   await page.screenshot({ path: path.join(artifacts, "native-toolbar.png") });
