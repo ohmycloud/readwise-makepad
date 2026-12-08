@@ -37,7 +37,7 @@ scripts/run_web.sh
 
 打开 `http://127.0.0.1:3000`。
 
-脚本先执行 `topcoat asset bundle -p readwise-web`，生成与可执行文件匹配的 CSS、浏览器 JS 和 Topcoat runtime，再启动服务。前端没有 React、Node 或 WASM 构建步骤；Node 仅用于可选的浏览器回归测试。
+脚本默认使用优化的 `web` Cargo profile（`opt-level = 2`、无 LTO，加快大 PDF/EPUB 打开速度并保持较快增量编译），先执行 `topcoat asset bundle -p readwise-web --profile web`，生成与可执行文件匹配的 CSS、浏览器 JS 和 Topcoat runtime，再启动服务。如需切换到未优化调试构建，可传 `READWISE_WEB_PROFILE=dev scripts/run_web.sh`。前端没有 React、Node 或 WASM 构建步骤；Node 仅用于可选的浏览器回归测试。
 
 也可以手动执行：
 

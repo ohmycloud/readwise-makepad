@@ -141,6 +141,15 @@ async fn main() -> topcoat::Result<()> {
     let data_dir = tokio::fs::canonicalize(data_dir).await?;
     let hosts = vec![address.to_string(), format!("localhost:{}", address.port())];
     let state = State::open(data_dir.clone(), hosts).await?;
+    // Preload built-in syntax grammars and dictionaries off the request path so
+    // the very first click from the shelf does not pay one-time LazyLock stalls.
+    let _ = std::thread::Builder::new()
+        .name("readwise-web-warmup".into())
+        .spawn(|| {
+            let _ = readwise_core::vocab::reader_lexicon::ReaderLexicon::builtin();
+            let _ = readwise_core::vocab::dictionary::detect_dominant_domain(["algorithm"]);
+            syntax::warm_up();
+        });
     eprintln!(
         "ReadWise Web: http://{address}\n数据目录：{}\n仅本机单用户；按 Ctrl+C 停止。",
         data_dir.display()

@@ -476,9 +476,8 @@ async fn media(cx: &Cx) -> Result<impl IntoResponse> {
             };
             let content = library.content(&book)?;
             Ok(content
-                .media
-                .get(index)
-                .and_then(|path| private_media(path, Path::new(&book.file_abs_path).parent()?)))
+                .media_path(index)
+                .and_then(|path| private_media(&path, Path::new(&book.file_abs_path).parent()?)))
         })
         .await?
         .ok_or_else(not_found)?;

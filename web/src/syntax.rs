@@ -11,6 +11,13 @@ use syntect::{
 static SYNTAXES: LazyLock<SyntaxSet> = LazyLock::new(SyntaxSet::load_defaults_newlines);
 static THEMES: LazyLock<ThemeSet> = LazyLock::new(ThemeSet::load_defaults);
 
+/// Eagerly initializes syntax grammars and themes on a background thread so the
+/// first code-heavy chapter does not stall on one-time grammar deserialization.
+pub fn warm_up() {
+    let _ = &*SYNTAXES;
+    let _ = &*THEMES;
+}
+
 /// Only language metadata survives the untrusted class attribute.
 pub fn language_class(value: &str) -> Option<String> {
     value.split_whitespace().find_map(|class| {

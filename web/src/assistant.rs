@@ -140,11 +140,14 @@ async fn ask(cx: &Cx, Json(input): Json<AskInput>) -> Result<Json<serde_json::Va
         .call(move |l| {
             let book = l.book(&input.book_id)?.ok_or("书籍不存在")?;
             let content = l.content(&book)?;
-            let chapter = content.chapters.get(input.chapter).ok_or("章节不存在")?;
+            let chapter = content
+                .chapter_title(input.chapter)
+                .ok_or("章节不存在")?
+                .to_owned();
             Ok((
                 l.db.load_ai_settings()?,
                 book.title,
-                chapter.title.clone(),
+                chapter,
                 l.db.load_reader_settings()?.language
                     == readwise_core::settings::AppLanguage::English,
             ))

@@ -840,6 +840,9 @@ pub static CATALOGS: LazyLock<BTreeMap<&'static str, BTreeMap<&'static str, Stri
         ])
     });
 
+pub static CATALOGS_JSON: LazyLock<String> =
+    LazyLock::new(|| serde_json::to_string(&*CATALOGS).expect("serialize UI catalogs"));
+
 pub fn translate(cx: &Cx, source: &str) -> String {
     let language = topcoat::l10n::locale(cx).id().to_string();
     CATALOGS

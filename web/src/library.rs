@@ -12,7 +12,7 @@ use readwise_core::{
 };
 use serde::{Deserialize, Serialize};
 use std::{
-    collections::VecDeque,
+    collections::{HashMap, HashSet, VecDeque},
     ops::Deref,
     path::{Path, PathBuf},
     sync::{Arc, Mutex},
@@ -20,7 +20,10 @@ use std::{
 use tokio::sync::Semaphore;
 
 pub const MAX_UPLOAD: usize = 200 * 1024 * 1024;
-const CACHE_BYTES: usize = 32 * 1024 * 1024;
+const CACHE_BYTES: usize = 64 * 1024 * 1024;
+const CACHE_BOOKS: usize = 8;
+const PDF_SESSION_LIMIT: usize = 2;
+const GLOSSES_CACHE_LIMIT: usize = 16;
 
 #[cfg(test)]
 #[path = "pdf_session_tests.rs"]
@@ -37,6 +40,9 @@ pub struct State {
     _directory_lock: Arc<std::fs::File>,
 }
 
+type GlossCacheKey = (String, String, Option<&'static str>);
+type GlossMap = Arc<HashMap<String, String>>;
+
 pub struct Library {
     pub db: BlockingDb,
     cache: VecDeque<(String, Arc<BookContent>)>,
@@ -44,6 +50,7 @@ pub struct Library {
     // Retain parser/font caches across page-cache evictions, but bound the
     // number of open documents. These are released on deletion/server shutdown.
     pdf_sessions: VecDeque<(String, readwise_math::PdfSession)>,
+    glosses_cache: VecDeque<(GlossCacheKey, GlossMap)>,
 }
 
 /// A native runtime must also be destroyed outside an async runtime context.
@@ -182,6 +189,7 @@ impl State {
                 cache: VecDeque::new(),
                 math_cache: VecDeque::new(),
                 pdf_sessions: VecDeque::new(),
+                glosses_cache: VecDeque::new(),
             })),
             jobs: Arc::new(Semaphore::new(4)),
             data_dir,
@@ -225,7 +233,38 @@ impl Library {
         self.cache.retain(|(book_id, _)| book_id != id);
         self.math_cache.retain(|(book_id, _, _)| book_id != id);
         self.pdf_sessions.retain(|(book_id, _)| book_id != id);
+        self.glosses_cache
+            .retain(|((book_id, _, _), _)| book_id != id);
         Ok(())
+    }
+
+    fn glosses_and_known(
+        &mut self,
+        book_id: &str,
+        english_level: &str,
+        domain: Option<&'static str>,
+    ) -> Result<(GlossMap, HashSet<String>), String> {
+        let key = (book_id.to_owned(), english_level.to_owned(), domain);
+        if let Some(index) = self.glosses_cache.iter().position(|(k, _)| k == &key) {
+            let entry = self.glosses_cache.remove(index).unwrap();
+            let glosses = entry.1.clone();
+            self.glosses_cache.push_back(entry);
+            let known: HashSet<String> = self.db.get_known_words()?.into_iter().collect();
+            return Ok((glosses, known));
+        }
+        let (lexicon, known) = self.db.gloss_context(Some(book_id))?;
+        let glosses: Arc<HashMap<String, String>> = Arc::new(
+            lexicon
+                .select_for_domain(EnglishLevel::from_str(english_level), domain)
+                .into_iter()
+                .map(|(lemma, gloss)| (lemma, content::escape(&gloss)))
+                .collect(),
+        );
+        while self.glosses_cache.len() >= GLOSSES_CACHE_LIMIT {
+            self.glosses_cache.pop_front();
+        }
+        self.glosses_cache.push_back((key, glosses.clone()));
+        Ok((glosses, known))
     }
 
     pub fn content(&mut self, book: &BookShelfItem) -> Result<Arc<BookContent>, String> {
@@ -243,7 +282,7 @@ impl Library {
             path.parent().ok_or("书籍路径无效")?,
         ));
         if content.bytes <= CACHE_BYTES {
-            while self.cache.len() >= 3
+            while self.cache.len() >= CACHE_BOOKS
                 || self.cache.iter().map(|(_, c)| c.bytes).sum::<usize>() + content.bytes
                     > CACHE_BYTES
             {
@@ -270,7 +309,7 @@ impl Library {
             return Ok(None);
         };
         let content = self.content(&book)?;
-        let Some(selected) = content.chapters.get(chapter) else {
+        let Some(selected) = content.chapter(chapter) else {
             return Ok(None);
         };
         let math = if let Some(index) = self
@@ -293,13 +332,25 @@ impl Library {
                     .position(|(id, _)| id == &book.id)
                     .and_then(|i| self.pdf_sessions.remove(i))
                     .unwrap_or_else(|| {
-                        (
-                            book.id.clone(),
-                            readwise_math::PdfSession::new(&book.file_abs_path),
-                        )
+                        let pdf_path = Path::new(&book.file_abs_path);
+                        let managed = pdf_path.file_name().is_some_and(|s| s == "book.pdf")
+                            && pdf_path
+                                .parent()
+                                .and_then(Path::parent)
+                                .and_then(Path::file_name)
+                                .is_some_and(|s| s == "books");
+                        let session = if managed {
+                            readwise_math::PdfSession::with_cache(
+                                pdf_path,
+                                pdf_path.parent().unwrap().join("pdf-visual-cache"),
+                            )
+                        } else {
+                            readwise_math::PdfSession::new(pdf_path)
+                        };
+                        (book.id.clone(), session)
                     });
                 let math = Arc::new(session.1.page(chapter, &selected.blocks, &selected.text));
-                while self.pdf_sessions.len() >= 2 {
+                while self.pdf_sessions.len() >= PDF_SESSION_LIMIT {
                     self.pdf_sessions.pop_front();
                 }
                 self.pdf_sessions.push_back(session);
@@ -331,21 +382,19 @@ impl Library {
             }
             math
         };
-        let (lexicon, known) = self.db.gloss_context(Some(id))?;
-        let glosses = lexicon
-            .select_for_domain(
-                EnglishLevel::from_str(&preferences.english_level),
-                content.domain,
-            )
-            .into_iter()
-            .map(|(lemma, gloss)| (lemma, content::escape(&gloss)))
-            .collect();
+        let (glosses, known) =
+            self.glosses_and_known(id, &preferences.english_level, content.domain())?;
         let blocks = selected
             .blocks
             .iter()
             .enumerate()
             .map(|(index, block)| {
                 math.annotate(index, block, |html| {
+                    if html == block.as_str()
+                        && let Some(cached_code) = selected.cached_highlighted_code(index)
+                    {
+                        return cached_code.to_owned();
+                    }
                     crate::content::annotate(html, &glosses, &known)
                 })
             })
@@ -364,17 +413,12 @@ impl Library {
         let is_pdf = Path::new(&book.file_abs_path)
             .extension()
             .is_some_and(|e| e.eq_ignore_ascii_case("pdf"));
-        let is_blank = |idx: usize| -> bool {
-            is_pdf
-                && content.chapters.get(idx).is_some_and(|ch| {
-                    ch.text.iter().all(|t| t.trim().is_empty())
-                        && ch.blocks.iter().all(|b| !b.contains("<img"))
-                })
-        };
+        let total = content.chapter_count();
+        let is_blank = |idx: usize| -> bool { is_pdf && content.is_blank_pdf_page(idx) };
         let prev_chapter = (0..chapter).rev().find(|&i| !is_blank(i));
-        let next_chapter = ((chapter + 1)..content.chapters.len()).find(|&i| !is_blank(i));
+        let next_chapter = ((chapter + 1)..total).find(|&i| !is_blank(i));
         let pdf_chapter = if is_pdf {
-            pdf_chapter_nav(&content.toc, content.chapters.len(), chapter, &is_blank)
+            pdf_chapter_nav(&content.toc, total, chapter, &is_blank)
         } else {
             None
         };
@@ -384,7 +428,7 @@ impl Library {
             chapter,
             prev_chapter,
             next_chapter,
-            total: content.chapters.len(),
+            total,
             is_pdf,
             pdf_chapter,
             blocks,
@@ -414,11 +458,11 @@ impl Library {
     ) -> Result<String, String> {
         let book = self.book(id)?.ok_or("书籍不存在")?;
         let content = self.content(&book)?;
-        let chapter = content.chapters.get(chapter).ok_or("章节不存在")?;
+        let title = content.chapter_title(chapter).ok_or("章节不存在")?;
         let text = if note.trim().is_empty() {
-            format!("{}\n\n—— {}", text.trim(), chapter.title)
+            format!("{}\n\n—— {}", text.trim(), title)
         } else {
-            format!("{}\n\n{}\n\n—— {}", text.trim(), note.trim(), chapter.title)
+            format!("{}\n\n{}\n\n—— {}", text.trim(), note.trim(), title)
         };
         Ok(self
             .db
@@ -429,14 +473,14 @@ impl Library {
     pub fn progress(&mut self, id: &str, location: Location) -> Result<(), String> {
         let book = self.book(id)?.ok_or("书籍不存在")?;
         let content = self.content(&book)?;
-        let chapter = content.chapters.get(location.chapter).ok_or("章节不存在")?;
+        let chapter = content.chapter(location.chapter).ok_or("章节不存在")?;
         if location.block >= chapter.blocks.len() || location.offset > 10_000_000 {
             return Err("阅读锚点无效".into());
         }
         self.db.update_progress(
             id,
             location.chapter as i64 + 1,
-            content.chapters.len() as i64,
+            content.chapter_count() as i64,
             &location.encode(),
         )
     }

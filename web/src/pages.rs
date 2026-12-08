@@ -61,7 +61,7 @@ async fn shell(
             <body
                 style=(preferences.ui_style(active == "reader"))
                 data-preferences=(serde_json::to_string(&preferences)?)
-                data-ui-messages=(serde_json::to_string(&*crate::i18n::CATALOGS)?)
+                data-ui-messages=(crate::i18n::CATALOGS_JSON.as_str())
                 data-appearance-src=(APPEARANCE_SCRIPT)
                 data-i18n-src=(I18N_SCRIPT)
                 data-colours-src=(COLOURS_SCRIPT)
@@ -340,7 +340,7 @@ async fn resume_reader(cx: &Cx) -> Result<impl IntoResponse> {
                 "/read/{id}/{}",
                 location
                     .chapter
-                    .min(content.chapters.len().saturating_sub(1))
+                    .min(content.chapter_count().saturating_sub(1))
             )))
         })
         .await?

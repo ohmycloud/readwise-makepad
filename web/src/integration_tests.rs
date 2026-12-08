@@ -1159,7 +1159,9 @@ async fn pdf_displaced_sum_keeps_remote_highlights_anchors_and_snapshot_on_resta
             move |l| {
                 let book = l.book(&id)?.unwrap();
                 let content = l.content(&book)?;
-                let (block, text) = content.chapters[0]
+                let (block, text) = content
+                    .chapter(0)
+                    .unwrap()
                     .text
                     .iter()
                     .enumerate()
@@ -1248,7 +1250,7 @@ async fn pdf_typst_keeps_snapshot_utf8_anchors_and_existing_highlights() {
             move |l| {
                 let book = l.book(&id)?.unwrap();
                 let content = l.content(&book)?;
-                let text = content.chapters[0].text.clone();
+                let text = content.chapter(0).unwrap().text.clone();
                 let block = text.iter().position(|t| t.contains("f(x)")).unwrap();
                 Ok((text, block))
             }
@@ -1365,7 +1367,7 @@ async fn pdf_vector_figure_preserves_source_progress_highlights_and_snapshot() {
             let id = id.clone();
             move |l| {
                 let book = l.book(&id)?.unwrap();
-                Ok(l.content(&book)?.chapters[0].text.clone())
+                Ok(l.content(&book)?.chapter(0).unwrap().text.clone())
             }
         })
         .await

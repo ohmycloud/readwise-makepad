@@ -9,6 +9,7 @@ fn parser_session_survives_page_eviction_and_is_bounded_and_deleted_with_book() 
         cache: VecDeque::new(),
         math_cache: VecDeque::new(),
         pdf_sessions: VecDeque::new(),
+        glosses_cache: VecDeque::new(),
     };
     let session_ids = |library: &Library| {
         library

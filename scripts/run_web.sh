@@ -11,5 +11,11 @@ if [[ "$(topcoat --version)" != "topcoat 0.12.1" ]]; then
     printf '%s\n' '请使用与项目匹配的 Topcoat CLI 0.12.1。' >&2
     exit 1
 fi
-topcoat asset bundle -p readwise-web
-exec cargo run --locked -p readwise-web
+PROFILE="${READWISE_WEB_PROFILE:-web}"
+if [[ "$PROFILE" == "dev" ]]; then
+    topcoat asset bundle -p readwise-web
+    exec cargo run --locked -p readwise-web
+else
+    topcoat asset bundle -p readwise-web --profile "$PROFILE"
+    exec cargo run --locked -p readwise-web --profile "$PROFILE"
+fi

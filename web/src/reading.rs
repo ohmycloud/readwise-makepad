@@ -76,7 +76,7 @@ async fn validate_chapter(
         .call(move |library| {
             let book = library.book(&id)?.ok_or("书籍不存在")?;
             let content = library.content(&book)?;
-            let chapter = content.chapters.get(chapter).ok_or("章节不存在")?;
+            let chapter = content.chapter(chapter).ok_or("章节不存在")?;
             if let Some((start, end)) = range {
                 if start >= end {
                     return Err("选区无效".into());
@@ -429,7 +429,10 @@ async fn book_search(cx: &Cx, Json(input): Json<SearchInput>) -> Result<Json<ser
         let book = library.book(&input.book_id)?.ok_or("书籍不存在")?;
         let content = library.content(&book)?;
         let query = input.query.trim().to_lowercase(); let mut results = Vec::new();
-        'chapters: for (chapter, section) in content.chapters.iter().enumerate() {
+        'chapters: for chapter in 0..content.chapter_count() {
+            let Some(section) = content.chapter(chapter) else {
+                continue;
+            };
             for (block, text) in section.text.iter().enumerate() {
                 if text.to_lowercase().contains(&query) {
                     results.push(serde_json::json!({"title": section.title, "text": text.chars().take(240).collect::<String>(), "href": format!("/read/{}/{chapter}#web-block-{block}", book.id)}));
@@ -532,16 +535,15 @@ async fn add_bookmark(
         .call(move |library| {
             let book = library.book(&input.book_id)?.ok_or("书籍不存在")?;
             let content = library.content(&book)?;
-            let chapter = content
-                .chapters
-                .get(input.location.chapter)
+            let chapter_title = content
+                .chapter_title(input.location.chapter)
                 .ok_or("章节不存在")?;
             let encoded = input.location.encode();
             let existing = library.db.get_bookmarks(&input.book_id)?;
             if !existing.iter().any(|item| item.location == encoded) {
                 let label = input.label.trim();
                 let label = if label.is_empty() {
-                    chapter.title.as_str()
+                    chapter_title
                 } else {
                     label
                 };
