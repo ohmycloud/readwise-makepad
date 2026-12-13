@@ -11,7 +11,21 @@ profile="${READWISE_IOS_PROFILE:-}"
 if [[ -n "$identity" || -n "$profile" ]]; then
     [[ -n "$identity" && -f "$profile" ]] || { echo 'Set both READWISE_IOS_CODESIGN_IDENTITY and READWISE_IOS_PROFILE' >&2; exit 1; }
 fi
-# Install the pinned release tool with scripts/install_release_tools.py first.
+# Ensure the pinned cargo-makepad with `build-device` support is installed.
+tool_bin="$(pwd)/target/release-tools/installed/bin/cargo-makepad"
+stamp="$(pwd)/target/release-tools/installed/.makepad-rev"
+locked_rev="$(python3 -c '
+import pathlib, tomllib
+lock = tomllib.loads(pathlib.Path("Cargo.lock").read_text())
+revs = {p["source"].split("#")[1] for p in lock["package"]
+        if p.get("source", "").startswith("git+https://github.com/makepad/makepad?")}
+assert len(revs) == 1
+print(revs.pop())
+')"
+if [[ ! -x "$tool_bin" ]] || [[ "$(cat "$stamp" 2>/dev/null || true)" != "$locked_rev" ]]; then
+    echo "==> Installing pinned cargo-makepad ($locked_rev) with build-device support..."
+    python3 scripts/install_release_tools.py
+fi
 cargo makepad apple ios "--org=${bundle_id%.*}" "--app=${bundle_id##*.}" \
     build-device -p readwise-app --release --locked --offline
 stage="target/dist/ios-stage"

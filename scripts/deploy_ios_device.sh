@@ -315,7 +315,26 @@ run_check() {
     echo "    Profile:   $PROFILE_PATH (expires $PROFILE_EXPIRES)"
 }
 
+ensure_patched_cargo_makepad() {
+    local tool_bin="$REPO_ROOT/target/release-tools/installed/bin/cargo-makepad"
+    local stamp="$REPO_ROOT/target/release-tools/installed/.makepad-rev"
+    local locked_rev
+    locked_rev="$(python3 -c '
+import pathlib, tomllib
+lock = tomllib.loads(pathlib.Path("Cargo.lock").read_text())
+revs = {p["source"].split("#")[1] for p in lock["package"]
+        if p.get("source", "").startswith("git+https://github.com/makepad/makepad?")}
+assert len(revs) == 1
+print(revs.pop())
+')"
+    if [[ ! -x "$tool_bin" ]] || [[ "$(cat "$stamp" 2>/dev/null || true)" != "$locked_rev" ]]; then
+        echo "==> Installing pinned cargo-makepad ($locked_rev) with build-device support..."
+        python3 scripts/install_release_tools.py
+    fi
+}
+
 run_build() {
+    ensure_patched_cargo_makepad
     resolve_bundle_id_for_build
     local org="${BUNDLE_ID%.*}"
     local app_name="${BUNDLE_ID##*.}"
