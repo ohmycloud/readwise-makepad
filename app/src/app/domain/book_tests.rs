@@ -10,8 +10,8 @@ mod table_block_tests {
         reader_block_visual_height, reader_drag_moves_forward, reader_fallback_source_index,
         reader_geometry_capture_policy, reader_geometry_width_is_stable,
         reader_markup_available_width, reader_pagination_rows, reader_painted_page_cuts,
-        reader_plain_paragraph, selection_range_in_block, supports_unified_reader_hit_test,
-        visual_selection_row_bounds,
+        reader_plain_paragraph, reader_rect_in_page_clip, selection_range_in_block,
+        supports_unified_reader_hit_test, visual_selection_row_bounds,
     };
     use makepad_widgets::{dvec2, Rect, Vec4f};
 
@@ -231,6 +231,48 @@ mod table_block_tests {
         assert_eq!(rects.len(), 2);
         assert_eq!(rects[0].pos.y + rects[0].size.y, rects[1].pos.y);
         assert!(rects[0].pos.y + rects[0].size.y <= 37.0);
+    }
+
+    #[test]
+    fn paged_highlight_clip_prevents_last_line_and_first_line_slivers_bleeding_across_pages() {
+        // Paragraph split at y=120: previous page shows y=0..120, next page shows y=120..400.
+        let prev_clip = Rect {
+            pos: dvec2(40.0, 0.0),
+            size: dvec2(400.0, 120.0),
+        };
+        let next_clip = Rect {
+            pos: dvec2(40.0, 120.0),
+            size: dvec2(400.0, 280.0),
+        };
+        // Highlighted last line on previous page extends 4px past cut_y (100..124).
+        let last_line_hl = Rect {
+            pos: dvec2(40.0, 100.0),
+            size: dvec2(320.0, 24.0),
+        };
+        assert_eq!(
+            reader_rect_in_page_clip(last_line_hl, prev_clip),
+            Some(Rect {
+                pos: dvec2(40.0, 100.0),
+                size: dvec2(320.0, 20.0),
+            })
+        );
+        // Must NOT bleed a 4px sliver onto the top of the next page.
+        assert_eq!(reader_rect_in_page_clip(last_line_hl, next_clip), None);
+
+        // Highlighted first line on next page extends 3px above cut_y (117..141).
+        let first_line_hl = Rect {
+            pos: dvec2(40.0, 117.0),
+            size: dvec2(260.0, 24.0),
+        };
+        // Must NOT bleed a 3px sliver onto the bottom of the previous page.
+        assert_eq!(reader_rect_in_page_clip(first_line_hl, prev_clip), None);
+        assert_eq!(
+            reader_rect_in_page_clip(first_line_hl, next_clip),
+            Some(Rect {
+                pos: dvec2(40.0, 120.0),
+                size: dvec2(260.0, 21.0),
+            })
+        );
     }
 
     #[test]

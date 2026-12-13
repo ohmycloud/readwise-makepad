@@ -175,8 +175,10 @@ pub enum RubyWordAction {
     Clicked {
         word: String,
         gloss: String,
-        /// 点击/长按发生时的屏幕坐标，供阅读器覆盖层就近摆放释义卡片。
+        /// 词中心屏幕坐标，用于回查命中行与上下文原句。
         anchor: DVec2,
+        /// 词与上方注音共同占据的避让矩形（横向与原词对齐，纵向覆盖注音顶至词底）。
+        bounds: Rect,
     },
 }
 
@@ -226,14 +228,26 @@ fn gloss_hit_margin(word_rect: Rect, gloss_pos: DVec2, gloss_w: f64) -> Inset {
     }
 }
 
-fn clamped_word_anchor(abs: DVec2, rect: Rect) -> DVec2 {
-    if rect.size.x > 0.0 && rect.size.y > 0.0 {
-        dvec2(
-            abs.x.clamp(rect.pos.x, rect.pos.x + rect.size.x),
-            abs.y.clamp(rect.pos.y, rect.pos.y + rect.size.y),
-        )
+fn word_card_target_bounds(abs: DVec2, word_rect: Rect, gloss_top_margin: f64) -> (DVec2, Rect) {
+    if word_rect.size.x > 0.0 && word_rect.size.y > 0.0 {
+        let top_inset = gloss_top_margin.max(0.0);
+        let center = dvec2(
+            word_rect.pos.x + word_rect.size.x * 0.5,
+            word_rect.pos.y + word_rect.size.y * 0.5,
+        );
+        let bounds = Rect {
+            pos: dvec2(word_rect.pos.x, word_rect.pos.y - top_inset),
+            size: dvec2(word_rect.size.x, word_rect.size.y + top_inset),
+        };
+        (center, bounds)
     } else {
-        abs
+        (
+            abs,
+            Rect {
+                pos: abs,
+                size: DVec2::default(),
+            },
+        )
     }
 }
 
@@ -540,7 +554,17 @@ impl Widget for RubyWord {
         }
         for i in 0..self.drawn_areas.len() {
             let area = self.drawn_areas[i];
-            let hit = if self.gloss_hit_index == Some(i) {
+            let clipped = area.clipped_rect(cx);
+            let visible_rect = clipped.size.x > 0.0 && clipped.size.y > 0.0;
+            if !visible_rect && !cx.fingers.is_area_captured(area) {
+                continue;
+            }
+            let gloss_top_margin = if self.gloss_hit_index == Some(i) {
+                self.gloss_hit_margin.map_or(0.0, |m| m.top)
+            } else {
+                0.0
+            };
+            let hit = if visible_rect && self.gloss_hit_index == Some(i) {
                 if let Some(margin) = self.gloss_hit_margin {
                     event.hits_with_options(
                         cx,
@@ -561,23 +585,29 @@ impl Widget for RubyWord {
                     cx.set_cursor(MouseCursor::Hand);
                 }
                 Hit::FingerLongPress(lp) => {
+                    let (anchor, bounds) =
+                        word_card_target_bounds(lp.abs, lp.rect, gloss_top_margin);
                     cx.widget_action(
                         self.widget_uid(),
                         RubyWordAction::Clicked {
                             word: self.word.clone(),
                             gloss: self.gloss.clone(),
-                            anchor: clamped_word_anchor(lp.abs, lp.rect),
+                            anchor,
+                            bounds,
                         },
                     );
                 }
                 Hit::FingerUp(fu) => {
                     if fu.is_over && fu.is_primary_hit() && fu.was_tap() {
+                        let (anchor, bounds) =
+                            word_card_target_bounds(fu.abs, fu.rect, gloss_top_margin);
                         cx.widget_action(
                             self.widget_uid(),
                             RubyWordAction::Clicked {
                                 word: self.word.clone(),
                                 gloss: self.gloss.clone(),
-                                anchor: clamped_word_anchor(fu.abs, fu.rect),
+                                anchor,
+                                bounds,
                             },
                         );
                     }
@@ -625,18 +655,16 @@ mod tests {
     }
 
     #[test]
-    fn clamped_word_anchor_projects_gloss_click_onto_word_row() {
+    fn word_card_target_bounds_centers_on_word_and_clears_gloss_and_word() {
         let word_rect = Rect {
             pos: dvec2(100.0, 200.0),
             size: dvec2(60.0, 18.0),
         };
-        assert_eq!(
-            clamped_word_anchor(dvec2(125.0, 186.0), word_rect),
-            dvec2(125.0, 200.0)
-        );
-        assert_eq!(
-            clamped_word_anchor(dvec2(130.0, 209.0), word_rect),
-            dvec2(130.0, 209.0)
-        );
+        let (center, bounds) = word_card_target_bounds(dvec2(92.0, 186.0), word_rect, 15.0);
+        // Clicking the overhanging left edge of a wide gloss still anchors at the word center.
+        assert_eq!(center, dvec2(130.0, 209.0));
+        assert_eq!(bounds.pos, dvec2(100.0, 185.0));
+        assert_eq!(bounds.size, dvec2(60.0, 33.0));
+        assert_eq!(bounds.pos.y + bounds.size.y, 218.0);
     }
 }

@@ -55,7 +55,7 @@ impl App {
         word: String,
         lemma: String,
         gloss: String,
-        anchor: DVec2,
+        anchor: WordCardAnchor,
         context: String,
         active_uid: Option<WidgetUid>,
     ) {
@@ -290,19 +290,13 @@ impl App {
         inner.walk.width = Size::Fixed(width);
         inner.walk.height = Size::Fixed(card_height);
         drop(inner);
-        let arrow_x = (anchor.x - 12.0).clamp(
-            position.x + 20.0,
-            (position.x + width - 44.0).max(position.x + 20.0),
-        );
+        let (arrow_x, show_top, show_bottom) =
+            word_card_arrow_layout(position, width, card_height, anchor);
         for (id, visible, y) in [
-            (
-                id!(word_card_arrow),
-                anchor.y < position.y - 12.0,
-                position.y - 12.0,
-            ),
+            (id!(word_card_arrow), show_top, position.y - 12.0),
             (
                 id!(word_card_arrow_bottom),
-                anchor.y > position.y + card_height + 12.0,
+                show_bottom,
                 position.y + card_height - 1.0,
             ),
         ] {
@@ -586,6 +580,7 @@ impl App {
             word,
             gloss,
             anchor,
+            bounds,
         } = action.cast()
         {
             let word = word
@@ -611,7 +606,7 @@ impl App {
                 word,
                 lemma,
                 gloss,
-                anchor,
+                WordCardAnchor::from_rect(bounds),
                 context,
                 Some(action.widget_uid),
             );

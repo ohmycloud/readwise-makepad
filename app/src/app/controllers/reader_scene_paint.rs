@@ -422,6 +422,13 @@ impl ReaderControls<'_> {
             palette.border,
             palette.border,
         );
+        crate::reader_paint::apply_scroll_view_bar_palette(
+            cx,
+            self.ui.widget(cx, ids!(card_body)),
+            palette.border,
+            palette.muted,
+            palette.text,
+        );
         for id in [id!(word_card_arrow), id!(word_card_arrow_bottom)] {
             apply_reader_surface_palette(
                 cx,

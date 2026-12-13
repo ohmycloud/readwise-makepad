@@ -917,11 +917,14 @@ impl App {
                     .then_some((word, lemma))
             });
             if let Some((word, lemma)) = offline_hit {
-                let popup_rect = self.ui.widget(cx, ids!(selection_popup)).area().rect(cx);
-                let anchor = dvec2(
-                    popup_rect.pos.x + popup_rect.size.x * 0.5,
-                    popup_rect.pos.y + popup_rect.size.y * 0.5,
-                );
+                let anchor = self
+                    .overlays
+                    .selection_popup_anchor
+                    .map(|point| WordCardAnchor::from_point(point, 10.0))
+                    .unwrap_or_else(|| {
+                        let popup_rect = self.ui.widget(cx, ids!(selection_popup)).area().rect(cx);
+                        WordCardAnchor::from_rect(popup_rect)
+                    });
                 let context = self.selection_context_sentence().unwrap_or_default();
                 let gloss = CURRENT_BOOK
                     .read()

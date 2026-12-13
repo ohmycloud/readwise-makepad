@@ -610,6 +610,55 @@ script_mod! {
                         new_batch: true
                         flow: Down spacing: 8
                         padding: Inset{left: 18 right: 18 top: 4 bottom: 10}
+                        scroll_bars +: {scroll_bar_y +: {
+                            bar_size: 8.0
+                            bar_side_margin: 8.0
+                            min_handle_size: 20.0
+                            draw_bg +: {
+                                size: 3.5
+                                border_radius: 1.75
+                                border_size: 0.0
+                                color: theme.color_bevel
+                                color_hover: theme.color_text_meta
+                                color_drag: theme.color_text
+                                border_color: #0000
+                                border_color_hover: #0000
+                                border_color_drag: #0000
+                                pixel: fn() {
+                                    let sdf = Sdf2d.viewport(self.pos * self.rect_size)
+                                    let max_len = min(self.rect_size.y * 0.42, 48.0)
+                                    let min_len = min(self.rect_size.y, 18.0)
+                                    let handle_len = clamp(
+                                        self.rect_size.y * self.norm_handle,
+                                        min_len,
+                                        max(min_len, max_len)
+                                    )
+                                    let progress = clamp(
+                                        self.norm_scroll / max(1.0 - self.norm_handle, 0.0001),
+                                        0.0,
+                                        1.0
+                                    )
+                                    let top = (self.rect_size.y - handle_len) * progress
+                                    sdf.box(
+                                        2.0
+                                        top
+                                        self.size
+                                        handle_len
+                                        self.border_radius
+                                    )
+                                    sdf.fill(mix(
+                                        self.color
+                                        mix(
+                                            self.color_hover
+                                            self.color_drag
+                                            self.drag
+                                        )
+                                        self.hover
+                                    ))
+                                    return sdf.result * self.opacity
+                                }
+                            }
+                        }}
                         card_gloss := Label{
                             width: Fill text: ""
                             flow: Flow.Right{wrap: true}

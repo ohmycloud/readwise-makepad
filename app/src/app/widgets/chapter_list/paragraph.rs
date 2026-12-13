@@ -4,6 +4,7 @@ use super::*;
 use crate::app::*;
 
 impl ChapterList {
+    #[allow(clippy::too_many_arguments)]
     pub fn draw_reader_paragraph(
         &mut self,
         cx: &mut Cx2d,
@@ -13,15 +14,17 @@ impl ChapterList {
         para: &str,
         code_text: Option<&str>,
         measure: bool,
+        page_clip: Option<Rect>,
     ) -> crate::reader_columns::BlockMetrics {
         self.draw_reader_paragraph_inner(
-            cx, list, item_id, cache_id, para, code_text, measure, false, None,
+            cx, list, item_id, cache_id, para, code_text, measure, false, None, page_clip,
         )
     }
 
     /// Offscreen measurement for background chapters or idle alternate-column
     /// pre-warming. Completely isolated from the visible chapter's HTML,
     /// selection, text-map, hit-run, and width caches.
+    #[allow(clippy::too_many_arguments)]
     pub fn measure_isolated_paragraph(
         &mut self,
         cx: &mut Cx2d,
@@ -42,6 +45,7 @@ impl ChapterList {
             true,
             true,
             Some(page_height),
+            None,
         )
     }
 
@@ -57,6 +61,7 @@ impl ChapterList {
         measure: bool,
         isolated: bool,
         page_height_override: Option<f64>,
+        page_clip: Option<Rect>,
     ) -> crate::reader_columns::BlockMetrics {
         let reader_font = *READER_FONT.read().unwrap();
         let bold_text = *READER_BOLD_TEXT.read().unwrap();
@@ -555,11 +560,23 @@ impl ChapterList {
             // Permanent highlights and the current selection are drawn from
             // exactly the same captured rich-text geometry. Translate cached
             // item-relative rectangles so ReaderList scrolling cannot stale it.
+            // In paged mode, filter/clamp per-line rectangles against the active
+            // fragment clip so a highlighted edge line never bleeds a thin sliver
+            // onto the adjacent page.
+            let clip_rect = |rect: Rect| {
+                page_clip.map_or(Some(rect), |clip| reader_rect_in_page_clip(rect, clip))
+            };
             let mut paint = Vec::new();
             for (_, key, color) in &highlight_entries {
                 if let Some(rects) = self.range_geometry_cache.get(key).cloned() {
                     for rect in rects {
-                        paint.push((*color, rect));
+                        let screen = Rect {
+                            pos: rect.pos + item_rect.pos,
+                            size: rect.size,
+                        };
+                        if let Some(visible) = clip_rect(screen) {
+                            paint.push((*color, visible));
+                        }
                     }
                 } else if self.text_map(item_id, para).is_some() {
                     needs_geometry_redraw = true;
@@ -567,30 +584,26 @@ impl ChapterList {
             }
             for (color, rect) in disjoint_highlight_paint(paint) {
                 self.draw_reader_selection.color = color;
-                self.draw_reader_selection.draw_abs(
-                    cx,
-                    Rect {
-                        pos: rect.pos + item_rect.pos,
-                        size: rect.size,
-                    },
-                );
+                self.draw_reader_selection.draw_abs(cx, rect);
             }
             if let Some(key) = current_key {
                 if let Some(rects) = captured_current_geometry {
                     self.draw_reader_selection.color = selection_color;
                     for rect in rects {
-                        self.draw_reader_selection.draw_abs(cx, rect);
+                        if let Some(visible) = clip_rect(rect) {
+                            self.draw_reader_selection.draw_abs(cx, visible);
+                        }
                     }
                 } else if let Some(rects) = self.range_geometry_cache.get(&key).cloned() {
                     self.draw_reader_selection.color = selection_color;
                     for rect in rects {
-                        self.draw_reader_selection.draw_abs(
-                            cx,
-                            Rect {
-                                pos: rect.pos + item_rect.pos,
-                                size: rect.size,
-                            },
-                        );
+                        let screen = Rect {
+                            pos: rect.pos + item_rect.pos,
+                            size: rect.size,
+                        };
+                        if let Some(visible) = clip_rect(screen) {
+                            self.draw_reader_selection.draw_abs(cx, visible);
+                        }
                     }
                 }
             }

@@ -486,6 +486,34 @@ pub fn reader_fallback_source_index(native: usize, native_len: usize, source_len
     ((native.min(native_len) as f64 / native_len as f64) * source_len as f64) as usize
 }
 
+/// Filters and clamps a single visual line's highlight/selection rectangle against
+/// the active paged fragment's vertical clip bounds.
+///
+/// Normalized highlight bands extend a few pixels beyond the glyph row (and to
+/// inter-row midpoints), which can cross a paragraph page-break boundary. A line
+/// whose vertical center lies outside `clip` belongs to an adjacent page and must
+/// not bleed a thin sliver onto this page.
+pub fn reader_rect_in_page_clip(rect: Rect, clip: Rect) -> Option<Rect> {
+    if rect.size.x <= 0.0 || rect.size.y <= 0.0 || clip.size.y <= 0.0 {
+        return None;
+    }
+    let rect_top = rect.pos.y;
+    let rect_bottom = rect.pos.y + rect.size.y;
+    let clip_top = clip.pos.y;
+    let clip_bottom = clip.pos.y + clip.size.y;
+    let spans_whole_clip = rect_top < clip_top && rect_bottom > clip_bottom;
+    let center_y = (rect_top + rect_bottom) * 0.5;
+    if !spans_whole_clip && (center_y < clip_top || center_y > clip_bottom) {
+        return None;
+    }
+    let top = rect_top.max(clip_top);
+    let bottom = rect_bottom.min(clip_bottom);
+    (bottom > top).then_some(Rect {
+        pos: dvec2(rect.pos.x, top),
+        size: dvec2(rect.size.x, bottom - top),
+    })
+}
+
 pub fn rects_relative_to(rects: &[Rect], origin: DVec2) -> Vec<Rect> {
     rects
         .iter()

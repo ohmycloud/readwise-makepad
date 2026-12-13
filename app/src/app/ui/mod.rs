@@ -344,6 +344,34 @@ mod tests {
             );
         }
 
+        // Verify runtime theme projection of the word card scrollbar emits zero VM errors
+        // and preserves card_body's mounted children across subsequent reloads.
+        let card_body = app.ui.widget(&cx, ids!(card_body));
+        assert!(!card_body.is_empty(), "expected card_body to be mounted");
+        cx.with_vm(|vm| vm.bx.captured_errors = Some(Vec::new()));
+        let palette = crate::app::reader_scene_palette(
+            readwise_core::settings::ReaderBackground::Sepia,
+            crate::app::ReaderTheme::Light,
+        );
+        crate::reader_paint::apply_scroll_view_bar_palette(
+            &mut cx,
+            card_body.clone(),
+            palette.border,
+            palette.muted,
+            palette.text,
+        );
+        let bar_errors = cx.with_vm(|vm| vm.take_errors());
+        assert!(
+            bar_errors.is_empty(),
+            "apply_scroll_view_bar_palette emitted Splash VM errors:\n{}",
+            bar_errors.join("\n")
+        );
+        assert!(
+            !card_body.widget(&cx, ids!(card_gloss)).is_empty()
+                && !card_body.widget(&cx, ids!(card_context_group)).is_empty(),
+            "apply_scroll_view_bar_palette must preserve card_body children"
+        );
+
         // Verify both LiveEdit (Apply::Reload) and ScriptReapply run cleanly with zero VM errors.
         let reload_errors = cx.with_vm(|vm| {
             vm.bx.captured_errors = Some(Vec::new());

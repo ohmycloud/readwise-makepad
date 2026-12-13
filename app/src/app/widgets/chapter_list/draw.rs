@@ -184,7 +184,7 @@ impl ChapterList {
                         drawn_blocks.insert(item_id);
                         let code = code_blocks.get(item_id).and_then(Option::as_deref);
                         let metrics = self.draw_reader_paragraph(
-                            cx, &mut list, item_id, item_id, para, code, false,
+                            cx, &mut list, item_id, item_id, para, code, false, None,
                         );
                         self.pager.metrics[item_id] = Some(metrics);
                     }
@@ -223,6 +223,7 @@ impl ChapterList {
                         &paragraphs[block],
                         code_blocks.get(block).and_then(Option::as_deref),
                         true,
+                        None,
                     ));
                     cx.end_turtle();
                 }
@@ -428,7 +429,8 @@ impl ChapterList {
                 },
                 Layout::flow_down(),
             );
-            let metric = self.draw_reader_paragraph(cx, &mut pool, block, slot, para, code, true);
+            let metric =
+                self.draw_reader_paragraph(cx, &mut pool, block, slot, para, code, true, None);
             cx.end_turtle();
             self.pager.metrics[block] = Some(metric);
             measured += 1;
@@ -463,8 +465,9 @@ impl ChapterList {
                     },
                     Layout::flow_down(),
                 );
-                let metric =
-                    self.draw_reader_paragraph(cx, &mut pool, block, slot, para, code, true);
+                let metric = self.draw_reader_paragraph(
+                    cx, &mut pool, block, slot, para, code, true, None,
+                );
                 cx.end_turtle();
                 self.pager.metrics[block] = Some(metric);
                 measured += 1;
@@ -539,8 +542,9 @@ impl ChapterList {
                     },
                     Layout::flow_down(),
                 );
-                let metric =
-                    self.draw_reader_paragraph(cx, &mut pool, block, slot, para, code, true);
+                let metric = self.draw_reader_paragraph(
+                    cx, &mut pool, block, slot, para, code, true, None,
+                );
                 cx.end_turtle();
                 self.pager.metrics[block] = Some(metric);
                 measured += 1;
@@ -629,6 +633,7 @@ impl ChapterList {
                     &paragraphs[fragment.block],
                     codes.get(fragment.block).and_then(Option::as_deref),
                     false,
+                    Some(clip),
                 );
                 if let Some((_, widget)) = pool.get_item(cache_id) {
                     self.pager.drawn.push((fragment.block, widget, clip));

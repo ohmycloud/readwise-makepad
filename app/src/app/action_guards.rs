@@ -175,6 +175,10 @@ mod passive_action_tests {
             word: "solitude".into(),
             gloss: "孤独".into(),
             anchor: dvec2(100.0, 200.0),
+            bounds: Rect {
+                pos: dvec2(80.0, 184.0),
+                size: dvec2(40.0, 26.0),
+            },
         });
         let link_click = widget_action(makepad_widgets::html::HtmlLinkAction::Clicked {
             url: "chapter.xhtml".into(),

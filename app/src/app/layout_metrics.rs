@@ -302,9 +302,38 @@ pub(in crate::app) fn selection_popup_height(viewport: Rect, content_height: f64
 pub(in crate::app) const WORD_CARD_MAX_WIDTH: f64 = 480.0;
 pub(in crate::app) const WORD_CARD_SIDE_INSET: f64 = 12.0;
 pub(in crate::app) const WORD_CARD_NARROW_SIDE_INSET: f64 = 8.0;
-pub(in crate::app) const WORD_CARD_GAP: f64 = 18.0;
+pub(in crate::app) const WORD_CARD_GAP: f64 = 15.0;
 pub(in crate::app) const WORD_CARD_MIN_HEIGHT: f64 = 152.0;
 pub(in crate::app) const WORD_CARD_MAX_HEIGHT: f64 = 320.0;
+
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub(in crate::app) struct WordCardAnchor {
+    /// Horizontal center of the target word (arrow target X).
+    pub(in crate::app) x: f64,
+    /// Top clearance boundary (includes ruby gloss above the word when present).
+    pub(in crate::app) top: f64,
+    /// Bottom clearance boundary (bottom edge of the word row).
+    pub(in crate::app) bottom: f64,
+}
+
+impl WordCardAnchor {
+    pub(in crate::app) fn from_rect(bounds: Rect) -> Self {
+        Self {
+            x: bounds.pos.x + bounds.size.x * 0.5,
+            top: bounds.pos.y,
+            bottom: bounds.pos.y + bounds.size.y.max(0.0),
+        }
+    }
+
+    pub(in crate::app) fn from_point(point: DVec2, half_height: f64) -> Self {
+        let half_height = half_height.max(0.0);
+        Self {
+            x: point.x,
+            top: point.y - half_height,
+            bottom: point.y + half_height,
+        }
+    }
+}
 
 pub(in crate::app) fn word_card_horizontal_inset(viewport: Rect) -> f64 {
     let preferred = if viewport.size.x < 420.0 {
@@ -484,14 +513,14 @@ pub(in crate::app) fn word_card_content_height(
     let body_inner_w = (card_width - pad_x * 2.0).max(120.0);
     let gloss_font = (body_font_size as f64) * 1.05;
     let gloss_lines = estimate_wrapped_lines(meanings, body_inner_w, gloss_font);
-    let mut body_height = 4.0 + 10.0 + (gloss_lines as f64) * (gloss_font * 1.55);
+    let mut body_height = 4.0 + 10.0 + (gloss_lines as f64) * (gloss_font * 1.65);
     if !context.trim().is_empty() {
         let ctx_font = (body_font_size as f64) * 0.95;
         let ctx_lines = estimate_wrapped_lines(context, body_inner_w, ctx_font);
-        body_height += 8.0 + 15.0 + 3.0 + (ctx_lines as f64) * (ctx_font * 1.5);
+        body_height += 8.0 + 15.0 + 3.0 + (ctx_lines as f64) * (ctx_font * 1.55);
     }
     // Small cushion prevents an unnecessary scrollbar from subpixel text height differences.
-    body_height += 12.0;
+    body_height += 16.0;
     let foot_height = action_style.foot_pad_y * 2.0
         + action_style.button_height
         + if more_open {
@@ -654,7 +683,7 @@ pub(in crate::app) fn reader_overlay_viewport(
 
 pub(in crate::app) fn word_card_geometry(
     viewport: Rect,
-    anchor: DVec2,
+    anchor: WordCardAnchor,
     card_height: f64,
 ) -> (DVec2, f64) {
     let horizontal_inset = word_card_horizontal_inset(viewport);
@@ -667,16 +696,40 @@ pub(in crate::app) fn word_card_geometry(
     let card_height = card_height.max(1.0);
     let min_y = viewport.pos.y + vertical_inset;
     let max_y = (viewport.pos.y + viewport.size.y - vertical_inset - card_height).max(min_y);
-    let above = anchor.y - card_height - WORD_CARD_GAP;
-    let below = anchor.y + WORD_CARD_GAP;
+    let below = anchor.bottom + WORD_CARD_GAP;
+    let above = anchor.top - card_height - WORD_CARD_GAP;
     let y = if below <= max_y {
         below
     } else if above >= min_y {
         above
     } else {
-        below.clamp(min_y, max_y)
+        let space_below = (viewport.pos.y + viewport.size.y) - anchor.bottom;
+        let space_above = anchor.top - viewport.pos.y;
+        if space_below >= space_above {
+            below.clamp(min_y, max_y)
+        } else {
+            above.clamp(min_y, max_y)
+        }
     };
     (dvec2(x, y.clamp(min_y, max_y)), card_width)
+}
+
+pub(in crate::app) fn word_card_arrow_layout(
+    position: DVec2,
+    width: f64,
+    card_height: f64,
+    anchor: WordCardAnchor,
+) -> (f64, bool, bool) {
+    let arrow_x = (anchor.x - 12.0).clamp(
+        position.x + 20.0,
+        (position.x + width - 44.0).max(position.x + 20.0),
+    );
+    // The arrow protrudes 11px outside the card border (12px view offset with tip at y=1).
+    // Only display an arrow when it stays clear of the target word/gloss; never point at an
+    // unrelated line when a short viewport forces the card to overlap the target.
+    let show_top = position.y >= anchor.bottom + 11.0;
+    let show_bottom = !show_top && position.y + card_height <= anchor.top - 11.0;
+    (arrow_x, show_top, show_bottom)
 }
 
 pub(in crate::app) fn library_action_menu_geometry(
@@ -1155,9 +1208,19 @@ mod selection_popup_tests {
             pos: dvec2(100.0, 80.0),
             size: dvec2(800.0, 600.0),
         };
-        let (position, width) = word_card_geometry(viewport, dvec2(500.0, 400.0), 116.0);
+        let anchor = WordCardAnchor::from_rect(Rect {
+            pos: dvec2(470.0, 385.0),
+            size: dvec2(60.0, 33.0),
+        });
+        let (position, width) = word_card_geometry(viewport, anchor, 116.0);
         assert_eq!(width, 480.0);
-        assert_eq!(position, dvec2(260.0, 418.0));
+        assert_eq!(position, dvec2(260.0, 433.0));
+        let (arrow_x, show_top, show_bottom) =
+            word_card_arrow_layout(position, width, 116.0, anchor);
+        assert_eq!(arrow_x, 488.0);
+        assert!(show_top && !show_bottom);
+        // Top arrow tip (position.y - 11) stays strictly below the word's bottom edge.
+        assert!(position.y - 11.0 > anchor.bottom);
     }
 
     #[test]
@@ -1166,19 +1229,49 @@ mod selection_popup_tests {
             pos: dvec2(20.0, 40.0),
             size: dvec2(320.0, 500.0),
         };
-        let (position, width) = word_card_geometry(viewport, dvec2(28.0, 55.0), 116.0);
+        let anchor = WordCardAnchor::from_point(dvec2(28.0, 55.0), 0.0);
+        let (position, width) = word_card_geometry(viewport, anchor, 116.0);
         assert_eq!(width, 304.0);
-        assert_eq!(position, dvec2(28.0, 73.0));
+        assert_eq!(position, dvec2(28.0, 70.0));
     }
 
     #[test]
-    fn word_card_flips_above_the_last_line() {
+    fn word_card_flips_above_the_last_line_and_clears_gloss() {
         let viewport = Rect {
             pos: dvec2(0.0, 0.0),
             size: dvec2(800.0, 700.0),
         };
-        let (position, _) = word_card_geometry(viewport, dvec2(400.0, 650.0), 320.0);
-        assert_eq!(position.y, 312.0);
+        // Word at y=650..670 with gloss above it at y=635..650.
+        let anchor = WordCardAnchor {
+            x: 400.0,
+            top: 635.0,
+            bottom: 670.0,
+        };
+        let (position, width) = word_card_geometry(viewport, anchor, 320.0);
+        assert_eq!(position.y, 300.0);
+        let (arrow_x, show_top, show_bottom) =
+            word_card_arrow_layout(position, width, 320.0, anchor);
+        assert_eq!(arrow_x, 388.0);
+        assert!(!show_top && show_bottom);
+        // Bottom arrow tip (position.y + height + 11) stays strictly above the gloss top.
+        assert!(position.y + 320.0 + 11.0 < anchor.top);
+    }
+
+    #[test]
+    fn word_card_hides_arrow_when_short_viewport_forces_overlap() {
+        let viewport = Rect {
+            pos: dvec2(0.0, 0.0),
+            size: dvec2(800.0, 300.0),
+        };
+        let anchor = WordCardAnchor {
+            x: 400.0,
+            top: 130.0,
+            bottom: 165.0,
+        };
+        let height = word_card_height(viewport);
+        let (position, width) = word_card_geometry(viewport, anchor, height);
+        let (_, show_top, show_bottom) = word_card_arrow_layout(position, width, height, anchor);
+        assert!(!show_top && !show_bottom);
     }
 
     #[test]
@@ -1266,6 +1359,21 @@ mod selection_popup_tests {
             .unwrap();
         assert!(actions_block.contains("flow: Right"));
         assert!(!actions_block.contains("wrap: true"));
+
+        // Structural guard: card_body defines a compact, capped scrollbar and
+        // reader_scene_paint keeps its colors synced with the selected reading theme.
+        let body_block = reader_ui
+            .split("card_body := ScrollYView{")
+            .nth(1)
+            .unwrap()
+            .split("card_gloss :=")
+            .next()
+            .unwrap();
+        assert!(body_block.contains("scroll_bar_y"));
+        assert!(body_block.contains("max_len"));
+        let scene_paint = include_str!("controllers/reader_scene_paint.rs");
+        assert!(scene_paint.contains("apply_scroll_view_bar_palette"));
+        assert!(scene_paint.contains("ids!(card_body)"));
     }
 
     #[test]
@@ -1359,7 +1467,8 @@ mod selection_popup_tests {
                 safe,
             );
             let height = word_card_height(viewport);
-            for anchor in [dvec2(0.0, 0.0), size * 0.5, size] {
+            for point in [dvec2(0.0, 0.0), size * 0.5, size] {
+                let anchor = WordCardAnchor::from_point(point, 10.0);
                 let (pos, width) = word_card_geometry(viewport, anchor, height);
                 assert!(pos.x >= safe.left && pos.y >= safe.top);
                 assert!(pos.x + width <= size.x - safe.right);

@@ -89,7 +89,7 @@ pub(in crate::app) struct ReaderOverlayState {
     pub(in crate::app) selection_ai_draft: String,
     pub(in crate::app) selection_ai_focus_pending: bool,
     /// 生词释义卡片由阅读器覆盖层定位，避免参与纵向正文布局。
-    pub(in crate::app) word_card_anchor: Option<DVec2>,
+    pub(in crate::app) word_card_anchor: Option<WordCardAnchor>,
     pub(in crate::app) word_card_context: String,
     pub(in crate::app) word_card_more_open: bool,
     pub(in crate::app) pending_word_card_layout: bool,

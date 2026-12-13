@@ -43,6 +43,84 @@ pub fn apply_widget_paint(
     });
 }
 
+fn set_path_preserving_proto(
+    vm: &mut ScriptVm,
+    root: ScriptObject,
+    source: ScriptObject,
+    path: &[LiveId],
+    value: ScriptValue,
+) {
+    let Some((&last, parents)) = path.split_last() else {
+        return;
+    };
+    let mut parent = root;
+    let mut proto_parent = source;
+    for &key in parents {
+        let proto_child = if proto_parent != ScriptObject::ZERO {
+            vm.bx
+                .heap
+                .value(proto_parent, key.into(), NoTrap)
+                .as_object()
+                .unwrap_or(ScriptObject::ZERO)
+        } else {
+            ScriptObject::ZERO
+        };
+        let existing = vm.bx.heap.value(parent, key.into(), NoTrap);
+        parent = if let Some(child) = existing.as_object() {
+            child
+        } else {
+            let child = if proto_child != ScriptObject::ZERO {
+                vm.bx.heap.new_with_proto(proto_child.into())
+            } else {
+                vm.bx.heap.new_object()
+            };
+            vm.bx.heap.set_value_def(parent, key.into(), child.into());
+            child
+        };
+        proto_parent = proto_child;
+    }
+    vm.bx.heap.set_value_def(parent, last.into(), value);
+}
+
+/// Updates a `ScrollYView`'s vertical scrollbar handle colors at runtime.
+/// `View::on_after_apply` only forwards `scroll_bars` updates to `scroll_bars_obj`
+/// when `apply.is_reload()` is true; cloning each level from `widget.script_source()`
+/// preserves the scrollbar's shader/layout prototype chain while `Apply::ScriptReapply`
+/// leaves `View`'s children untouched.
+pub fn apply_scroll_view_bar_palette(
+    cx: &mut Cx,
+    mut widget: WidgetRef,
+    color: Vec4f,
+    color_hover: Vec4f,
+    color_drag: Vec4f,
+) {
+    if widget.is_empty() {
+        return;
+    }
+    let source = widget.script_source();
+    if source == ScriptObject::ZERO {
+        return;
+    }
+    cx.with_vm(|vm| {
+        let root = vm.bx.heap.new_object();
+        for (path, c) in [
+            (ids!(scroll_bars.scroll_bar_y.draw_bg.color), color),
+            (
+                ids!(scroll_bars.scroll_bar_y.draw_bg.color_hover),
+                color_hover,
+            ),
+            (
+                ids!(scroll_bars.scroll_bar_y.draw_bg.color_drag),
+                color_drag,
+            ),
+        ] {
+            let value = c.script_to_value(vm);
+            set_path_preserving_proto(vm, root, source, path, value);
+        }
+        widget.script_apply(vm, &Apply::ScriptReapply, &mut Scope::empty(), root.into());
+    });
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
