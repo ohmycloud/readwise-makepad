@@ -79,6 +79,7 @@ fn extract_collection_face(bytes: &[u8], index: u32) -> Option<Vec<u8>> {
 }
 
 /// Reads the OpenType PostScript name (nameID = 6) of a face inside an sfnt or TTC.
+#[cfg(any(target_os = "ios", test))]
 fn font_face_postscript_name(bytes: &[u8], face_start: usize) -> Option<String> {
     let tables = u16_be(bytes, face_start + 4)?;
     let mut name_offset = None;
@@ -121,6 +122,7 @@ fn font_face_postscript_name(bytes: &[u8], face_start: usize) -> Option<String> 
 }
 
 /// Finds the TTC face index matching a PostScript name (case-insensitive).
+#[cfg(any(target_os = "ios", test))]
 fn find_ttc_face_index(path: &Path, postscript_names: &[&str]) -> Option<u32> {
     let bytes = fs::read(path).ok()?;
     if bytes.get(..4) != Some(b"ttcf") {

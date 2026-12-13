@@ -1,6 +1,7 @@
 //! Selection popovers deliberately keep their warm, dark ink in every reader theme.
 use makepad_widgets::*;
 
+#[cfg(test)]
 pub fn question_prompt(selected: &str, question: &str, english: bool) -> Option<String> {
     question_prompt_with_context(selected, question, None, None, english)
 }
