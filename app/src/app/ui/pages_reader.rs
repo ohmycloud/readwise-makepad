@@ -407,10 +407,10 @@ script_mod! {
                             width: Fill height: Fit flow: Down spacing: 4
                             selection_actions := View{
                                 width: Fill height: Fit
-                                flow: Flow.Right{wrap: true} spacing: 2
-                                align: Align{y: 0.5}
+                                flow: Right spacing: 2
+                                align: Align{x: 0.5 y: 0.5}
                                 ask_ai_sel_btn := mod.widgets.SelectionAction{text: "问 AI"}
-                                SolidView{width: 1 height: 20 margin: Inset{left: 4 right: 4} draw_bg.color: #xe5ddd0}
+                                selection_actions_divider := SolidView{width: 1 height: 20 margin: Inset{left: 4 right: 4} draw_bg.color: #xe5ddd0}
                                 explain_sel_btn := mod.widgets.SelectionAction{
                                     text: "解释"
                                     draw_icon.svg: crate_resource("self:resources/icons/selection_explain.svg")

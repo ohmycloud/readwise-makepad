@@ -334,15 +334,92 @@ impl App {
         if viewport.size.x <= 0.0 || viewport.size.y <= 0.0 {
             return false;
         }
+        let is_english = app_language() == AppLanguage::English;
         let max_width = if self.overlays.selection_ai_open {
             SELECTION_POPUP_MAX_WIDTH
-        } else if app_language() == AppLanguage::English {
+        } else if is_english {
             500.0
         } else {
             460.0
         };
         let popup = self.ui.view(cx, ids!(selection_popup));
         self.sync_selection_popup(cx);
+        let (_, preview_width) = selection_popup_geometry(
+            viewport,
+            anchor,
+            SELECTION_POPUP_ESTIMATED_HEIGHT,
+            max_width,
+        );
+        let action_style = selection_action_style(preview_width, is_english);
+        let popup_pad = action_style.popup_pad;
+        let style_key = (preview_width.to_bits(), is_english);
+        if self.overlays.selection_action_style_key != Some(style_key) {
+            if let Some(mut actions_row) = self.ui.view(cx, ids!(selection_actions)).borrow_mut() {
+                actions_row.layout.spacing = action_style.row_spacing;
+            }
+            if let Some(mut divider) = self
+                .ui
+                .view(cx, ids!(selection_actions_divider))
+                .borrow_mut()
+            {
+                divider.walk.margin = Inset {
+                    left: action_style.divider_margin_x,
+                    right: action_style.divider_margin_x,
+                    top: 0.0,
+                    bottom: 0.0,
+                };
+            }
+            let text_padding = Inset {
+                left: action_style.text_pad_x,
+                right: action_style.text_pad_x,
+                top: 4.0,
+                bottom: 4.0,
+            };
+            let text_icon_walk = Walk {
+                width: Size::Fixed(action_style.text_icon_size),
+                height: Size::Fixed(action_style.text_icon_size),
+                ..Walk::default()
+            };
+            let mut ask_ai = self.ui.widget(cx, ids!(ask_ai_sel_btn));
+            script_apply_eval!(cx, ask_ai, {
+                height: #(action_style.button_height)
+                padding: #(text_padding)
+                draw_text +: { text_style +: { font_size: #(action_style.font_size) } }
+            });
+            for id in [id!(explain_sel_btn), id!(define_sel_btn)] {
+                let mut button = self.ui.widget(cx, &[id]);
+                script_apply_eval!(cx, button, {
+                    height: #(action_style.button_height)
+                    padding: #(text_padding)
+                    spacing: #(action_style.text_spacing)
+                    icon_walk: #(text_icon_walk)
+                    draw_text +: { text_style +: { font_size: #(action_style.font_size) } }
+                });
+            }
+            let action_icon_walk = Walk {
+                width: Size::Fixed(action_style.action_icon_size),
+                height: Size::Fixed(action_style.action_icon_size),
+                ..Walk::default()
+            };
+            let zero_padding = Inset::default();
+            for id in [id!(more_sel_btn), id!(hl_btn), id!(note_from_sel_btn)] {
+                let mut button = self.ui.widget(cx, &[id]);
+                script_apply_eval!(cx, button, {
+                    width: #(action_style.icon_btn_w)
+                    height: #(action_style.button_height)
+                    padding: #(zero_padding)
+                    icon_walk: #(action_icon_walk)
+                });
+            }
+            for id in [id!(sel_yellow), id!(sel_green), id!(sel_blue), id!(sel_pink)] {
+                let mut swatch = self.ui.widget(cx, &[id]);
+                script_apply_eval!(cx, swatch, {
+                    width: #(action_style.swatch_size)
+                    height: #(action_style.swatch_size)
+                });
+            }
+            self.overlays.selection_action_style_key = Some(style_key);
+        }
         let measured_height = self
             .ui
             .widget(cx, ids!(selection_content))
@@ -350,20 +427,26 @@ impl App {
             .rect(cx)
             .size
             .y
-            + 12.0;
+            + popup_pad * 2.0;
         let popup_height = selection_popup_height(
             viewport,
-            if use_measured_height && measured_height > 12.0 {
+            if use_measured_height && measured_height > popup_pad * 2.0 {
                 measured_height
             } else if self.overlays.selection_ai_open {
                 96.0
             } else {
-                SELECTION_POPUP_ESTIMATED_HEIGHT
+                action_style.button_height + popup_pad * 2.0
             },
         );
         let (position, width) = selection_popup_geometry(viewport, anchor, popup_height, max_width);
         let Some(mut inner) = popup.borrow_mut() else {
             return false;
+        };
+        inner.layout.padding = Inset {
+            left: popup_pad,
+            right: popup_pad,
+            top: popup_pad,
+            bottom: popup_pad,
         };
         let old_position = inner.walk.abs_pos;
         let old_width = match inner.walk.width {

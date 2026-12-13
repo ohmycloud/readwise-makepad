@@ -394,6 +394,7 @@ impl App {
         self.customise.preview_font_applied = None;
         self.reader.arrow_caption_layout = None;
         self.overlays.word_card_action_style_key = None;
+        self.overlays.selection_action_style_key = None;
         self.activate_page(cx, self.nav.active_page);
         self.customise.pending_preview_after_draw = self.customise.draft.is_some();
         self.nav.responsive_layout_initialized = false;

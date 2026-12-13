@@ -44,13 +44,6 @@ script_mod! {
                 labels: ["A1-入门", "A2-初级", "B1-中级", "B2-中高级", "C1-高级", "C2-精通", "C3-自定义"]
             }
         }
-        english_level_hint := Label{
-            width: Fill height: Fit
-            flow: Flow.Right{wrap: true}
-            text: "水平越高，注音越少；C3 仅注音有道导入词。已认识词不注音。"
-            draw_text.color: theme.color_label_inner_inactive
-            draw_text.text_style.font_size: 9
-        }
     }
     theme_row := View{
         width: Fill height: Fit

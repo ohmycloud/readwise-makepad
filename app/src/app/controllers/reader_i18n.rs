@@ -313,7 +313,6 @@ impl ReaderControls<'_> {
         self.ui
             .drop_down(cx, ids!(english_level_choice))
             .set_labels(cx, english_level_labels(language));
-        set_text!(english_level_hint, "english_level_hint");
         set_text!(theme_label, "appearance_theme");
         set_text!(theme_dark, "dark");
         set_text!(theme_light, "light");

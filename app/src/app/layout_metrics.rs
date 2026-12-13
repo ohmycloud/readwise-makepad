@@ -293,6 +293,158 @@ pub(in crate::app) const SELECTION_POPUP_SIDE_INSET: f64 = 12.0;
 pub(in crate::app) const SELECTION_POPUP_GAP: f64 = 10.0;
 pub(in crate::app) const SELECTION_POPUP_ESTIMATED_HEIGHT: f64 = 44.0;
 
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub(in crate::app) struct SelectionActionStyle {
+    pub(in crate::app) popup_pad: f64,
+    pub(in crate::app) row_spacing: f64,
+    pub(in crate::app) divider_margin_x: f64,
+    pub(in crate::app) button_height: f64,
+    pub(in crate::app) text_pad_x: f64,
+    pub(in crate::app) text_spacing: f64,
+    pub(in crate::app) text_icon_size: f64,
+    pub(in crate::app) font_size: f32,
+    pub(in crate::app) icon_btn_w: f64,
+    pub(in crate::app) action_icon_size: f64,
+    pub(in crate::app) swatch_size: f64,
+}
+
+/// Keeps all selection toolbar actions (`Ask AI | Explain Define ... Marker 4×Swatches Note`)
+/// on a single horizontal row across phone and desktop widths without wrapping.
+pub(in crate::app) fn selection_action_style(
+    popup_width: f64,
+    english: bool,
+) -> SelectionActionStyle {
+    if english {
+        if popup_width >= 485.0 {
+            SelectionActionStyle {
+                popup_pad: 6.0,
+                row_spacing: 2.0,
+                divider_margin_x: 4.0,
+                button_height: 32.0,
+                text_pad_x: 6.5,
+                text_spacing: 3.5,
+                text_icon_size: 15.0,
+                font_size: 10.5,
+                icon_btn_w: 30.0,
+                action_icon_size: 15.0,
+                swatch_size: 30.0,
+            }
+        } else if popup_width >= 385.0 {
+            SelectionActionStyle {
+                popup_pad: 5.0,
+                row_spacing: 1.0,
+                divider_margin_x: 2.0,
+                button_height: 30.0,
+                text_pad_x: 4.5,
+                text_spacing: 2.0,
+                text_icon_size: 11.0,
+                font_size: 9.0,
+                icon_btn_w: 24.0,
+                action_icon_size: 13.0,
+                swatch_size: 23.0,
+            }
+        } else if popup_width >= 330.0 {
+            SelectionActionStyle {
+                popup_pad: 4.0,
+                row_spacing: 1.0,
+                divider_margin_x: 1.5,
+                button_height: 29.0,
+                text_pad_x: 4.0,
+                text_spacing: 0.0,
+                text_icon_size: 0.0,
+                font_size: 8.5,
+                icon_btn_w: 23.0,
+                action_icon_size: 12.5,
+                swatch_size: 22.0,
+            }
+        } else {
+            SelectionActionStyle {
+                popup_pad: 4.0,
+                row_spacing: 0.5,
+                divider_margin_x: 1.0,
+                button_height: 28.0,
+                text_pad_x: 3.0,
+                text_spacing: 0.0,
+                text_icon_size: 0.0,
+                font_size: 7.5,
+                icon_btn_w: 21.0,
+                action_icon_size: 11.5,
+                swatch_size: 20.0,
+            }
+        }
+    } else if popup_width >= 445.0 {
+        SelectionActionStyle {
+            popup_pad: 6.0,
+            row_spacing: 2.0,
+            divider_margin_x: 4.0,
+            button_height: 32.0,
+            text_pad_x: 8.0,
+            text_spacing: 5.0,
+            text_icon_size: 16.0,
+            font_size: 11.0,
+            icon_btn_w: 30.0,
+            action_icon_size: 16.0,
+            swatch_size: 30.0,
+        }
+    } else if popup_width >= 385.0 {
+        SelectionActionStyle {
+            popup_pad: 5.0,
+            row_spacing: 1.5,
+            divider_margin_x: 3.0,
+            button_height: 30.0,
+            text_pad_x: 6.0,
+            text_spacing: 3.0,
+            text_icon_size: 13.0,
+            font_size: 10.0,
+            icon_btn_w: 27.0,
+            action_icon_size: 14.0,
+            swatch_size: 26.0,
+        }
+    } else if popup_width >= 345.0 {
+        SelectionActionStyle {
+            popup_pad: 4.0,
+            row_spacing: 1.0,
+            divider_margin_x: 2.0,
+            button_height: 29.0,
+            text_pad_x: 5.0,
+            text_spacing: 2.5,
+            text_icon_size: 12.0,
+            font_size: 9.5,
+            icon_btn_w: 24.0,
+            action_icon_size: 13.0,
+            swatch_size: 23.0,
+        }
+    } else if popup_width >= 325.0 {
+        SelectionActionStyle {
+            popup_pad: 4.0,
+            row_spacing: 1.0,
+            divider_margin_x: 1.5,
+            button_height: 28.0,
+            text_pad_x: 4.0,
+            text_spacing: 2.0,
+            text_icon_size: 11.0,
+            font_size: 9.0,
+            icon_btn_w: 23.0,
+            action_icon_size: 12.5,
+            swatch_size: 22.0,
+        }
+    } else {
+        SelectionActionStyle {
+            popup_pad: 4.0,
+            row_spacing: 0.5,
+            divider_margin_x: 1.5,
+            button_height: 28.0,
+            text_pad_x: 4.0,
+            text_spacing: 0.0,
+            text_icon_size: 0.0,
+            font_size: 9.0,
+            icon_btn_w: 22.0,
+            action_icon_size: 12.0,
+            swatch_size: 21.0,
+        }
+    }
+}
+
 pub(in crate::app) fn selection_popup_height(viewport: Rect, content_height: f64) -> f64 {
     content_height
         .max(1.0)
@@ -1435,18 +1587,60 @@ mod selection_popup_tests {
             );
         }
 
+        // Structural guard: selection_actions stays single-row (`flow: Right`), never `wrap: true`,
+        // and all 10 actions + divider fit inside the popup across mobile and desktop widths.
+        let reader_ui = include_str!("ui/pages_reader.rs");
+        let sel_actions_block = reader_ui
+            .split("selection_actions := View{")
+            .nth(1)
+            .unwrap()
+            .split("ask_ai_sel_btn :=")
+            .next()
+            .unwrap();
+        assert!(sel_actions_block.contains("flow: Right"));
+        assert!(!sel_actions_block.contains("wrap: true"));
+        for screen_w in [320.0, 360.0, 375.0, 390.0, 430.0, 1280.0] {
+            let viewport = Rect {
+                pos: dvec2(0.0, 0.0),
+                size: dvec2(screen_w, 800.0),
+            };
+            for english in [false, true] {
+                let max_w = if english { 500.0 } else { 460.0 };
+                let (_, popup_w) =
+                    selection_popup_geometry(viewport, dvec2(screen_w * 0.5, 400.0), 44.0, max_w);
+                let style = selection_action_style(popup_w, english);
+                let inner_w = popup_w - style.popup_pad * 2.0;
+                let text_w = if english {
+                    // "Ask AI"(6) + "Explain"(7) + "Define"(6) = 19 ASCII chars
+                    19.0 * (style.font_size as f64) * 0.78
+                } else {
+                    // "问"(1) + "解释"(2) + "释义"(2) = 5 CJK chars, " AI"(3) = 3 ASCII chars
+                    5.0 * (style.font_size as f64) * 1.45 + 3.0 * (style.font_size as f64) * 0.78
+                };
+                let text_icons_w = if style.text_icon_size > 0.0 {
+                    2.0 * (style.text_icon_size + style.text_spacing)
+                } else {
+                    0.0
+                };
+                let row_w = text_w
+                    + text_icons_w
+                    + 3.0 * (style.text_pad_x * 2.0)
+                    + (1.0 + style.divider_margin_x * 2.0)
+                    + 3.0 * style.icon_btn_w
+                    + 4.0 * style.swatch_size
+                    + 10.0 * style.row_spacing;
+                assert!(
+                    row_w <= inner_w,
+                    "screen={screen_w} english={english} popup_w={popup_w} row_w={row_w:.1} > inner_w={inner_w:.1}"
+                );
+            }
+        }
+
         // Structural guards in page_settings.rs
         let settings_ui = include_str!("ui/page_settings.rs");
         assert!(settings_ui.contains("reader_background_options := View{"));
         assert!(settings_ui.contains("reader_turn_mode_options := View{"));
-        let hint_block = settings_ui
-            .split("english_level_hint := Label{")
-            .nth(1)
-            .unwrap()
-            .split('}')
-            .next()
-            .unwrap();
-        assert!(hint_block.contains("wrap: true"));
+        assert!(!settings_ui.contains("english_level_hint"));
     }
 
     #[test]

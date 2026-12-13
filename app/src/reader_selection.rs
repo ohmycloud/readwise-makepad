@@ -147,12 +147,15 @@ script_mod! {
             border_size: 0.0
             pixel: fn() {
                 let center = self.rect_size * 0.5
+                let half = min(center.x, center.y)
+                let ring_r = min(13.0, max(half - 1.5, 4.0))
+                let dot_r = min(9.0, max(half - 4.5, 3.0))
                 let sdf = Sdf2d.viewport(self.pos * self.rect_size)
                 if self.border_size > 0.0 {
-                    sdf.circle(center.x, center.y, 13.0)
+                    sdf.circle(center.x, center.y, ring_r)
                     sdf.stroke(self.border_color, 1.0)
                 }
-                sdf.circle(center.x, center.y, 9.0 - self.down)
+                sdf.circle(center.x, center.y, dot_r - self.down * 0.8)
                 sdf.fill(self.color)
                 return sdf.result
             }

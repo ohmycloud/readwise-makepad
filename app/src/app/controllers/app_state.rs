@@ -88,6 +88,8 @@ pub(in crate::app) struct ReaderOverlayState {
     pub(in crate::app) selection_highlight_pending: bool,
     pub(in crate::app) selection_ai_draft: String,
     pub(in crate::app) selection_ai_focus_pending: bool,
+    /// 缓存最近一次已应用到划词工具条的 (width_bits, is_english)，减少重复 script_apply_eval。
+    pub(in crate::app) selection_action_style_key: Option<(u64, bool)>,
     /// 生词释义卡片由阅读器覆盖层定位，避免参与纵向正文布局。
     pub(in crate::app) word_card_anchor: Option<WordCardAnchor>,
     pub(in crate::app) word_card_context: String,
