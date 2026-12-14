@@ -1,16 +1,22 @@
 # GitHub Release 发布
 
-工作流 `.github/workflows/release.yml` 在推送 `v<版本>` 标签时，在各平台原生 runner 构建全部产物；全部成功后创建 **draft Release**，附带 SHA256SUMS.txt。手动运行只生成 Actions artifacts，便于先验证。标签版本必须与 `app/Cargo.toml` 一致。
+工作流 `.github/workflows/release.yml` 在推送 `v<版本>` 标签时，在各平台原生 runner 构建全部安装包，校验全部产物齐全后生成 `SHA256SUMS.txt` 与自更新清单 `latest.json`，并自动发布 GitHub Release（含 `-` 后缀如 `v0.2.0-beta.1` 自动标记为 Pre-release）。手动运行（`workflow_dispatch`）默认只生成 Actions artifacts 及 `release-metadata` 供先期验证，也可选勾选 `publish` 直接发布（可选 `draft`）。标签版本必须与 `app/Cargo.toml` 一致。
 
-| 平台 | 产物 | 架构 |
-| --- | --- | --- |
-| Windows | ZIP，内含 EXE | x64 |
-| Linux | tar.gz，内含用户级安装器 | x86_64 |
-| macOS | ZIP，内含 APP | arm64 / x86_64 |
-| Android | APK | arm64 |
-| iOS | 未签名真机 IPA | arm64 |
+自更新清单固定地址（非草稿、非 Pre-release 发布后生效）：
 
-首次使用：提交发布相关改动，推送到 GitHub，先在 Actions → Release → Run workflow 验证；然后创建并推送与 Cargo 版本一致的标签，例如 `git tag v0.1.0`、`git push origin v0.1.0`。检查草稿附件及安装结果后发布草稿。
+```text
+https://github.com/<owner>/<repo>/releases/latest/download/latest.json
+```
+
+| 平台 | 清单键 | 产物 | 架构 |
+| --- | --- | --- | --- |
+| Windows | `windows-x64` | `ReadWise-windows-x64-<版本>.zip`（内含 EXE） | x64 |
+| Linux | `linux-x86_64` | `ReadWise-linux-x86_64-<版本>.tar.gz`（内含用户级安装器） | x86_64 |
+| macOS | `macos-arm64` / `macos-x86_64` | `ReadWise-macOS-<arch>-<版本>.zip`（内含 APP） | arm64 / x86_64 |
+| Android | `android-aarch64` | `ReadWise-android-aarch64-<版本>.apk` | arm64 |
+| iOS | `ios-arm64` | `ReadWise-iOS-arm64-<版本>-unsigned.ipa`（或 `-signed.ipa`） | arm64 |
+
+首次使用：提交发布相关改动，推送到 GitHub，先在 Actions → Release → Run workflow（不勾选 `publish`）验证全部 6 平台产物与 `release-metadata` 中的 `latest.json`；验证通过后创建并推送与 Cargo 版本一致的标签，例如 `git tag v0.1.0`、`git push origin v0.1.0`，工作流会自动发布正式 Release 并更新 `/releases/latest/download/latest.json`。重复触发同一标签工作流时会自动覆盖更新附件。
 
 构建工具从 Cargo.lock 提取 Makepad 提交，避免安装漂移的 dev 分支。`python3 scripts/install_release_tools.py` 会在 target/release-tools 内安装匹配的工具，并增加 `apple ios build-device` 命令：上游 `build` 只构建模拟器，此命令仅切换到真机 target，保留原有资源、图标和 plist 打包。Python 需要 3.11+。
 
