@@ -205,8 +205,9 @@ fn run_linux_picker(title: &str) -> DesktopImportAction {
         Err(_) => {}
     }
 
-    let start_dir = dirs::home_dir()
-        .map(|p| p.to_string_lossy().into_owned())
+    let start_dir = std::env::var("HOME")
+        .ok()
+        .filter(|value| !value.is_empty())
         .unwrap_or_else(|| ".".to_string());
     let kdialog = Command::new("kdialog")
         .args([
