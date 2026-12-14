@@ -32,13 +32,13 @@ jobs:
           - platform: linux-x86_64
             runner: ubuntu-22.04
           - platform: macos-arm64
-            runner: macos-14
+            runner: macos-15
           - platform: macos-x86_64
             runner: macos-15-intel
           - platform: android-aarch64
-            runner: ubuntu-22.04
+            runner: ubuntu-24.04
           - platform: ios-arm64
-            runner: macos-14
+            runner: macos-15
     runs-on: ${{ matrix.runner }}
     defaults:
       run:
@@ -68,19 +68,28 @@ jobs:
           print(f"Validated app/Cargo.toml version: {version}")
           PY
 
-      - name: Install Linux dependencies
-        if: runner.os == 'Linux'
+      - name: Install Linux desktop dependencies
+        if: matrix.platform == 'linux-x86_64'
         run: |
           sudo apt-get update
           sudo apt-get install -y \
             build-essential cmake clang pkg-config libssl-dev \
             libx11-dev libxcursor-dev libxrandr-dev libxi-dev \
-            libgl1-mesa-dev libasound2-dev libpulse-dev libudev-dev \
-            libharfbuzz-bin
+            libwayland-dev libxkbcommon-dev libgl1-mesa-dev libegl1-mesa-dev libdrm-dev \
+            libasound2-dev libpulse-dev libudev-dev
 
-      - name: Install font subsetting tool
-        if: matrix.platform == 'android-aarch64' || matrix.platform == 'ios-arm64'
-        run: python -m pip install --disable-pip-version-check fonttools
+      - name: Install Android build & font subsetting dependencies
+        if: matrix.platform == 'android-aarch64'
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y build-essential cmake clang pkg-config libssl-dev libharfbuzz-bin
+          command -v hb-subset
+
+      - name: Install iOS font subsetting dependency
+        if: matrix.platform == 'ios-arm64'
+        run: |
+          HOMEBREW_NO_AUTO_UPDATE=1 brew install harfbuzz
+          command -v hb-subset
 
       - name: Cache Cargo registry and git database
         uses: actions/cache@v4

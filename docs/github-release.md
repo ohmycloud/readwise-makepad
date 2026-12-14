@@ -28,4 +28,4 @@ https://github.com/<owner>/<repo>/releases/latest/download/latest.json
 
 本机只能直接验收 macOS、Android 和 iOS 构建；Windows、Linux 与 Intel Mac 需对应 runner 实际构建并验收。Actions 成功不代表已完成各系统的安装和交互验收。
 
-Mac 架构使用 GitHub 官方列出的 `macos-14`（arm64）和 `macos-15-intel`（Intel），见 [GitHub runner 参考](https://docs.github.com/en/actions/reference/runners/github-hosted-runners)。
+Mac 架构使用 GitHub 官方列出的 `macos-15`（arm64）和 `macos-15-intel`（Intel），见 [GitHub runner 参考](https://docs.github.com/en/actions/reference/runners/github-hosted-runners)。
