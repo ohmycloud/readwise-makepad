@@ -220,8 +220,8 @@ impl ReaderControls<'_> {
         set_text!(add_vocab_btn, "add_vocabulary");
         set_text!(know_btn, "mark_known");
         set_text!(card_dictionary_btn, "view_dictionary");
-        set_text!(card_more_btn, "word_more");
         set_text!(card_copy_btn, "copy_word");
+        set_text!(card_copied_btn, "copy_word");
         set_text!(card_context_title, "book_context");
         set_text!(reader_mode_original, "reader_mode_original");
         set_text!(reader_mode_quiet, "reader_mode_quiet");

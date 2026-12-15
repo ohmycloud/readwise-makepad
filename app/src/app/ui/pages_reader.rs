@@ -702,16 +702,15 @@ script_mod! {
                                 text: "在词典中查看"
                                 draw_icon.svg: crate_resource("self:resources/icons/reader_search.svg")
                             }
-                            card_more_btn := WordCardAction{
-                                text: "更多"
-                                draw_icon.svg: crate_resource("self:resources/icons/word_more.svg")
+                            card_copy_btn := WordCardAction{
+                                text: "复制单词"
+                                draw_icon.svg: crate_resource("self:resources/icons/selection_quote.svg")
                             }
-                        }
-                        card_more_menu := View{
-                            visible: false
-                            width: Fill height: Fit
-                            flow: Flow.Right{wrap: true} spacing: 6
-                            card_copy_btn := WordCardAction{text: "复制单词"}
+                            card_copied_btn := WordCardAction{
+                                visible: false
+                                text: "复制单词"
+                                draw_icon.svg: crate_resource("self:resources/icons/word_copied.svg")
+                            }
                         }
                         card_hint := Label{
                             visible: false

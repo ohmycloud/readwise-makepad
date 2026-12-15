@@ -60,7 +60,7 @@ impl App {
         active_uid: Option<WidgetUid>,
     ) {
         self.overlays.word_card_context = context;
-        self.overlays.word_card_more_open = false;
+        self.overlays.word_card_copied = false;
         self.overlays.card = Some((word, lemma, gloss));
         self.overlays.word_card_anchor = Some(anchor);
         *crate::ruby_word::ACTIVE_WORD.write().unwrap() = active_uid;
@@ -105,8 +105,11 @@ impl App {
             .widget(cx, ids!(card_context_group))
             .set_visible(cx, !self.overlays.word_card_context.is_empty());
         self.ui
-            .widget(cx, ids!(card_more_menu))
-            .set_visible(cx, self.overlays.word_card_more_open);
+            .widget(cx, ids!(card_copy_btn))
+            .set_visible(cx, !self.overlays.word_card_copied);
+        self.ui
+            .widget(cx, ids!(card_copied_btn))
+            .set_visible(cx, self.overlays.word_card_copied);
         self.ui.widget(cx, ids!(word_card)).set_visible(cx, true);
         let size = (READER_FONT_SIZE
             .read()
@@ -191,7 +194,6 @@ impl App {
             &meanings,
             phonetic_visible,
             &self.overlays.word_card_context,
-            self.overlays.word_card_more_open,
             hint_visible,
             body_font_size,
             action_style,
@@ -241,9 +243,9 @@ impl App {
             for id in [
                 id!(add_vocab_btn),
                 id!(card_dictionary_btn),
-                id!(card_more_btn),
-                id!(know_btn),
                 id!(card_copy_btn),
+                id!(card_copied_btn),
+                id!(know_btn),
             ] {
                 let mut button = self.ui.widget(cx, &[id]);
                 script_apply_eval!(cx, button, {
@@ -315,7 +317,7 @@ impl App {
         self.overlays.word_card_anchor = None;
         self.overlays.pending_word_card_layout = false;
         self.overlays.word_card_context.clear();
-        self.overlays.word_card_more_open = false;
+        self.overlays.word_card_copied = false;
         *crate::ruby_word::ACTIVE_WORD.write().unwrap() = None;
         self.ui.widget(cx, ids!(chapter_list)).redraw(cx);
         for id in [
@@ -670,22 +672,16 @@ impl App {
                 );
             }
         }
-        if controls.button(cx, ids!(card_more_btn)).clicked(actions) {
-            self.overlays.word_card_more_open = !self.overlays.word_card_more_open;
-            controls
-                .widget(cx, ids!(card_more_menu))
-                .set_visible(cx, self.overlays.word_card_more_open);
-            self.position_word_card(cx);
-            controls.widget(cx, ids!(word_card_layer)).redraw(cx);
-        }
-        if controls.button(cx, ids!(card_copy_btn)).clicked(actions) {
+        if controls.button(cx, ids!(card_copy_btn)).clicked(actions)
+            || controls.button(cx, ids!(card_copied_btn)).clicked(actions)
+        {
             if let Some((word, _, _)) = &self.overlays.card {
                 cx.copy_to_clipboard(word);
+                self.overlays.word_card_copied = true;
+                controls.widget(cx, ids!(card_copy_btn)).set_visible(cx, false);
                 controls
-                    .label(cx, ids!(card_hint))
-                    .set_text(cx, localized("已复制", "Copied"));
-                controls.widget(cx, ids!(card_hint)).set_visible(cx, true);
-                self.position_word_card(cx);
+                    .widget(cx, ids!(card_copied_btn))
+                    .set_visible(cx, true);
                 controls.widget(cx, ids!(word_card_layer)).redraw(cx);
             }
         }

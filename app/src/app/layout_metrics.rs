@@ -526,36 +526,47 @@ pub(in crate::app) fn word_card_action_style(
     if english {
         if card_width >= 460.0 {
             WordCardActionStyle {
-                foot_pad_x: 12.0,
+                foot_pad_x: 10.0,
                 foot_pad_y: 8.0,
-                row_spacing: 5.0,
+                row_spacing: 4.0,
                 button_height: 30.0,
-                button_pad_x: 7.0,
-                button_spacing: 3.0,
-                icon_size: 12.0,
-                font_size: 9.5,
+                button_pad_x: 6.0,
+                button_spacing: 2.5,
+                icon_size: 11.0,
+                font_size: 9.0,
             }
         } else if card_width >= 355.0 {
             WordCardActionStyle {
-                foot_pad_x: 6.0,
+                foot_pad_x: 5.0,
                 foot_pad_y: 7.0,
-                row_spacing: 4.0,
+                row_spacing: 3.0,
                 button_height: 28.0,
-                button_pad_x: 4.5,
+                button_pad_x: 3.5,
                 button_spacing: 0.0,
                 icon_size: 0.0,
-                font_size: 8.5,
+                font_size: 8.0,
             }
-        } else {
+        } else if card_width >= 336.0 {
             WordCardActionStyle {
-                foot_pad_x: 5.0,
+                foot_pad_x: 4.0,
                 foot_pad_y: 6.0,
-                row_spacing: 2.0,
-                button_height: 27.0,
+                row_spacing: 2.5,
+                button_height: 28.0,
                 button_pad_x: 3.0,
                 button_spacing: 0.0,
                 icon_size: 0.0,
                 font_size: 7.5,
+            }
+        } else {
+            WordCardActionStyle {
+                foot_pad_x: 4.0,
+                foot_pad_y: 6.0,
+                row_spacing: 2.0,
+                button_height: 27.0,
+                button_pad_x: 2.5,
+                button_spacing: 0.0,
+                icon_size: 0.0,
+                font_size: 7.0,
             }
         }
     } else if card_width >= 450.0 {
@@ -564,8 +575,8 @@ pub(in crate::app) fn word_card_action_style(
             foot_pad_y: 8.0,
             row_spacing: 6.0,
             button_height: 30.0,
-            button_pad_x: 9.0,
-            button_spacing: 5.0,
+            button_pad_x: 8.5,
+            button_spacing: 4.0,
             icon_size: 14.0,
             font_size: 10.5,
         }
@@ -573,44 +584,44 @@ pub(in crate::app) fn word_card_action_style(
         WordCardActionStyle {
             foot_pad_x: 8.0,
             foot_pad_y: 7.0,
-            row_spacing: 5.0,
+            row_spacing: 4.0,
             button_height: 29.0,
-            button_pad_x: 7.0,
-            button_spacing: 3.0,
-            icon_size: 12.0,
+            button_pad_x: 6.0,
+            button_spacing: 2.5,
+            icon_size: 11.5,
             font_size: 9.5,
         }
     } else if card_width >= 365.0 {
         WordCardActionStyle {
-            foot_pad_x: 8.0,
+            foot_pad_x: 6.0,
             foot_pad_y: 7.0,
-            row_spacing: 4.0,
+            row_spacing: 3.5,
             button_height: 28.0,
-            button_pad_x: 6.0,
-            button_spacing: 3.0,
-            icon_size: 11.0,
+            button_pad_x: 5.0,
+            button_spacing: 2.0,
+            icon_size: 10.5,
             font_size: 9.0,
         }
     } else if card_width >= 336.0 {
         WordCardActionStyle {
             foot_pad_x: 6.0,
             foot_pad_y: 6.0,
-            row_spacing: 4.0,
+            row_spacing: 3.0,
             button_height: 28.0,
-            button_pad_x: 5.0,
+            button_pad_x: 4.0,
             button_spacing: 2.0,
-            icon_size: 11.0,
+            icon_size: 10.0,
             font_size: 8.5,
         }
     } else {
         WordCardActionStyle {
-            foot_pad_x: 6.0,
+            foot_pad_x: 5.0,
             foot_pad_y: 6.0,
-            row_spacing: 3.0,
+            row_spacing: 2.5,
             button_height: 27.0,
-            button_pad_x: 4.0,
-            button_spacing: 2.0,
-            icon_size: 10.0,
+            button_pad_x: 3.0,
+            button_spacing: 0.0,
+            icon_size: 0.0,
             font_size: 8.0,
         }
     }
@@ -646,7 +657,6 @@ pub(in crate::app) fn word_card_content_height(
     meanings: &str,
     phonetic_visible: bool,
     context: &str,
-    more_open: bool,
     hint_visible: bool,
     body_font_size: f32,
     action_style: WordCardActionStyle,
@@ -675,11 +685,6 @@ pub(in crate::app) fn word_card_content_height(
     body_height += 16.0;
     let foot_height = action_style.foot_pad_y * 2.0
         + action_style.button_height
-        + if more_open {
-            6.0 + action_style.button_height
-        } else {
-            0.0
-        }
         + if hint_visible { 6.0 + 16.0 } else { 0.0 };
     let desired = head_height + body_height + 1.0 + foot_height;
     desired.clamp(WORD_CARD_MIN_HEIGHT.min(max_height), max_height)
@@ -1441,7 +1446,6 @@ mod selection_popup_tests {
             false,
             "Visit the official Zig website.",
             false,
-            false,
             11.5,
             style,
         );
@@ -1455,7 +1459,6 @@ mod selection_popup_tests {
             true,
             "one dit. The result is that every character takes nine dits of time to send.",
             true,
-            true,
             11.5,
             style,
         );
@@ -1467,11 +1470,11 @@ mod selection_popup_tests {
     fn word_card_four_actions_fit_one_row_across_phone_and_desktop_widths() {
         let estimated_row_width = |style: WordCardActionStyle, english: bool| -> f64 {
             let text_w = if english {
-                // "Mark as Known" + "Add to Vocabulary" + "Dictionary" + "More" = 44 chars
-                44.0 * (style.font_size as f64) * 0.78
+                // "Mark as Known" + "Add to Vocabulary" + "Dictionary" + "Copy Word" = 49 chars
+                49.0 * (style.font_size as f64) * 0.78
             } else {
-                // "标为已认识" + "加入生词本" + "在词典中查看" + "更多" = 18 CJK chars
-                18.0 * (style.font_size as f64) * 1.45
+                // "标为已认识" + "加入生词本" + "在词典中查看" + "复制单词" = 20 CJK chars
+                20.0 * (style.font_size as f64) * 1.45
             };
             let icons_w = if style.icon_size > 0.0 {
                 3.0 * (style.icon_size + style.button_spacing)
@@ -1500,17 +1503,23 @@ mod selection_popup_tests {
             }
         }
 
-        // Structural guard: card_actions must stay single-row (`flow: Right`), never `wrap: true`.
+        // Structural guard: card_actions must stay single-row (`flow: Right`), never `wrap: true`,
+        // and expose `card_copy_btn` directly without an extra "More" submenu.
         let reader_ui = include_str!("ui/pages_reader.rs");
         let actions_block = reader_ui
             .split("card_actions := View{")
             .nth(1)
             .unwrap()
-            .split("know_btn :=")
+            .split("card_hint :=")
             .next()
             .unwrap();
         assert!(actions_block.contains("flow: Right"));
         assert!(!actions_block.contains("wrap: true"));
+        assert!(actions_block.contains("card_copy_btn :="));
+        assert!(actions_block.contains("card_copied_btn :="));
+        assert!(actions_block.contains("word_copied.svg"));
+        assert!(!reader_ui.contains("card_more_btn"));
+        assert!(!reader_ui.contains("card_more_menu"));
 
         // Structural guard: card_body defines a compact, capped scrollbar and
         // reader_scene_paint keeps its colors synced with the selected reading theme.

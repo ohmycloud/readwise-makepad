@@ -444,7 +444,8 @@ impl ReaderControls<'_> {
         for id in [
             id!(add_vocab_btn),
             id!(card_dictionary_btn),
-            id!(card_more_btn),
+            id!(card_copy_btn),
+            id!(card_copied_btn),
         ] {
             apply_reader_icon_palette(cx, self.ui.widget(cx, &[id]), palette.text);
         }
@@ -467,8 +468,8 @@ impl ReaderControls<'_> {
             id!(add_vocab_btn),
             id!(know_btn),
             id!(card_dictionary_btn),
-            id!(card_more_btn),
             id!(card_copy_btn),
+            id!(card_copied_btn),
             id!(image_viewer_close),
             id!(library_rename_cancel),
             id!(library_rename_save),
