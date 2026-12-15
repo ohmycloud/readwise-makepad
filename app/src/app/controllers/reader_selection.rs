@@ -100,7 +100,7 @@ impl App {
         let active = if self.overlays.selection_more_open {
             Vec4f::from_u32(0xf0e9_dcff)
         } else {
-            Vec4f::default()
+            Vec4f::from_u32(0xf0e9_dc00)
         };
         script_apply_eval!(cx, more_button, {draw_bg +: {color: #(active)}});
         for (path, title_zh, title_en, hint_zh, hint_en) in [

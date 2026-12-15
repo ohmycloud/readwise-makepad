@@ -119,7 +119,10 @@ script_mod! {
         spacing: 5
         icon_walk: Walk{width: 16 height: 16}
         draw_bg +: {
-            color: #0000
+            // Keep transparent rest color in the same warm hue as `color_hover`
+            // so the 0.1s hover-out fade interpolates alpha cleanly instead of
+            // dipping through dark gray (`#0000`).
+            color: #xf0e9dc00
             color_hover: #xf0e9dc
             color_down: #xe6ddcd
             color_focus: #xf0e9dc
@@ -203,6 +206,20 @@ script_mod! {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn selection_action_idle_bg_matches_hover_rgb_to_avoid_gray_fade_flash() {
+        let src = include_str!("reader_selection.rs");
+        let block = src
+            .split("mod.widgets.SelectionAction = ButtonFlat{")
+            .nth(1)
+            .unwrap()
+            .split("mod.widgets.SelectionSwatch")
+            .next()
+            .unwrap();
+        assert!(block.contains("color: #xf0e9dc00"));
+        assert!(!block.contains("color: #0000"));
+    }
 
     #[test]
     fn more_menu_avoids_toolbar_and_scrolls_in_short_viewports() {

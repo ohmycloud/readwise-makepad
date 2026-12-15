@@ -305,9 +305,9 @@ pub(in crate::app) fn apply_flat_entry_background(
     widget: WidgetRef,
     palette: ReaderScenePalette,
 ) {
-    let clear = vec4(0.0, 0.0, 0.0, 0.0);
     let hover = palette.hover;
     let pressed = palette.pressed;
+    let clear = vec4(hover.x, hover.y, hover.z, 0.0);
     apply_widget_paint(
         cx,
         widget,
