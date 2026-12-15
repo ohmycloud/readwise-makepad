@@ -2,6 +2,89 @@
 
 use crate::app::*;
 
+fn settings_swatch_ids() -> [LiveId; 24] {
+    [
+        id!(gc0),
+        id!(gc1),
+        id!(gc2),
+        id!(gc3),
+        id!(gb0),
+        id!(gb1),
+        id!(gb2),
+        id!(gb3),
+        id!(wc0),
+        id!(wc1),
+        id!(wc2),
+        id!(wc3),
+        id!(wb0),
+        id!(wb1),
+        id!(wb2),
+        id!(wb3),
+        id!(sc0),
+        id!(sc1),
+        id!(sc2),
+        id!(sc3),
+        id!(hc0),
+        id!(hc1),
+        id!(hc2),
+        id!(hc3),
+    ]
+}
+
+fn customise_theme_swatch_ids() -> [LiveId; 8] {
+    [
+        id!(reader_quick_pen_vermilion),
+        id!(reader_quick_pen_cobalt),
+        id!(reader_quick_pen_moss),
+        id!(reader_quick_pen_graphite),
+        id!(reader_customise_highlight_yellow),
+        id!(reader_customise_highlight_green),
+        id!(reader_customise_highlight_blue),
+        id!(reader_customise_highlight_pink),
+    ]
+}
+
+fn customise_gloss_swatch_ids() -> [LiveId; 16] {
+    [
+        id!(reader_customise_gloss_color_green),
+        id!(reader_customise_gloss_color_blue),
+        id!(reader_customise_gloss_color_orange),
+        id!(reader_customise_gloss_color_gray),
+        id!(reader_customise_gloss_bg_none),
+        id!(reader_customise_gloss_bg_gray),
+        id!(reader_customise_gloss_bg_green),
+        id!(reader_customise_gloss_bg_blue),
+        id!(reader_customise_word_color_default),
+        id!(reader_customise_word_color_green),
+        id!(reader_customise_word_color_blue),
+        id!(reader_customise_word_color_orange),
+        id!(reader_customise_word_bg_none),
+        id!(reader_customise_word_bg_gray),
+        id!(reader_customise_word_bg_green),
+        id!(reader_customise_word_bg_blue),
+    ]
+}
+
+fn set_button_ripple(cx: &mut Cx, button: ButtonRef, active: bool) {
+    if let Some(mut inner) = button.borrow_mut() {
+        if active {
+            if !inner.animator_in_state(cx, ids!(time.on)) {
+                // Seed `state_object.draw_bg.anim_time = 0.0` before starting the
+                // loop so hovering/pressing beforehand cannot leave `anim_time`
+                // missing from `from_snapshot`.
+                inner.animator_cut(cx, ids!(time.off));
+                inner.animator_play(cx, ids!(time.on));
+            }
+        } else {
+            inner.animator_cut(cx, ids!(time.off));
+        }
+    }
+}
+
+fn stop_button_ripple(cx: &mut Cx, button: ButtonRef) {
+    set_button_ripple(cx, button, false);
+}
+
 impl App {
     pub(in crate::app) fn sync_theme_controls(&self, cx: &mut Cx, theme: ReaderTheme) {
         self.ui.radio_button(cx, ids!(theme_dark)).set_active(
@@ -87,6 +170,114 @@ impl App {
         let mut ui = AppUiIndex::default();
         ui.begin_projection(&self.ui);
         ReaderControls { app: self, ui }
+    }
+
+    pub(in crate::app) fn stop_settings_swatch_ripples(&self, cx: &mut Cx) {
+        let page = self.ui.widget(cx, ids!(page_settings));
+        for id in settings_swatch_ids() {
+            stop_button_ripple(cx, page.button(cx, &[id]));
+        }
+    }
+
+    pub(in crate::app) fn stop_customise_swatch_ripples(&self, cx: &mut Cx) {
+        let panel = self.ui.widget(cx, ids!(reader_customise_card));
+        for id in customise_theme_swatch_ids()
+            .into_iter()
+            .chain(customise_gloss_swatch_ids())
+        {
+            stop_button_ripple(cx, panel.button(cx, &[id]));
+        }
+    }
+
+    pub(in crate::app) fn sync_customise_swatch_ripples_for_tab(&self, cx: &mut Cx) {
+        let panel = self.ui.widget(cx, ids!(reader_customise_card));
+        let Some(settings) = self.customise.draft.as_ref() else {
+            self.stop_customise_swatch_ripples(cx);
+            return;
+        };
+        let theme_active = self.customise.tab == ReaderSettingsTab::Theme;
+        let gloss_active = self.customise.tab == ReaderSettingsTab::Annotations && settings.gloss_enabled;
+        for (id, slot) in [
+            (
+                id!(reader_quick_pen_vermilion),
+                crate::settings_swatch::PEN_SLOTS[0],
+            ),
+            (
+                id!(reader_quick_pen_cobalt),
+                crate::settings_swatch::PEN_SLOTS[1],
+            ),
+            (
+                id!(reader_quick_pen_moss),
+                crate::settings_swatch::PEN_SLOTS[2],
+            ),
+            (
+                id!(reader_quick_pen_graphite),
+                crate::settings_swatch::PEN_SLOTS[3],
+            ),
+        ] {
+            set_button_ripple(
+                cx,
+                panel.button(cx, &[id]),
+                theme_active && settings.selection_color_slot == slot,
+            );
+        }
+        for (id, slot) in [
+            id!(reader_customise_highlight_yellow),
+            id!(reader_customise_highlight_green),
+            id!(reader_customise_highlight_blue),
+            id!(reader_customise_highlight_pink),
+        ]
+        .into_iter()
+        .zip(crate::mark_span::MARKER_SLOTS)
+        {
+            set_button_ripple(
+                cx,
+                panel.button(cx, &[id]),
+                theme_active && settings.highlight_color_slot == slot,
+            );
+        }
+        for (cells, selected) in [
+            (
+                [
+                    id!(reader_customise_gloss_color_green),
+                    id!(reader_customise_gloss_color_blue),
+                    id!(reader_customise_gloss_color_orange),
+                    id!(reader_customise_gloss_color_gray),
+                ],
+                settings.gloss_color_slot,
+            ),
+            (
+                [
+                    id!(reader_customise_gloss_bg_none),
+                    id!(reader_customise_gloss_bg_gray),
+                    id!(reader_customise_gloss_bg_green),
+                    id!(reader_customise_gloss_bg_blue),
+                ],
+                settings.gloss_background_slot,
+            ),
+            (
+                [
+                    id!(reader_customise_word_color_default),
+                    id!(reader_customise_word_color_green),
+                    id!(reader_customise_word_color_blue),
+                    id!(reader_customise_word_color_orange),
+                ],
+                settings.word_color_slot,
+            ),
+            (
+                [
+                    id!(reader_customise_word_bg_none),
+                    id!(reader_customise_word_bg_gray),
+                    id!(reader_customise_word_bg_green),
+                    id!(reader_customise_word_bg_blue),
+                ],
+                settings.word_background_slot,
+            ),
+        ] {
+            for (slot, id) in cells.into_iter().enumerate() {
+                set_button_ripple(cx, panel.button(cx, &[id]), gloss_active && selected == slot);
+            }
+        }
     }
 
     pub(in crate::app) fn sync_reader_background_controls(
@@ -756,17 +947,41 @@ impl ReaderControls<'_> {
         selected: bool,
         palette: ReaderScenePalette,
     ) {
-        let ring_width = if selected { 1.4 } else { 0.0 };
+        let selected_flag = if selected { 1.0 } else { 0.0 };
         let ring_color = palette.muted;
+        let widget = self.ui.widget(cx, &[id]);
         apply_widget_paint(
             cx,
-            self.ui.widget(cx, &[id]),
+            widget.clone(),
             &[
                 (ids!(draw_bg.color), color),
                 (ids!(draw_bg.border_color), ring_color),
             ],
-            &[(ids!(draw_bg.border_size), ring_width)],
+            &[(ids!(draw_bg.border_size), selected_flag)],
         );
+        let animate = selected && self.swatch_surface_is_active(id);
+        set_button_ripple(cx, widget.as_button(), animate);
+    }
+
+    fn swatch_surface_is_active(&self, id: LiveId) -> bool {
+        if settings_swatch_ids().contains(&id) {
+            return self.app.nav.active_page == AppPage::Settings;
+        }
+        if customise_theme_swatch_ids().contains(&id) {
+            return self.app.customise.draft.is_some()
+                && self.app.customise.tab == ReaderSettingsTab::Theme;
+        }
+        if customise_gloss_swatch_ids().contains(&id) {
+            return self.app.customise.draft.is_some()
+                && self.app.customise.tab == ReaderSettingsTab::Annotations
+                && self
+                    .app
+                    .customise
+                    .draft
+                    .as_ref()
+                    .is_some_and(|draft| draft.gloss_enabled);
+        }
+        false
     }
 
     pub(in crate::app) fn sync_reader_quick_colors(&self, cx: &mut Cx) {

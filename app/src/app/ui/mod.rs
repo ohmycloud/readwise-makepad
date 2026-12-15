@@ -387,6 +387,109 @@ mod tests {
         );
         drop(card_body_view);
 
+        // Verify SettingsColorSwatch watercolor loop actually advances `draw_bg.anim_time`
+        // across NextFrame ticks (even after hover ran first) and stops when leaving Settings.
+        app.activate_page(&mut cx, crate::app::AppPage::Settings);
+        let gc0 = app.ui.button(&cx, ids!(gc0));
+        let gc1 = app.ui.button(&cx, ids!(gc1));
+        {
+            // Simulate hover on an unselected swatch before selecting it to ensure
+            // `state_object.draw_bg` populated by `hover.on` never breaks `time.on`.
+            let mut b1 = gc1.borrow_mut().expect("gc1 should borrow as Button");
+            b1.animator_play(&mut cx, ids!(hover.on));
+        }
+        let pump_frame = |cx: &mut Cx, app: &mut App, time: f64| {
+            let mut set = std::collections::HashSet::new();
+            set.insert(NextFrame(cx.next_frame_id()));
+            let event = Event::NextFrame(NextFrameEvent {
+                set,
+                time,
+                frame: 1,
+            });
+            app.ui.handle_event(cx, &event, &mut Scope::empty());
+        };
+        let read_anim_time = |cx: &mut Cx, btn: &ButtonRef| -> f32 {
+            let mut val = [f32::NAN];
+            let b = btn.borrow().expect("swatch should borrow as Button");
+            b.draw_bg.draw_vars.get_instance(cx, id!(anim_time), &mut val);
+            val[0]
+        };
+        assert!(
+            gc0.borrow()
+                .expect("gc0 should borrow as Button")
+                .animator_field()
+                .is_track_animating(id!(time)),
+            "selected SettingsColorSwatch must start its watercolor loop on AppPage::Settings"
+        );
+        assert!(
+            !gc1.borrow()
+                .expect("gc1 should borrow as Button")
+                .animator_field()
+                .is_track_animating(id!(time)),
+            "unselected SettingsColorSwatch must not animate"
+        );
+        pump_frame(&mut cx, &mut app, 10.0);
+        let t0 = read_anim_time(&mut cx, &gc0);
+        pump_frame(&mut cx, &mut app, 10.7);
+        let t1 = read_anim_time(&mut cx, &gc0);
+        pump_frame(&mut cx, &mut app, 11.4);
+        let t2 = read_anim_time(&mut cx, &gc0);
+        pump_frame(&mut cx, &mut app, 13.5);
+        let t3 = read_anim_time(&mut cx, &gc0);
+        assert!(
+            (t0 - 0.0).abs() < 0.02,
+            "expected anim_time ~0.0 at start, got {t0}"
+        );
+        assert!(
+            (t1 - 0.25).abs() < 0.02,
+            "expected anim_time ~0.25 at +0.7s, got {t1}"
+        );
+        assert!(
+            (t2 - 0.50).abs() < 0.02,
+            "expected anim_time ~0.50 at +1.4s, got {t2}"
+        );
+        assert!(
+            (t3 - 0.25).abs() < 0.02,
+            "expected anim_time to wrap smoothly back to ~0.25 at +3.5s (2.8s loop), got {t3}"
+        );
+
+        // Now select gc1 (which had hover.on earlier) and confirm its anim_time ramps too.
+        let prev_gloss_color = *crate::ruby_word::GLOSS_COLOR.read().unwrap();
+        *crate::ruby_word::GLOSS_COLOR.write().unwrap() = crate::ruby_word::GLOSS_PRESETS[1].1;
+        app.refresh_swatches(&mut cx);
+        assert!(
+            !gc0.borrow()
+                .expect("gc0 should borrow as Button")
+                .animator_field()
+                .is_track_animating(id!(time)),
+            "deselected gc0 must stop its watercolor loop"
+        );
+        assert!(
+            gc1.borrow()
+                .expect("gc1 should borrow as Button")
+                .animator_field()
+                .is_track_animating(id!(time)),
+            "newly selected gc1 must start its watercolor loop"
+        );
+        pump_frame(&mut cx, &mut app, 20.0);
+        pump_frame(&mut cx, &mut app, 21.4);
+        let hovered_t = read_anim_time(&mut cx, &gc1);
+        assert!(
+            (hovered_t - 0.50).abs() < 0.02,
+            "expected hovered-then-selected gc1 anim_time ~0.50 at +1.4s, got {hovered_t}"
+        );
+        *crate::ruby_word::GLOSS_COLOR.write().unwrap() = prev_gloss_color;
+
+        // Leaving Settings must stop all swatch loops so idle reading pays zero animation cost.
+        app.activate_page(&mut cx, crate::app::AppPage::Reader);
+        assert!(
+            !gc1.borrow()
+                .expect("gc1 should borrow as Button")
+                .animator_field()
+                .is_track_animating(id!(time)),
+            "leaving Settings must stop SettingsColorSwatch watercolor loop"
+        );
+
         // Verify both LiveEdit (Apply::Reload) and ScriptReapply run cleanly with zero VM errors.
         let reload_errors = cx.with_vm(|vm| {
             vm.bx.captured_errors = Some(Vec::new());

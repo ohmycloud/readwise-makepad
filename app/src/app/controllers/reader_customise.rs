@@ -487,6 +487,7 @@ impl App {
             );
         }
         // Restore each tab's compact height without reapplying all control layouts.
+        self.sync_customise_swatch_ripples_for_tab(cx);
         self.sync_reader_customise_anchor(cx);
         panel.redraw(cx);
     }
@@ -502,6 +503,7 @@ impl App {
 
     pub(in crate::app) fn close_reader_customise(&mut self, cx: &mut Cx) {
         self.close_reader_customise_dropdowns(cx);
+        self.stop_customise_swatch_ripples(cx);
         READER_CUSTOMISE_OPEN.store(false, Ordering::Release);
         self.customise.draft = None;
         self.customise.pending_preview_after_draw = false;

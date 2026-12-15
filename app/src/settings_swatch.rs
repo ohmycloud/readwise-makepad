@@ -105,6 +105,23 @@ script_mod! {
         margin: 0 padding: 0 text: ""
         // Colour rows also live inside scroll views: a drag/hold is not a pick.
         enable_long_press: true
+        animator +: {
+            time: {
+                default: @off
+                off: AnimatorState{
+                    from: {all: Forward {duration: 0.}}
+                    apply: {
+                        draw_bg: {anim_time: 0.0}
+                    }
+                }
+                on: AnimatorState{
+                    from: {all: Loop {duration: 2.8, end: 1.0}}
+                    apply: {
+                        draw_bg: {anim_time: 1.0}
+                    }
+                }
+            }
+        }
         draw_bg +: {
             color: #d9c96a
             border_size: 0.0
@@ -113,31 +130,86 @@ script_mod! {
                 let center = self.rect_size * 0.5
                 let sdf = Sdf2d.viewport(self.pos * self.rect_size)
                 // Compact annotation rows narrow the hit box, not its 44px
-                // height. Scale the dab and ring together so neither is clipped.
+                // height. Scale the dab and watercolor wash together so neither is clipped.
                 sdf.scale(max(1.0, 44.0 / min(self.rect_size.x, self.rect_size.y)), center.x, center.y)
-                // Only selection draws a ring. Focus can survive closing and
-                // reopening a modal, so it must not ring a different old choice.
-                // Both hover and keyboard focus emphasise the ink dab instead.
                 let emphasis = max(self.hover, self.focus)
-                let ring_width = self.border_size
-                if ring_width > 0.0 {
-                    sdf.circle(center.x, center.y, 18.0)
-                    // Sdf2d.stroke takes a half-width; keep the visible ring thin.
-                    sdf.stroke(self.border_color, ring_width * 0.5)
-                }
+                let selected = step(0.5, self.border_size)
                 sdf.rotate(-0.2094395, center.x, center.y)
-                let width = 22.0 - self.down * 2.0
-                let height = 13.0 - self.down
-                sdf.box(center.x - width * 0.5, center.y - height * 0.5, width, height, 3.0)
+                let width = mix(20.0 + emphasis * 1.2, 22.4, selected) - self.down * 1.5
+                let height = mix(11.6 + emphasis * 0.7, 13.0, selected) - self.down * 0.8
+                sdf.box(
+                    center.x - width * 0.5,
+                    center.y - height * 0.5,
+                    width,
+                    height,
+                    height * 0.5
+                )
+                if selected > 0.5 {
+                    let d_out = max(sdf.shape, 0.0)
+                    let is_none = step(self.color.w, 0.01)
+                    let luma = dot(self.color.xyz, vec3(0.299, 0.587, 0.114))
+                    let is_pastel = smoothstep(0.74, 0.86, luma) * (1.0 - is_none)
+                    let is_dark = (1.0 - smoothstep(0.20, 0.42, luma)) * (1.0 - is_none)
+
+                    // Enrich pastel pigments away from gray so light fills (cream/mint/mist)
+                    // cast a clear watercolor tint instead of a muddy shadow.
+                    let gray = vec3(luma, luma, luma)
+                    let sat_boost = mix(1.28, 3.1, is_pastel)
+                    let darken = mix(0.94, 0.84, is_pastel)
+                    let vivid_rgb = clamp(gray + (self.color.xyz - gray) * sat_boost, vec3(0.0, 0.0, 0.0), vec3(1.0, 1.0, 1.0)) * darken
+                    let balanced_rgb = mix(vivid_rgb, mix(self.color.xyz, self.border_color.xyz, 0.45), is_dark)
+                    let wash_rgb = mix(balanced_rgb, self.border_color.xyz, is_none)
+
+                    let base_strength = mix(mix(0.32, 0.44, is_pastel), 0.24, is_none)
+                    let wave_strength = mix(mix(0.38, 0.48, is_pastel), 0.28, is_none)
+
+                    // Three monotonically-decaying blurred filled pills (no hollow ring):
+                    // one breathing base halo + two staggered outward watercolor washes.
+                    let t = self.anim_time
+                    let breathe = 0.5 - 0.5 * cos(t * 6.2831853)
+                    let expand0 = 2.2 + breathe * 1.6
+                    let sigma0 = 2.6 + breathe * 0.5
+                    let op0 = base_strength * (0.82 + 0.36 * breathe)
+                    let a0 = op0 / (1.0 + exp(1.7 * (d_out - expand0) / sigma0))
+
+                    let p1 = t
+                    let e1 = 1.0 - (1.0 - p1) * (1.0 - p1)
+                    let expand1 = 1.4 + e1 * 6.0
+                    let sigma1 = 2.5 + e1 * 1.6
+                    let op1 = wave_strength * smoothstep(0.0, 0.08, p1) * pow(max(1.0 - p1, 0.0001), 1.6)
+                    let a1 = op1 / (1.0 + exp(1.7 * (d_out - expand1) / sigma1))
+
+                    let p2 = fract(t + 0.5)
+                    let e2 = 1.0 - (1.0 - p2) * (1.0 - p2)
+                    let expand2 = 1.4 + e2 * 6.0
+                    let sigma2 = 2.5 + e2 * 1.6
+                    let op2 = wave_strength * smoothstep(0.0, 0.08, p2) * pow(max(1.0 - p2, 0.0001), 1.6)
+                    let a2 = op2 / (1.0 + exp(1.7 * (d_out - expand2) / sigma2))
+
+                    // Source-over compositing of the three translucent wash layers,
+                    // softly feathered before the 44x44 quad edge so it never hard-clips.
+                    let combined = 1.0 - (1.0 - a0) * (1.0 - a1) * (1.0 - a2)
+                    let qd = max(abs(self.pos.x - 0.5), abs(self.pos.y - 0.5))
+                    let edge_mask = 1.0 - smoothstep(0.36, 0.495, qd)
+                    let none_mask = mix(1.0, smoothstep(-0.6, 1.0, sdf.shape), is_none)
+                    let wash_a = combined * edge_mask * none_mask
+                    sdf.result = vec4(wash_rgb * wash_a, wash_a)
+                }
                 if self.color.w < 0.01 {
                     // No background: an outlined, crossed-out ink dab rather
                     // than an invisible hit target or a misleading gray fill.
-                    sdf.stroke(vec4(self.border_color.xyz, 0.65 + emphasis * 0.2), 1.0)
-                    sdf.move_to(center.x - 9.0, center.y + 5.0)
-                    sdf.line_to(center.x + 9.0, center.y - 5.0)
-                    sdf.stroke(vec4(self.border_color.xyz, 0.65 + emphasis * 0.2), 1.0)
+                    let stroke_w = mix(0.7, 0.9, selected)
+                    let stroke_a = mix(0.58 + emphasis * 0.22, 0.92, selected)
+                    let ink = vec4(self.border_color.xyz, stroke_a)
+                    sdf.stroke(ink, stroke_w)
+                    let slash_x = width * 0.36
+                    let slash_y = height * 0.34
+                    sdf.move_to(center.x - slash_x, center.y + slash_y)
+                    sdf.line_to(center.x + slash_x, center.y - slash_y)
+                    sdf.stroke(ink, stroke_w)
                 } else {
-                    sdf.fill(vec4(self.color.xyz, min(1.0, self.color.w + emphasis * 0.15)))
+                    let fill_a = mix(min(1.0, 0.78 + emphasis * 0.18), 1.0, selected)
+                    sdf.fill(vec4(self.color.xyz, fill_a))
                 }
                 return sdf.result
             }

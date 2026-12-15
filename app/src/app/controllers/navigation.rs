@@ -185,6 +185,11 @@ impl App {
         self.set_reader_toolbar_visible(cx, retain_toolbar && self.reader.toolbar_visible);
         self.sync_reader_toolbar_placement(cx);
         self.apply_reader_background(cx, *READER_BACKGROUND.read().unwrap());
+        if page == AppPage::Settings {
+            self.refresh_swatches(cx);
+        } else {
+            self.stop_settings_swatch_ripples(cx);
+        }
         self.sync_reading_home(cx);
         if page == AppPage::Skills {
             spawn_load_skills();
