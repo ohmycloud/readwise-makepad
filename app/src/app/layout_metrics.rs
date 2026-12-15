@@ -654,7 +654,7 @@ fn estimate_wrapped_lines(text: &str, max_width: f64, font_size: f64) -> usize {
 pub(in crate::app) fn word_card_content_height(
     viewport: Rect,
     card_width: f64,
-    meanings: &str,
+    senses: &[String],
     phonetic_visible: bool,
     context: &str,
     hint_visible: bool,
@@ -674,8 +674,19 @@ pub(in crate::app) fn word_card_content_height(
         };
     let body_inner_w = (card_width - pad_x * 2.0).max(120.0);
     let gloss_font = (body_font_size as f64) * 1.05;
-    let gloss_lines = estimate_wrapped_lines(meanings, body_inner_w, gloss_font);
-    let mut body_height = 4.0 + 10.0 + (gloss_lines as f64) * (gloss_font * 1.65);
+    // Each numbered sense row reserves 18px for the number + 4px gap so wrapped
+    // lines align with the sense text rather than the leading number.
+    let sense_text_w = (body_inner_w - 22.0).max(80.0);
+    let gloss_lines: usize = if senses.is_empty() {
+        1
+    } else {
+        senses
+            .iter()
+            .map(|sense| estimate_wrapped_lines(sense, sense_text_w, gloss_font))
+            .sum()
+    };
+    let sense_gaps = senses.len().saturating_sub(1) as f64 * 10.0;
+    let mut body_height = 4.0 + 10.0 + (gloss_lines as f64) * (gloss_font * 1.65) + sense_gaps;
     if !context.trim().is_empty() {
         let ctx_font = (body_font_size as f64) * 0.95;
         let ctx_lines = estimate_wrapped_lines(context, body_inner_w, ctx_font);
@@ -1439,10 +1450,11 @@ mod selection_popup_tests {
         };
         let width = word_card_width(desktop);
         let style = word_card_action_style(width, false);
+        let short_senses = vec!["网站（全球资讯网的主机站）".to_string()];
         let short = word_card_content_height(
             desktop,
             width,
-            "1. 网站（全球资讯网的主机站）",
+            &short_senses,
             false,
             "Visit the official Zig website.",
             false,
@@ -1452,10 +1464,15 @@ mod selection_popup_tests {
         // Short single-sense cards must stay compact instead of padding out to 340px.
         assert!((160.0..=215.0).contains(&short), "short height={short}");
 
+        let rich_senses = vec![
+            "(摩尔斯讯号的)点".to_string(),
+            "[化] 小沙眼；小孔沙眼".to_string(),
+            "补充释义示例条目，包含足够长的中文释义文本以触发多行悬挂缩进换行排版".to_string(),
+        ];
         let rich = word_card_content_height(
             desktop,
             width,
-            "1. (摩尔斯讯号的)点\n\n2. [化] 小沙眼；小孔沙眼\n\n3. 补充释义示例条目",
+            &rich_senses,
             true,
             "one dit. The result is that every character takes nine dits of time to send.",
             true,
@@ -1520,6 +1537,35 @@ mod selection_popup_tests {
         assert!(actions_block.contains("word_copied.svg"));
         assert!(!reader_ui.contains("card_more_btn"));
         assert!(!reader_ui.contains("card_more_menu"));
+
+        // Structural guard: card_gloss renders hanging-indented numbered sense rows
+        // (number column + wrapping meaning column) so wrapped lines align under the text.
+        assert!(reader_ui.contains("let WordCardSenseRow = View{"));
+        let sense_row_block = reader_ui
+            .split("let WordCardSenseRow = View{")
+            .nth(1)
+            .unwrap()
+            .split("let WordCardArrow")
+            .next()
+            .unwrap();
+        assert!(sense_row_block.contains("flow: Right"));
+        assert!(sense_row_block.contains("num := Label{"));
+        assert!(sense_row_block.contains("meaning := Label{"));
+        assert!(sense_row_block.contains("wrap: true"));
+        assert_eq!(
+            sense_row_block.matches("padding: 0.").count(),
+            2,
+            "both num and meaning labels must zero default Label padding to stay baseline-aligned"
+        );
+        let gloss_block = reader_ui
+            .split("card_gloss := View{")
+            .nth(1)
+            .unwrap()
+            .split("card_context_group :=")
+            .next()
+            .unwrap();
+        assert!(gloss_block.contains("card_gloss_row_0 := WordCardSenseRow{}"));
+        assert!(gloss_block.contains("card_gloss_row_7 := WordCardSenseRow{}"));
 
         // Structural guard: card_body defines a compact, capped scrollbar and
         // reader_scene_paint keeps its colors synced with the selected reading theme.

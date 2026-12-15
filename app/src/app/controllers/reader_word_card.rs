@@ -2,6 +2,19 @@
 
 use crate::app::*;
 
+pub(in crate::app) fn word_card_gloss_row_ids() -> [LiveId; 8] {
+    [
+        id!(card_gloss_row_0),
+        id!(card_gloss_row_1),
+        id!(card_gloss_row_2),
+        id!(card_gloss_row_3),
+        id!(card_gloss_row_4),
+        id!(card_gloss_row_5),
+        id!(card_gloss_row_6),
+        id!(card_gloss_row_7),
+    ]
+}
+
 impl App {
     pub(in crate::app) fn refresh_current_chapter(&mut self, cx: &mut Cx) {
         let location = self
@@ -82,9 +95,38 @@ impl App {
         };
         let content = crate::reader_word_card::content(&word, &lemma, &gloss);
         self.ui.label(cx, ids!(card_word)).set_text(cx, &word);
-        self.ui
-            .label(cx, ids!(card_gloss))
-            .set_text(cx, &content.meanings);
+        let row_ids = word_card_gloss_row_ids();
+        let last_row = row_ids.len() - 1;
+        let size = (READER_FONT_SIZE
+            .read()
+            .unwrap()
+            .unwrap_or(READER_FONT_DEFAULT)
+            * 0.82)
+            .clamp(10.5, 12.0);
+        let gloss_font_size = size * 1.05;
+        for (idx, row_id) in row_ids.iter().enumerate() {
+            let row = self.ui.widget(cx, &[*row_id]);
+            if idx < content.senses.len() {
+                let text = if idx == last_row && content.senses.len() > row_ids.len() {
+                    content.senses[idx..].join("；")
+                } else {
+                    content.senses[idx].clone()
+                };
+                row.set_visible(cx, true);
+                row.label(cx, ids!(num))
+                    .set_text(cx, &format!("{}.", idx + 1));
+                row.label(cx, ids!(meaning)).set_text(cx, &text);
+                for label_id in [id!(num), id!(meaning)] {
+                    if let Some(mut label) = row.label(cx, &[label_id]).borrow_mut() {
+                        label.draw_text.text_style.font_size = gloss_font_size;
+                    }
+                }
+            } else {
+                row.set_visible(cx, false);
+                row.label(cx, ids!(num)).set_text(cx, "");
+                row.label(cx, ids!(meaning)).set_text(cx, "");
+            }
+        }
         self.ui
             .label(cx, ids!(card_phonetic))
             .set_text(cx, &content.phonetic);
@@ -111,15 +153,8 @@ impl App {
             .widget(cx, ids!(card_copied_btn))
             .set_visible(cx, self.overlays.word_card_copied);
         self.ui.widget(cx, ids!(word_card)).set_visible(cx, true);
-        let size = (READER_FONT_SIZE
-            .read()
-            .unwrap()
-            .unwrap_or(READER_FONT_DEFAULT)
-            * 0.82)
-            .clamp(10.5, 12.0);
         for (id, font_size) in [
             (id!(card_word), (size * 1.9).clamp(20.0, 23.0)),
-            (id!(card_gloss), size * 1.05),
             (id!(card_context), size * 0.95),
             (id!(card_phonetic), size * 1.0),
         ] {
@@ -159,7 +194,7 @@ impl App {
             .unwrap_or(READER_FONT_DEFAULT)
             * 0.82)
             .clamp(10.5, 12.0);
-        let mut meanings = String::new();
+        let mut senses: Vec<String> = Vec::new();
         let mut phonetic_visible = false;
         let content = self.overlays.word_card_content.clone().or_else(|| {
             let (word, lemma, gloss) = self.overlays.card.as_ref()?;
@@ -168,7 +203,7 @@ impl App {
             Some(resolved)
         });
         if let Some(content) = content {
-            meanings = content.meanings;
+            senses = content.senses;
             self.ui
                 .widget(cx, ids!(card_pos_badge))
                 .set_visible(cx, !narrow && !content.part_of_speech.is_empty());
@@ -191,7 +226,7 @@ impl App {
         let card_height = word_card_content_height(
             viewport,
             width,
-            &meanings,
+            &senses,
             phonetic_visible,
             &self.overlays.word_card_context,
             hint_visible,

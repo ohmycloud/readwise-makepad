@@ -101,6 +101,10 @@ pub fn apply_scroll_view_bar_palette(
     if source == ScriptObject::ZERO {
         return;
     }
+    let saved_view_layout = widget
+        .as_view()
+        .borrow()
+        .map(|view| (view.walk, view.layout));
     cx.with_vm(|vm| {
         let root = vm.bx.heap.new_object();
         for (path, c) in [
@@ -119,6 +123,12 @@ pub fn apply_scroll_view_bar_palette(
         }
         widget.script_apply(vm, &Apply::ScriptReapply, &mut Scope::empty(), root.into());
     });
+    if let Some((walk, layout)) = saved_view_layout {
+        if let Some(mut view) = widget.as_view().borrow_mut() {
+            view.walk = walk;
+            view.layout = layout;
+        }
+    }
 }
 
 #[cfg(test)]

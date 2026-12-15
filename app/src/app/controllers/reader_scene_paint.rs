@@ -408,7 +408,11 @@ impl ReaderControls<'_> {
         ] {
             apply_reader_label_palette(cx, self.ui.widget(cx, &[id]), palette.muted);
         }
-        apply_reader_label_palette(cx, self.ui.widget(cx, ids!(card_gloss)), palette.text);
+        for row_id in super::reader_word_card::word_card_gloss_row_ids() {
+            let row = self.ui.widget(cx, &[row_id]);
+            apply_reader_label_palette(cx, row.widget(cx, ids!(num)), palette.text);
+            apply_reader_label_palette(cx, row.widget(cx, ids!(meaning)), palette.text);
+        }
         for id in [
             id!(card_phonetic),
             id!(card_context),

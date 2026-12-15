@@ -3,7 +3,7 @@
 pub struct Content {
     pub phonetic: String,
     pub part_of_speech: String,
-    pub meanings: String,
+    pub senses: Vec<String>,
 }
 
 pub fn content(word: &str, lemma: &str, gloss: &str) -> Content {
@@ -52,12 +52,7 @@ pub fn content(word: &str, lemma: &str, gloss: &str) -> Content {
     if !gloss.is_empty() && !translation.contains(gloss) {
         meanings.insert(0, gloss.to_string());
     }
-    let meanings = meanings
-        .into_iter()
-        .enumerate()
-        .map(|(index, meaning)| format!("{}.  {meaning}", index + 1))
-        .collect::<Vec<_>>()
-        .join("\n\n");
+    let senses = meanings;
     let phonetic = entry
         .as_ref()
         .filter(|entry| !entry.phonetic.is_empty())
@@ -71,7 +66,7 @@ pub fn content(word: &str, lemma: &str, gloss: &str) -> Content {
     Content {
         phonetic,
         part_of_speech: part_of_speech.join(" / "),
-        meanings,
+        senses,
     }
 }
 
@@ -115,17 +110,17 @@ mod tests {
         let cited = content("cited", "cite", "引用");
         assert!(cited.phonetic.starts_with("cite  /"));
         assert!(cited.part_of_speech.contains("vt."));
-        assert!(cited.meanings.contains("引用"));
+        assert!(cited.senses.iter().any(|s| s.contains("引用")));
         let custom = content("unknown-xyz", "unknown-xyz", "自定义释义");
         assert!(custom.phonetic.is_empty());
         assert!(custom.part_of_speech.is_empty());
-        assert_eq!(custom.meanings, "1.  自定义释义");
+        assert_eq!(custom.senses, vec!["自定义释义".to_string()]);
     }
     #[test]
     fn book_specific_gloss_is_preserved_before_dictionary_senses() {
         let entry = content("vigil", "vigil", "守望");
-        assert!(entry.meanings.starts_with("1.  守望"));
-        assert!(entry.meanings.contains("2."));
+        assert_eq!(entry.senses.first().map(String::as_str), Some("守望"));
+        assert!(entry.senses.len() >= 2);
     }
     #[test]
     fn context_uses_the_clicked_occurrence_not_the_first_match() {

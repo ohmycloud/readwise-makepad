@@ -14,6 +14,25 @@ script_mod! {
         draw_text.text_style.font_size: 11
         draw_bg.border_radius: 8.0
     }
+    let WordCardSenseRow = View{
+        visible: false
+        width: Fill height: Fit
+        flow: Right spacing: 4
+        align: Align{y: 0.0}
+        num := Label{
+            width: 18
+            padding: 0.
+            text: ""
+            draw_text.text_style.font_size: 11.5
+        }
+        meaning := Label{
+            width: Fill
+            padding: 0.
+            text: ""
+            flow: Flow.Right{wrap: true}
+            draw_text.text_style.font_size: 11.5
+        }
+    }
     let WordCardArrow = View{
         width: 24 height: 13
         show_bg: true
@@ -659,10 +678,17 @@ script_mod! {
                                 }
                             }
                         }}
-                        card_gloss := Label{
-                            width: Fill text: ""
-                            flow: Flow.Right{wrap: true}
-                            draw_text.text_style.font_size: 11.5
+                        card_gloss := View{
+                            width: Fill height: Fit
+                            flow: Down spacing: 10
+                            card_gloss_row_0 := WordCardSenseRow{}
+                            card_gloss_row_1 := WordCardSenseRow{}
+                            card_gloss_row_2 := WordCardSenseRow{}
+                            card_gloss_row_3 := WordCardSenseRow{}
+                            card_gloss_row_4 := WordCardSenseRow{}
+                            card_gloss_row_5 := WordCardSenseRow{}
+                            card_gloss_row_6 := WordCardSenseRow{}
+                            card_gloss_row_7 := WordCardSenseRow{}
                         }
                         card_context_group := View{
                             visible: false

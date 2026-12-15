@@ -368,9 +368,24 @@ mod tests {
         );
         assert!(
             !card_body.widget(&cx, ids!(card_gloss)).is_empty()
+                && !card_body.widget(&cx, ids!(card_gloss_row_0)).is_empty()
                 && !card_body.widget(&cx, ids!(card_context_group)).is_empty(),
             "apply_scroll_view_bar_palette must preserve card_body children"
         );
+        let card_body_ref = card_body.as_view();
+        let card_body_view = card_body_ref
+            .borrow()
+            .expect("card_body should borrow as View");
+        assert_eq!(
+            card_body_view.layout.flow,
+            Flow::Down,
+            "apply_scroll_view_bar_palette must preserve card_body Flow::Down so senses and context stack vertically"
+        );
+        assert!(
+            (card_body_view.layout.spacing - 8.0).abs() < f64::EPSILON,
+            "apply_scroll_view_bar_palette must preserve card_body vertical spacing"
+        );
+        drop(card_body_view);
 
         // Verify both LiveEdit (Apply::Reload) and ScriptReapply run cleanly with zero VM errors.
         let reload_errors = cx.with_vm(|vm| {
