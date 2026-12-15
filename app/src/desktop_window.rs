@@ -21,6 +21,13 @@ extern "C" {
     fn object_getClass(object: ObjcId) -> *const Class;
 }
 
+/// `NSEvent.clickCount` is only valid for mouse down/up/drag `NSEventType`
+/// values (AppKit raises `NSInternalInconsistencyException` if sent to other
+/// event types such as Force Touch `NSEventTypePressure` = 34).
+fn is_mouse_click_event_type(event_type: u64) -> bool {
+    matches!(event_type, 1 | 2 | 3 | 4 | 6 | 7 | 25 | 26 | 27)
+}
+
 extern "C" fn reader_window_should_zoom(
     _delegate: &Object,
     _selector: Sel,
@@ -33,6 +40,10 @@ extern "C" fn reader_window_should_zoom(
         // toolbar buttons; the green zoom button remains outside these areas.
         let event: ObjcId = msg_send![window, currentEvent];
         if event == nil {
+            return YES;
+        }
+        let event_type: u64 = msg_send![event, type];
+        if !is_mouse_click_event_type(event_type) {
             return YES;
         }
         let click_count: isize = msg_send![event, clickCount];
@@ -156,5 +167,19 @@ mod tests {
         assert!(is_reader_window_title("ReadWise"));
         assert!(!is_reader_window_title(""));
         assert!(!is_reader_window_title("Open EPUB"));
+    }
+
+    #[test]
+    fn click_count_guard_accepts_mouse_events_and_rejects_pressure_or_key_events() {
+        for mouse_ty in [1, 2, 3, 4, 6, 7, 25, 26, 27] {
+            assert!(is_mouse_click_event_type(mouse_ty), "expected mouse type {mouse_ty} allowed");
+        }
+        // 5=MouseMoved, 10=KeyDown, 13=AppKitDefined, 22=ScrollWheel, 34=Pressure
+        for non_mouse_ty in [0, 5, 8, 9, 10, 11, 13, 22, 29, 34] {
+            assert!(
+                !is_mouse_click_event_type(non_mouse_ty),
+                "expected non-mouse type {non_mouse_ty} rejected before calling clickCount"
+            );
+        }
     }
 }

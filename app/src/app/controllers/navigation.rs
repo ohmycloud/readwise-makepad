@@ -413,7 +413,7 @@ impl App {
                 .as_ref()
                 .map(|book| book.title.clone());
             if let Some(title) = title {
-                self.set_reader_title_text(cx, &format!("《{title}》"));
+                self.set_reader_title_text(cx, &title);
                 self.refresh_bookmark_button(cx);
             }
         }

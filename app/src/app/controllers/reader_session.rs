@@ -99,7 +99,7 @@ impl App {
     pub(in crate::app) fn sync_reader_open_state(&self, cx: &mut Cx) {
         let ready = requested_book_is_ready();
         let requested = CURRENT_ITEM.read().unwrap();
-        let title = requested.as_ref().map(|item| format!("《{}》", item.title));
+        let title = requested.as_ref().map(|item| item.title.clone());
         let message = requested
             .as_ref()
             .filter(|_| !ready)
@@ -529,7 +529,6 @@ impl App {
         replace_paragraphs(chunks);
         self.reader.page_span = 0;
         self.reader.pending_pagination_layout = true;
-        let title = format!("《{}》", title);
         for id in [
             id!(title),
             id!(mobile_reader_title),
