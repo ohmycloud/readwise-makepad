@@ -1096,6 +1096,29 @@ async fn appearance(
     })
 }
 
+fn swatch_style(value: &str) -> String {
+    let (swatch, glow, glow_op, wave_op) = match value {
+        "inherit" => (
+            "var(--ink)",
+            "color-mix(in srgb, var(--ink) 55%, var(--muted))",
+            "0.30",
+            "0.34",
+        ),
+        "transparent" => ("transparent", "var(--muted)", "0.24", "0.28"),
+        "#7FB2A6" => ("#7FB2A6", "#6EA896", "0.30", "0.34"),
+        "#62B6FF" => ("#62B6FF", "#5AA5F0", "0.30", "0.34"),
+        "#E8875A" => ("#E8875A", "#E07B48", "0.30", "0.34"),
+        "#9A9A9A" => ("#9A9A9A", "#909090", "0.30", "0.34"),
+        "#FFE9A8" => ("#FFE9A8", "#E8BE4A", "0.42", "0.44"),
+        "#CFE8D5" => ("#CFE8D5", "#78BD8B", "0.42", "0.44"),
+        "#D3E6F7" => ("#D3E6F7", "#78AEF0", "0.42", "0.44"),
+        _ => (value, value, "0.30", "0.34"),
+    };
+    format!(
+        "--swatch:{swatch};--swatch-glow:{glow};--swatch-glow-op:{glow_op};--swatch-wave-op:{wave_op}"
+    )
+}
+
 #[component]
 async fn swatch_row(
     cx: &Cx,
@@ -1122,15 +1145,18 @@ async fn swatch_row(
                         data-i18n-aria-label=(format!("{label}：{name}"))
                         data-slot=(slot)
                         data-css-color=(value)
-                        style=(format!(
-                            "--swatch:{}",
-                            if value == "inherit" { "#302F2A" } else { value },
-                        ))
+                        style=(swatch_style(value))
                         data-none=(if value == "transparent" { "true" } else { "false" })
                         :data-on=$(target.get() == value.to_owned())
                         :aria-pressed=$(target.get() == value.to_owned())
                         @click=$(|_e| target.set(value.to_owned()))
                     >
+                        <span class="swatch-inner" aria-hidden="true">
+                            <span class="swatch-wave"></span>
+                            <span class="swatch-wave swatch-wave-2"></span>
+                            <span class="swatch-glow"></span>
+                            <span class="swatch-dab"></span>
+                        </span>
                         <span class="visually-hidden">(text(cx, name))</span>
                     </button>
                 }
