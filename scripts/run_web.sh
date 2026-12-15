@@ -13,9 +13,15 @@ if [[ "$(topcoat --version)" != "topcoat 0.12.1" ]]; then
 fi
 PROFILE="${READWISE_WEB_PROFILE:-web}"
 if [[ "$PROFILE" == "dev" ]]; then
+    printf '==> Building readwise-web (profile: dev)...\n' >&2
+    cargo build --locked -p readwise-web
+    printf '==> Bundling Web assets...\n' >&2
     topcoat asset bundle -p readwise-web
     exec cargo run --locked -p readwise-web
 else
+    printf '==> Building readwise-web (profile: %s)...\n' "$PROFILE" >&2
+    cargo build --locked -p readwise-web --profile "$PROFILE"
+    printf '==> Bundling Web assets...\n' >&2
     topcoat asset bundle -p readwise-web --profile "$PROFILE"
     exec cargo run --locked -p readwise-web --profile "$PROFILE"
 fi
