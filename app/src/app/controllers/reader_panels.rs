@@ -34,6 +34,55 @@ impl App {
         }
     }
 
+    pub(in crate::app) fn sync_reader_toolbar_active_states(&self, cx: &mut Cx) {
+        let palette = reader_scene_palette(
+            *READER_BACKGROUND.read().unwrap(),
+            *READER_THEME.read().unwrap(),
+        );
+        let toolbar_ink = reader_toolbar_ink(palette);
+        for (toolbar_id, titlebar_id, active, is_icon) in [
+            (id!(toc_btn), id!(titlebar_toc_btn), self.reader.toc_open, true),
+            (
+                id!(reader_bookmarks_btn),
+                id!(titlebar_bookmarks_btn),
+                self.reader.bookmarks_open,
+                true,
+            ),
+            (id!(notes_btn), id!(titlebar_notes_btn), self.reader.note_open, true),
+            (
+                id!(reader_appearance_btn),
+                id!(titlebar_appearance_btn),
+                self.customise.draft.is_some(),
+                false,
+            ),
+            (
+                id!(reader_search_btn),
+                id!(titlebar_search_btn),
+                self.reader.search_open,
+                true,
+            ),
+        ] {
+            let icon_color = if active { palette.accent } else { toolbar_ink };
+            for id in [toolbar_id, titlebar_id] {
+                let widget = self.ui.widget(cx, &[id]);
+                apply_reader_toolbar_button_palette(cx, widget.clone(), palette, active);
+                if is_icon {
+                    apply_reader_icon_palette(cx, widget.clone(), icon_color);
+                }
+                if let Some(mut inner) = widget.as_button().borrow_mut() {
+                    if !is_icon {
+                        // Modal overlay swallows FingerHoverOut when moving off `aA`.
+                        inner.animator_cut(cx, ids!(hover.off));
+                        inner.animator_cut(cx, ids!(focus.off));
+                    }
+                    inner.draw_bg.redraw(cx);
+                }
+            }
+        }
+        self.ui.widget(cx, ids!(main_window.caption_bar)).redraw(cx);
+        self.ui.widget(cx, ids!(header)).redraw(cx);
+    }
+
     pub(in crate::app) fn sync_reader_popup_arrow_alignment(&self, cx: &mut Cx, in_caption: bool) {
         let button_size =
             mobile_reader_button_size(self.nav.responsive_window_size.x, self.nav.safe_area_insets);
@@ -443,6 +492,7 @@ impl App {
             let in_caption = self.ui.widget(cx, ids!(reader_titlebar)).visible();
             self.sync_reader_popup_arrow_alignment(cx, in_caption);
         }
+        self.sync_reader_toolbar_active_states(cx);
         if let Some(mut panel) = self
             .ui
             .widget(cx, ids!(reader_ai_panel))

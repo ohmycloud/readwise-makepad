@@ -486,42 +486,21 @@ impl ReaderControls<'_> {
         ] {
             apply_reader_button_palette(cx, self.ui.widget(cx, &[id]), palette);
         }
-        let appearance_open = self.customise.draft.is_some();
         for id in [
             id!(reader_back_btn),
-            id!(toc_btn),
-            id!(reader_bookmarks_btn),
-            id!(notes_btn),
-            id!(reader_appearance_btn),
-            id!(reader_search_btn),
             id!(reader_bookmark_btn),
             id!(reader_bookmark_filled_btn),
             id!(titlebar_back_btn),
-            id!(titlebar_toc_btn),
-            id!(titlebar_bookmarks_btn),
-            id!(titlebar_notes_btn),
-            id!(titlebar_appearance_btn),
-            id!(titlebar_search_btn),
             id!(titlebar_bookmark_btn),
             id!(titlebar_bookmark_filled_btn),
         ] {
-            let active = appearance_open
-                && matches!(id, id!(reader_appearance_btn) | id!(titlebar_appearance_btn));
-            apply_reader_toolbar_button_palette(cx, self.ui.widget(cx, &[id]), palette, active);
+            apply_reader_toolbar_button_palette(cx, self.ui.widget(cx, &[id]), palette, false);
         }
         let toolbar_ink = reader_toolbar_ink(palette);
         for id in [
             id!(reader_back_btn),
-            id!(toc_btn),
-            id!(reader_bookmarks_btn),
-            id!(notes_btn),
-            id!(reader_search_btn),
             id!(reader_bookmark_btn),
             id!(titlebar_back_btn),
-            id!(titlebar_toc_btn),
-            id!(titlebar_bookmarks_btn),
-            id!(titlebar_notes_btn),
-            id!(titlebar_search_btn),
             id!(titlebar_bookmark_btn),
         ] {
             apply_reader_icon_palette(cx, self.ui.widget(cx, &[id]), toolbar_ink);
@@ -532,6 +511,7 @@ impl ReaderControls<'_> {
         ] {
             apply_reader_icon_palette(cx, self.ui.widget(cx, &[id]), palette.accent);
         }
+        self.sync_reader_toolbar_active_states(cx);
         let divider_color = vec4(palette.border.x, palette.border.y, palette.border.z, 0.65);
         for id in [id!(reader_back_divider), id!(titlebar_back_divider)] {
             apply_widget_paint(
