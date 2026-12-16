@@ -14,6 +14,8 @@ pub(in crate::app) fn reader_palette(
         ReaderBackground::Quiet => (0xf2e3_c6ff, 0x3b30_25ff),
         ReaderBackground::Sepia => (0xf1e6_cfff, 0x3327_1bff),
         ReaderBackground::Sage => (0xe7ef_e3ff, 0x2734_2bff),
+        ReaderBackground::Blush => (0xf7ef_eaff, 0x3325_24ff),
+        ReaderBackground::Stone => (0xefef_edff, 0x1f22_24ff),
         ReaderBackground::Snow => (0xffffff_ff, 0x1415_18ff),
         ReaderBackground::Night => (0x2025_2bff, 0xd8d4_caff),
     };
@@ -106,6 +108,24 @@ pub(in crate::app) fn reader_scene_palette(
             0x386c_52ff,
             0x2734_2b14,
             0x2734_2b28,
+        ),
+        ReaderBackground::Blush => (
+            0xfdf9_f6ff,
+            0xefe3_dcff,
+            0xe0d0_c8ff,
+            0x7b68_65ff,
+            0xa34b_54ff,
+            0x3325_2414,
+            0x3325_2428,
+        ),
+        ReaderBackground::Stone => (
+            0xf8f8_f7ff,
+            0xe4e5_e3ff,
+            0xd4d5_d2ff,
+            0x666b_70ff,
+            0x4555_66ff,
+            0x1f22_2414,
+            0x1f22_2428,
         ),
         ReaderBackground::Sepia => (
             0xf8f0_dfff,
@@ -984,6 +1004,8 @@ mod reader_scene_palette_tests {
                 ReaderBackground::Paper,
                 ReaderBackground::Sepia,
                 ReaderBackground::Sage,
+                ReaderBackground::Blush,
+                ReaderBackground::Stone,
                 ReaderBackground::Night,
             ] {
                 let (surface, text) = reader_palette(background, theme);
@@ -1002,6 +1024,8 @@ mod reader_scene_palette_tests {
                 ReaderBackground::Paper,
                 ReaderBackground::Sepia,
                 ReaderBackground::Sage,
+                ReaderBackground::Blush,
+                ReaderBackground::Stone,
                 ReaderBackground::Night,
             ] {
                 let scene = reader_scene_palette(background, theme);
@@ -1020,6 +1044,12 @@ mod reader_scene_palette_tests {
                     0xf1e6_cfff,
                     0x3327_1bff,
                     0x9a48_2eff,
+                ),
+                (
+                    ReaderBackground::Stone,
+                    0xefef_edff,
+                    0x1f22_24ff,
+                    0x4555_66ff,
                 ),
                 (
                     ReaderBackground::Snow,

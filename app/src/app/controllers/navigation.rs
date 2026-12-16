@@ -875,7 +875,7 @@ impl App {
             id!(reader_background_paper),
             id!(reader_background_sepia),
             id!(reader_background_sage),
-            id!(reader_background_night),
+            id!(reader_background_blush),
             id!(reader_background_theme),
             id!(reader_turn_curl),
             id!(reader_turn_slide),

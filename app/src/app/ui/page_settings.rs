@@ -93,7 +93,7 @@ script_mod! {
             reader_background_paper := SettingsOptionTab{text: "纸白"}
             reader_background_sepia := SettingsOptionTab{text: "米黄"}
             reader_background_sage := SettingsOptionTab{text: "浅绿"}
-            reader_background_night := SettingsOptionTab{text: "夜间"}
+            reader_background_blush := SettingsOptionTab{text: "杏粉"}
             reader_background_theme := SettingsOptionTab{text: "跟随主题"}
         }
     }

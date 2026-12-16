@@ -224,11 +224,11 @@ impl ReaderControls<'_> {
         set_text!(card_copied_btn, "copy_word");
         set_text!(card_context_title, "book_context");
         set_text!(reader_mode_original, "reader_mode_original");
-        set_text!(reader_mode_quiet, "reader_mode_quiet");
+        set_text!(reader_mode_blush, "reader_mode_blush");
         set_text!(reader_mode_paper, "reader_mode_paper");
         set_text!(reader_mode_sepia, "reader_mode_sepia");
         set_text!(reader_mode_calm, "reader_mode_calm");
-        set_text!(reader_mode_snow, "reader_mode_snow");
+        set_text!(reader_mode_stone, "reader_mode_stone");
         set_text!(reader_quick_pen_label, "reader_pen");
         set_text!(reader_preview_heading, "reader_preview");
 
@@ -319,7 +319,7 @@ impl ReaderControls<'_> {
         set_text!(reader_background_paper, "background_paper");
         set_text!(reader_background_sepia, "background_sepia");
         set_text!(reader_background_sage, "background_sage");
-        set_text!(reader_background_night, "background_night");
+        set_text!(reader_background_blush, "background_blush");
         set_text!(reader_background_theme, "background_theme");
         self.ui
             .label(cx, ids!(reader_columns_label))

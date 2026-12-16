@@ -112,6 +112,12 @@ script_mod! {
     let ReaderCodeViewSage = ReaderCodeViewLight{editor +:{scroll_bars +:{
         scroll_bar_y +:{draw_bg +:{color:#becdb8 color_hover:#607065 color_drag:#3e6850}}
     }}}
+    let ReaderCodeViewBlush = ReaderCodeViewLight{editor +:{scroll_bars +:{
+        scroll_bar_y +:{draw_bg +:{color:#e0d0c8 color_hover:#7b6865 color_drag:#a34b54}}
+    }}}
+    let ReaderCodeViewStone = ReaderCodeViewLight{editor +:{scroll_bars +:{
+        scroll_bar_y +:{draw_bg +:{color:#d4d5d2 color_hover:#666b70 color_drag:#455566}}
+    }}}
     let ReaderCodeViewNight = ReaderCodeView{editor +:{scroll_bars +:{
         scroll_bar_y +:{draw_bg +:{color:#46505a color_hover:#9a9b99 color_drag:#b7c9a6}}
     }}}
@@ -271,6 +277,14 @@ script_mod! {
             CodeSage := ReaderCodePara{
                 draw_bg +: {color: #e7efe3 border_color: #becdb8}
                 code_view := ReaderCodeViewSage{}
+            }
+            CodeBlush := ReaderCodePara{
+                draw_bg +: {color: #f7efea border_color: #e0d0c8}
+                code_view := ReaderCodeViewBlush{}
+            }
+            CodeStone := ReaderCodePara{
+                draw_bg +: {color: #efefed border_color: #d4d5d2}
+                code_view := ReaderCodeViewStone{}
             }
             CodeNight := ReaderCodePara{
                 draw_bg +: {color: #20252b border_color: #46505a}

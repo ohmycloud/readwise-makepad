@@ -179,12 +179,15 @@ impl App {
                     .widget(cx, ids!(reader_customise_font_choice))
                     .area(),
             );
-            font_menu_rect(
-                self.nav.responsive_window_size,
-                self.nav.safe_area_insets,
-                input,
-            )
-        });
+            (input.size.x > 0.0 && input.size.y > 0.0).then(|| {
+                font_menu_rect(
+                    self.nav.responsive_window_size,
+                    self.nav.safe_area_insets,
+                    input,
+                )
+            })
+        })
+        .flatten();
         // Capture includes an open submenu without stretching the section card.
         let top = font_menu.map_or(arrow_rect.pos.y, |m| m.pos.y.min(arrow_rect.pos.y));
         let bottom = font_menu.map_or(rect.pos.y + rect.size.y, |m| {
@@ -249,11 +252,11 @@ impl App {
         let mode_width = ((rect.size.x - padding * 2.0 - 16.0) / 3.0).max(44.0);
         for id in [
             id!(reader_mode_original),
-            id!(reader_mode_quiet),
+            id!(reader_mode_blush),
             id!(reader_mode_paper),
             id!(reader_mode_sepia),
             id!(reader_mode_calm),
-            id!(reader_mode_snow),
+            id!(reader_mode_stone),
         ] {
             let mut button = self.ui.widget(cx, &[id]);
             script_apply_eval!(cx, button, {width: #(mode_width) draw_text +: {text_style +: {font_size: 12.0}}});
@@ -498,6 +501,9 @@ impl App {
         self.ui
             .widget(cx, ids!(reader_customise_font_menu))
             .set_visible(cx, false);
+        self.ui
+            .widget(cx, ids!(reader_customise_modal.content))
+            .redraw(cx);
         self.sync_reader_customise_anchor(cx);
     }
 
@@ -731,6 +737,9 @@ impl App {
             controls
                 .widget(cx, ids!(reader_customise_font_scroll))
                 .set_scroll_pos(cx, DVec2::default());
+            controls
+                .widget(cx, ids!(reader_customise_modal.content))
+                .redraw(cx);
             self.sync_reader_customise_anchor(cx);
         }
         for (id, font) in crate::reader_settings_panel::font_option_ids()

@@ -786,7 +786,7 @@ impl App {
                     reader_background_paper,
                     reader_background_sepia,
                     reader_background_sage,
-                    reader_background_night,
+                    reader_background_blush,
                     reader_background_theme
                 ),
             )
@@ -797,7 +797,7 @@ impl App {
                 match index {
                     1 => ReaderBackground::Sepia,
                     2 => ReaderBackground::Sage,
-                    3 => ReaderBackground::Night,
+                    3 => ReaderBackground::Blush,
                     4 => ReaderBackground::FollowTheme,
                     _ => ReaderBackground::Paper,
                 },
@@ -916,7 +916,7 @@ impl ReaderControls<'_> {
             (id!(reader_background_paper), ReaderBackground::Paper),
             (id!(reader_background_sepia), ReaderBackground::Sepia),
             (id!(reader_background_sage), ReaderBackground::Sage),
-            (id!(reader_background_night), ReaderBackground::Night),
+            (id!(reader_background_blush), ReaderBackground::Blush),
             (id!(reader_background_theme), ReaderBackground::FollowTheme),
         ] {
             self.ui

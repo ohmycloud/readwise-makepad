@@ -147,14 +147,14 @@ script_mod! {
                             View{
                                 width: Fill height: 42 flow: Right spacing: 8
                                 reader_mode_original := ButtonFlat{width: 88 height: 42 margin: 0 enable_long_press: true text: "Original"}
-                                reader_mode_quiet := ButtonFlat{width: 88 height: 42 margin: 0 enable_long_press: true text: "Quiet"}
+                                reader_mode_blush := ButtonFlat{width: 88 height: 42 margin: 0 enable_long_press: true text: "Blush"}
                                 reader_mode_paper := ButtonFlat{width: 88 height: 42 margin: 0 enable_long_press: true text: "Paper"}
                             }
                             View{
                                 width: Fill height: 42 flow: Right spacing: 8
                                 reader_mode_sepia := ButtonFlat{width: 88 height: 42 margin: 0 enable_long_press: true text: "Sepia"}
                                 reader_mode_calm := ButtonFlat{width: 88 height: 42 margin: 0 enable_long_press: true text: "Calm"}
-                                reader_mode_snow := ButtonFlat{width: 88 height: 42 margin: 0 enable_long_press: true text: "Snow"}
+                                reader_mode_stone := ButtonFlat{width: 88 height: 42 margin: 0 enable_long_press: true text: "Stone"}
                             }
                         }
                         reader_quick_pen_row := View{
@@ -409,12 +409,13 @@ script_mod! {
             // without resizing any settings section or shrinking text.
             reader_customise_font_menu := RoundedShadowView{
                 visible: false width: 180 height: 264
-                new_batch: true flow: Down padding: 3
+                flow: Down padding: 3
                 draw_bg.color: theme.color_bg_container
-                draw_bg.border_radius: 3.0
-                draw_bg.border_size: 0.75
-                draw_bg.shadow_color: #0000
-                draw_bg.shadow_radius: 0.0
+                draw_bg.border_radius: 6.0
+                draw_bg.border_size: 1.0
+                draw_bg.shadow_color: #0002
+                draw_bg.shadow_radius: 10.0
+                draw_bg.shadow_offset: vec2(0, 4)
                 reader_customise_font_scroll := ScrollYView{
                     width: Fill height: Fill flow: Down spacing: 0
                     scroll_bars +: {scroll_bar_y +: {draw_bg +: {

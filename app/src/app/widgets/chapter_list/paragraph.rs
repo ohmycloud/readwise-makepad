@@ -76,6 +76,8 @@ impl ChapterList {
             ReaderBackground::Quiet => id!(CodeQuiet),
             ReaderBackground::Sepia => id!(CodeSepia),
             ReaderBackground::Sage => id!(CodeSage),
+            ReaderBackground::Blush => id!(CodeBlush),
+            ReaderBackground::Stone => id!(CodeStone),
             ReaderBackground::Snow => id!(CodeSnow),
             ReaderBackground::Night => id!(CodeNight),
             ReaderBackground::FollowTheme if reader_theme == ReaderTheme::Light => {

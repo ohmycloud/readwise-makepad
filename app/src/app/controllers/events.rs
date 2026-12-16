@@ -160,7 +160,17 @@ impl App {
                     cx,
                     self.ui.widget(cx, ids!(reader_customise_font_menu)).area(),
                 );
-                if !menu.contains(scroll.abs) {
+                let trigger = current_clipped_rect(
+                    cx,
+                    self.ui
+                        .widget(cx, ids!(reader_customise_font_choice))
+                        .area(),
+                );
+                if scroll.scroll.length() >= 2.0
+                    && menu.size.x > 0.0
+                    && !menu.contains(scroll.abs)
+                    && !trigger.contains(scroll.abs)
+                {
                     self.close_reader_customise_dropdowns(cx);
                     return None;
                 }

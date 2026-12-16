@@ -223,6 +223,8 @@ mod customise_highlight_tests {
             ReaderBackground::Paper,
             ReaderBackground::Sepia,
             ReaderBackground::Sage,
+            ReaderBackground::Blush,
+            ReaderBackground::Stone,
             ReaderBackground::Night,
             ReaderBackground::Quiet,
             ReaderBackground::Snow,

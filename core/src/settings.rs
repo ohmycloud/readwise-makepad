@@ -140,6 +140,8 @@ pub enum ReaderBackground {
     Quiet,
     Sepia,
     Sage,
+    Blush,
+    Stone,
     Snow,
     Night,
 }
@@ -153,6 +155,8 @@ impl ReaderBackground {
             Self::Quiet => "quiet",
             Self::Sepia => "sepia",
             Self::Sage => "sage",
+            Self::Blush => "blush",
+            Self::Stone => "stone",
             Self::Snow => "snow",
             Self::Night => "night",
         }
@@ -165,6 +169,8 @@ impl ReaderBackground {
             "quiet" => Self::Quiet,
             "sepia" | "bold" => Self::Sepia,
             "sage" => Self::Sage,
+            "blush" => Self::Blush,
+            "stone" => Self::Stone,
             "snow" => Self::Snow,
             "night" => Self::Night,
             _ => Self::Paper,
@@ -612,6 +618,8 @@ mod tests {
             ReaderBackground::Quiet,
             ReaderBackground::Sepia,
             ReaderBackground::Sage,
+            ReaderBackground::Blush,
+            ReaderBackground::Stone,
             ReaderBackground::Snow,
             ReaderBackground::Night,
         ] {

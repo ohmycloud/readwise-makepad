@@ -6,11 +6,11 @@ use readwise_core::settings::ReaderBackground;
 pub fn theme_modes() -> [(LiveId, ReaderBackground); 6] {
     [
         (id!(reader_mode_original), ReaderBackground::Original),
-        (id!(reader_mode_quiet), ReaderBackground::Quiet),
+        (id!(reader_mode_blush), ReaderBackground::Blush),
         (id!(reader_mode_paper), ReaderBackground::Paper),
         (id!(reader_mode_sepia), ReaderBackground::Sepia),
         (id!(reader_mode_calm), ReaderBackground::Sage),
-        (id!(reader_mode_snow), ReaderBackground::Snow),
+        (id!(reader_mode_stone), ReaderBackground::Stone),
     ]
 }
 
@@ -79,11 +79,13 @@ mod theme_action_tests {
                 id == other_id || background == other_background
             }));
         }
+        assert_eq!(modes[1], (id!(reader_mode_blush), ReaderBackground::Blush));
         assert_eq!(modes[3], (id!(reader_mode_sepia), ReaderBackground::Sepia));
-        assert_eq!(modes[5], (id!(reader_mode_snow), ReaderBackground::Snow));
+        assert_eq!(modes[5], (id!(reader_mode_stone), ReaderBackground::Stone));
         for (key, zh, en) in [
+            ("reader_mode_blush", "杏粉", "Blush"),
             ("reader_mode_sepia", "复古", "Sepia"),
-            ("reader_mode_snow", "雪白", "Snow"),
+            ("reader_mode_stone", "素灰", "Stone"),
         ] {
             assert_eq!(
                 crate::i18n::text(readwise_core::settings::AppLanguage::Chinese, key),
