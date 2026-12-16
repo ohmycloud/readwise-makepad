@@ -6,35 +6,6 @@ script_mod! {
     use mod.prelude.widgets.*
     use mod.widgets.*
 
-    // Keep the slider's native drag handling while drawing the reading controls
-    // as a quiet gray track, cyan progress, and an always-visible white thumb.
-    let ReaderLayoutSlider = SliderMinimal{
-        width: Fill height: 24
-        margin: 0
-        label_walk: Walk{width: 0 height: 0 margin: 0}
-        text_input: TextInput{width: 0 height: 0}
-        draw_bg +: {
-            label_size: 0.
-            pixel: fn() {
-                let sdf = Sdf2d.viewport(self.pos * self.rect_size)
-                let radius = 8.
-                let center_y = self.rect_size.y * 0.5
-                let track_x = radius
-                let track_width = max(0., self.rect_size.x - radius * 2.)
-                let thumb_x = track_x + track_width * self.slide_pos
-
-                sdf.box(track_x, center_y - 2.5, track_width, 5., 2.)
-                sdf.fill(#b9c2c6)
-                sdf.box(track_x, center_y - 2.5, max(0., thumb_x - track_x), 5., 2.)
-                sdf.fill(#20b9c5)
-                sdf.circle(thumb_x, center_y, radius)
-                sdf.fill_keep(#fff)
-                sdf.stroke(#cbd5d8, 1.)
-                return sdf.result
-            }
-        }
-    }
-
     mod.widgets.ReaderImageModal = Modal{
         content +: {
             width: Fill height: Fill
@@ -285,34 +256,31 @@ script_mod! {
                             flow: Right spacing: 8
                             align: Align{y: 0.5}
                             reader_customise_size_minus := ButtonFlat{width: 32 height: 32 margin: 0 padding: 0 text: "−" draw_text.text_style.font_size: 19}
-                            reader_customise_size_slider := ReaderLayoutSlider{
+                            reader_customise_size_slider := mod.widgets.ThemeSlider{
                                 min: 8. max: 20. step: 1. precision: 0
-                                draw_bg +: {
-                                    pixel: fn() {
-                                        let sdf = Sdf2d.viewport(self.pos * self.rect_size)
-                                        let radius = 7.0
-                                        let cy = self.rect_size.y * 0.5
-                                        let tw = max(0.0, self.rect_size.x - radius * 2.0)
-                                        let tx = radius + tw * self.slide_pos
-                                        sdf.box(radius, cy - 1.5, tw, 3.0, 1.0)
-                                        sdf.fill(#b9b5aa)
-                                        sdf.box(radius, cy - 1.5, tw * self.slide_pos, 3.0, 1.0)
-                                        sdf.fill(#3c7d40)
-                                        sdf.circle(tx, cy, radius)
-                                        sdf.fill(#3c7d40)
-                                        return sdf.result
-                                    }
-                                }
                             }
                             reader_customise_size_plus := ButtonFlat{width: 32 height: 32 margin: 0 padding: 0 text: "+" draw_text.text_style.font_size: 19}
                             reader_customise_size_value := Label{width: 24 text: "11"}
                         }
                     }
-                    reader_customise_gloss_title := Label{
-                        text: "Word Annotations"
-                        draw_text.text_style.font_size: 13
+                    reader_customise_gloss_header_row := View{
+                        width: Fill height: Fit
+                        flow: Right spacing: 8
+                        align: Align{y: 0.5}
+                        reader_customise_gloss_title := Label{
+                            width: Fit height: Fit
+                            padding: 0
+                            text: "生词注音"
+                            draw_text.text_style.font_size: 13
+                        }
+                        reader_customise_gloss_enable := CheckBox{
+                            width: 22 height: 22
+                            margin: 0 padding: 0
+                            align: Align{x: 0.5 y: 0.5}
+                            label_walk: Walk{width: 0 height: 0 margin: 0}
+                            text: ""
+                        }
                     }
-                    reader_customise_gloss_enable := CheckBox{text: "Show word annotations"}
                     reader_customise_gloss_size_row := View{
                         width: Fill height: Fit flow: Right spacing: 8
                         align: Align{y: 0.5}
@@ -321,7 +289,7 @@ script_mod! {
                             width: Fill height: Fit
                             flow: Right spacing: 8
                             align: Align{y: 0.5}
-                            reader_customise_gloss_size_slider := ReaderLayoutSlider{min: 6. max: 12. step: 0. precision: 1}
+                            reader_customise_gloss_size_slider := mod.widgets.ThemeSlider{min: 6. max: 12. step: 0. precision: 1}
                             reader_customise_gloss_size_value := Label{width: 58 text: "7.5"}
                         }
                     }

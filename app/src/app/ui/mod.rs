@@ -26,6 +26,29 @@ script_mod! {
         draw_text.text_style.font_size: 10
     }
 
+    let SidebarNavItem = ButtonFlatter{
+        width: Fill height: 36 margin: 0 spacing: 10
+        padding: Inset{left: 12 right: 10}
+        align: Align{x: 0.0 y: 0.5}
+        icon_walk: Walk{width: 17 height: 17}
+        draw_bg +: {
+            border_size: 0.0
+            border_radius: 3.5
+            border_color: theme.color_highlight
+            pixel: fn() {
+                let sdf = Sdf2d.viewport(self.pos * self.rect_size)
+                sdf.box(0.0, 0.0, self.rect_size.x, self.rect_size.y, self.border_radius)
+                sdf.fill(self.face_fill())
+                if self.border_size > 0.5 {
+                    let bar_h = max(14.0, self.rect_size.y - 16.0)
+                    sdf.box(0.0, (self.rect_size.y - bar_h) * 0.5, 3.0, bar_h, 1.5)
+                    sdf.fill(self.border_color)
+                }
+                return sdf.result
+            }
+        }
+    }
+
     startup() do #(App::script_component(vm)){
         ui: Root{
             main_window := Window{
@@ -124,84 +147,54 @@ script_mod! {
                         width: Fill height: Fill
                         flow: Right
                         sidebar := SolidView{
-                        width: 176 height: Fill
-                        flow: Down padding: Inset{left: 12 right: 12 top: 16 bottom: 12} spacing: 4
+                        width: 172 height: Fill
+                        flow: Down padding: Inset{left: 10 right: 10 top: 14 bottom: 12} spacing: 2
                         draw_bg.color: theme.color_bg_app
                         app_title := Label{
-                            padding: Inset{left: 10 bottom: 10}
+                            padding: Inset{left: 12 right: 10 top: 2 bottom: 14}
                             text: "ReadWise"
                             draw_text.text_style: theme.font_bold{font_size: 17}
                         }
-                        nav_library := ButtonFlatter{
-                            width: Fill height: 38 margin: 0 spacing: 10
-                            padding: Inset{left: 10 right: 10}
-                            align: Align{x: 0.0 y: 0.5}
-                            icon_walk: Walk{width: 18 height: 18}
+                        nav_library := SidebarNavItem{
                             draw_icon +: {svg: crate_resource("self:resources/icons/nav_shelf.svg")}
-                            draw_bg.border_radius: 8.0
                             text: "书库"
                         }
-                        nav_reader := ButtonFlatter{
-                            width: Fill height: 38 margin: 0 spacing: 10
-                            padding: Inset{left: 10 right: 10}
-                            align: Align{x: 0.0 y: 0.5}
-                            icon_walk: Walk{width: 18 height: 18}
+                        nav_reader := SidebarNavItem{
                             draw_icon +: {svg: crate_resource("self:resources/icons/nav_reading.svg")}
-                            draw_bg.border_radius: 8.0
                             text: "阅读"
                         }
-                        nav_chat := ButtonFlatter{
-                            width: Fill height: 38 margin: 0 spacing: 10
-                            padding: Inset{left: 10 right: 10}
-                            align: Align{x: 0.0 y: 0.5}
-                            icon_walk: Walk{width: 18 height: 18}
-                            draw_icon +: {svg: crate_resource("self:resources/icons/nav_chat.svg")}
-                            draw_bg.border_radius: 8.0
-                            text: "AI 对话"
-                        }
-                        nav_skills := ButtonFlatter{
-                            width: Fill height: 38 margin: 0 spacing: 10
-                            padding: Inset{left: 10 right: 10}
-                            align: Align{x: 0.0 y: 0.5}
-                            icon_walk: Walk{width: 18 height: 18}
-                            draw_icon +: {svg: crate_resource("self:resources/icons/nav_skills.svg")}
-                            draw_bg.border_radius: 8.0
-                            text: "AI 技能"
-                        }
-                        nav_vocab := ButtonFlatter{
-                            width: Fill height: 38 margin: 0 spacing: 10
-                            padding: Inset{left: 10 right: 10}
-                            align: Align{x: 0.0 y: 0.5}
-                            icon_walk: Walk{width: 18 height: 18}
+                        nav_vocab := SidebarNavItem{
                             draw_icon +: {svg: crate_resource("self:resources/icons/nav_vocab.svg")}
-                            draw_bg.border_radius: 8.0
                             text: "生词本"
                         }
-                        nav_statistics := ButtonFlatter{
-                            width: Fill height: 38 margin: 0 spacing: 10
-                            padding: Inset{left: 10 right: 10}
-                            align: Align{x: 0.0 y: 0.5}
-                            icon_walk: Walk{width: 18 height: 18}
+                        nav_statistics := SidebarNavItem{
                             draw_icon +: {svg: crate_resource("self:resources/icons/nav_time.svg")}
-                            draw_bg.border_radius: 8.0
                             text: "统计"
                         }
-                        nav_settings := ButtonFlatter{
-                            width: Fill height: 38 margin: 0 spacing: 10
-                            padding: Inset{left: 10 right: 10}
-                            align: Align{x: 0.0 y: 0.5}
-                            icon_walk: Walk{width: 18 height: 18}
-                            draw_icon +: {svg: crate_resource("self:resources/icons/reader_settings.svg")}
-                            draw_bg.border_radius: 8.0
-                            text: "设置"
+                        nav_chat := SidebarNavItem{
+                            draw_icon +: {svg: crate_resource("self:resources/icons/nav_chat.svg")}
+                            text: "AI 对话"
+                        }
+                        nav_skills := SidebarNavItem{
+                            draw_icon +: {svg: crate_resource("self:resources/icons/nav_skills.svg")}
+                            text: "AI 技能"
                         }
                         sidebar_fill := View{ width: Fill height: Fill }
                         db_status := Label{
                             visible: false
                             width: Fill
-                            padding: Inset{left: 10 right: 6}
+                            padding: Inset{left: 12 right: 6 bottom: 6}
                             text: ""
                             draw_text.text_style.font_size: 9.5
+                        }
+                        sidebar_footer_divider := SolidView{
+                            width: Fill height: 1
+                            margin: Inset{left: 8 right: 8 top: 6 bottom: 6}
+                            draw_bg.color: theme.color_bevel
+                        }
+                        nav_settings := SidebarNavItem{
+                            draw_icon +: {svg: crate_resource("self:resources/icons/reader_settings.svg")}
+                            text: "设置"
                         }
                     }
                     sidebar_divider := SolidView{

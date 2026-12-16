@@ -780,9 +780,9 @@ impl App {
                     .text_input(cx, ids!(ai_endpoint))
                     .set_text(cx, &settings.endpoint);
                 self.configure_ai_backend(cx);
-                self.ui
-                    .label(cx, ids!(ai_settings_status))
-                    .set_text(cx, localized("AI 设置已保存 ✓", "AI settings saved ✓"));
+                let status = self.ui.label(cx, ids!(ai_settings_status));
+                status.set_text(cx, localized("AI 设置已保存 ✓", "AI settings saved ✓"));
+                status.set_visible(cx, true);
             }
             AiStateAction::ThreadSaved(thread_id) => {
                 if self.ai.chat_thread_id.as_deref() == Some(thread_id.as_str()) {
@@ -790,7 +790,8 @@ impl App {
                 }
             }
             AiStateAction::Error(error) => {
-                self.ui.label(cx, ids!(ai_settings_status)).set_text(
+                let status = self.ui.label(cx, ids!(ai_settings_status));
+                status.set_text(
                     cx,
                     &if app_language() == AppLanguage::English {
                         format!("AI data operation failed: {error}")
@@ -798,6 +799,7 @@ impl App {
                         format!("AI 数据操作失败：{error}")
                     },
                 );
+                status.set_visible(cx, true);
                 self.set_chat_status(
                     cx,
                     &if app_language() == AppLanguage::English {
@@ -978,20 +980,22 @@ impl App {
                 api_key: controls.text_input(cx, ids!(ai_api_key)).text(),
             });
             if let Err(error) = &settings {
-                controls
-                    .label(cx, ids!(ai_settings_status))
-                    .set_text(cx, error);
+                let status = controls.label(cx, ids!(ai_settings_status));
+                status.set_text(cx, error);
+                status.set_visible(cx, true);
             } else if let Ok(settings) = settings {
                 if settings.model.is_empty() {
-                    controls.label(cx, ids!(ai_settings_status)).set_text(
+                    let status = controls.label(cx, ids!(ai_settings_status));
+                    status.set_text(
                         cx,
                         localized("模型名称不能为空", "Model name cannot be empty"),
                     );
+                    status.set_visible(cx, true);
                     return;
                 }
-                controls
-                    .label(cx, ids!(ai_settings_status))
-                    .set_text(cx, localized("正在保存…", "Saving…"));
+                let status = controls.label(cx, ids!(ai_settings_status));
+                status.set_text(cx, localized("正在保存…", "Saving…"));
+                status.set_visible(cx, true);
                 spawn_save_ai_settings(settings);
             }
         }

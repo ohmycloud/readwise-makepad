@@ -25,8 +25,18 @@ impl ReaderControls<'_> {
                 &[],
             );
         }
-        for id in [id!(library_tag_filter), id!(import_epub_btn)] {
-            apply_library_control_palette(cx, self.ui.widget(cx, &[id]), palette);
+        apply_library_control_palette(cx, self.ui.widget(cx, ids!(library_tag_filter)), palette);
+        for id in [
+            id!(library_view_segment),
+            id!(vocab_filters),
+            id!(language_options),
+            id!(theme_options),
+            id!(reader_background_options),
+            id!(reader_turn_mode_options),
+            id!(reader_columns_options),
+            id!(line_spacing_options),
+        ] {
+            apply_segmented_container_palette(cx, self.ui.widget(cx, &[id]), palette);
         }
         for id in [id!(library_view_list), id!(library_view_grid)] {
             apply_radio_tab_palette(cx, self.ui.widget(cx, &[id]), palette);
@@ -61,16 +71,24 @@ impl ReaderControls<'_> {
             id!(vocab_review_panel),
             id!(profile_tools),
             id!(reading_continue_card),
+            id!(skills_left),
+            id!(skill_editor),
+        ] {
+            apply_reader_card_palette(cx, self.ui.widget(cx, &[id]), palette);
+        }
+        for id in [
             id!(stat_today_card),
             id!(stat_total_card),
             id!(stat_days_card),
             id!(stat_books_card),
             id!(reading_chart_card),
             id!(vocab_chart_card),
-            id!(skills_left),
-            id!(skill_editor),
+            id!(settings_reading_card),
+            id!(settings_annotations_card),
+            id!(settings_highlights_card),
+            id!(settings_ai_card),
         ] {
-            apply_reader_card_palette(cx, self.ui.widget(cx, &[id]), palette);
+            apply_quiet_section_palette(cx, self.ui.widget(cx, &[id]), palette);
         }
         let chart_vocab = if background == ReaderBackground::Night
             || (background == ReaderBackground::FollowTheme
@@ -85,8 +103,8 @@ impl ReaderControls<'_> {
             .widget(cx, ids!(reading_chart))
             .borrow_mut::<StatsBars>()
         {
-            chart.draw_bg.color = palette.card;
-            chart.draw_grid.color = palette.border;
+            chart.draw_bg.color = palette.surface;
+            chart.draw_grid.color = vec4(palette.border.x, palette.border.y, palette.border.z, 0.55);
             chart.draw_bar.color = palette.accent;
             chart.draw_bg.redraw(cx);
         }
@@ -95,8 +113,8 @@ impl ReaderControls<'_> {
             .widget(cx, ids!(vocab_chart))
             .borrow_mut::<StatsBars>()
         {
-            chart.draw_bg.color = palette.card;
-            chart.draw_grid.color = palette.border;
+            chart.draw_bg.color = palette.surface;
+            chart.draw_grid.color = vec4(palette.border.x, palette.border.y, palette.border.z, 0.55);
             chart.draw_bar.color = chart_vocab;
             chart.draw_bg.redraw(cx);
         }
@@ -110,7 +128,6 @@ impl ReaderControls<'_> {
             id!(vocab_review_reveal),
             id!(vocab_review_again),
             id!(vocab_review_known),
-            id!(statistics_refresh),
             id!(skill_new),
             id!(skill_active_edit),
             id!(skill_cancel),
@@ -120,9 +137,13 @@ impl ReaderControls<'_> {
             apply_reader_button_palette(cx, self.ui.widget(cx, &[id]), page_button_palette);
         }
         for id in [
+            id!(import_epub_btn),
+            id!(reading_continue),
             id!(vocab_start_review),
             id!(skill_save),
             id!(chat_send),
+            id!(ai_save),
+            id!(local_ai_start),
             id!(library_tag_save),
             id!(library_rename_save),
         ] {
@@ -153,6 +174,14 @@ impl ReaderControls<'_> {
             id!(reader_spacing_relaxed),
         ] {
             apply_radio_tab_palette(cx, self.ui.widget(cx, &[id]), palette);
+        }
+        for id in [
+            id!(font_size_slider),
+            id!(gloss_size_slider),
+            id!(reader_customise_size_slider),
+            id!(reader_customise_gloss_size_slider),
+        ] {
+            apply_slider_palette(cx, self.ui.widget(cx, &[id]), palette);
         }
         // Keep dropdowns and checkboxes aligned with the active reading scene.
         for id in [
@@ -229,7 +258,6 @@ impl ReaderControls<'_> {
             id!(profile_chat),
             id!(profile_skills),
             id!(profile_settings),
-            id!(reading_continue),
             id!(reading_browse),
             id!(profile_back),
         ] {
@@ -250,23 +278,25 @@ impl ReaderControls<'_> {
         }
 
         for id in [
-            id!(font_dec),
-            id!(font_inc),
-            id!(gloss_dec),
-            id!(gloss_inc),
-            id!(ai_save),
+            id!(statistics_refresh),
             id!(reload_button),
-            id!(local_ai_start),
             id!(local_ai_save),
             id!(local_ai_stop),
         ] {
-            apply_reader_button_palette(cx, self.ui.widget(cx, &[id]), page_button_palette);
+            apply_reader_toolbar_button_palette(cx, self.ui.widget(cx, &[id]), palette, false);
         }
+        let quiet_input_palette = ReaderScenePalette {
+            border: vec4(palette.border.x, palette.border.y, palette.border.z, 0.55),
+            ..palette
+        };
+        let card_input_palette = ReaderScenePalette {
+            field: palette.surface,
+            border: vec4(palette.border.x, palette.border.y, palette.border.z, 0.55),
+            ..palette
+        };
         for id in [
             id!(vocab_search),
             id!(chat_input),
-            id!(skill_name_input),
-            id!(skill_content_input),
             id!(ai_endpoint),
             id!(ai_model),
             id!(ai_api_key),
@@ -277,7 +307,10 @@ impl ReaderControls<'_> {
             id!(local_ai_threads),
             id!(local_ai_gpu_layers),
         ] {
-            apply_reader_input_palette(cx, self.ui.widget(cx, &[id]), page_button_palette);
+            apply_reader_input_palette(cx, self.ui.widget(cx, &[id]), quiet_input_palette);
+        }
+        for id in [id!(skill_name_input), id!(skill_content_input)] {
+            apply_reader_input_palette(cx, self.ui.widget(cx, &[id]), card_input_palette);
         }
         apply_reader_surface_palette(
             cx,
@@ -383,7 +416,6 @@ impl ReaderControls<'_> {
             id!(library_rename_status),
             id!(library_import_instructions),
             id!(library_import_status),
-            id!(reader_scroll_hint),
             id!(gloss_color_title),
             id!(gloss_color_name),
             id!(gloss_bg_title),

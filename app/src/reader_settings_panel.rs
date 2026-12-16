@@ -389,7 +389,7 @@ pub fn font_menu_rect(size: DVec2, insets: SafeAreaInsets, input: Rect) -> Rect 
 
 /// Only top-level scroll children belong here. Nested colour controls follow
 /// their section owner; enabling annotations must not expose them in other tabs.
-pub fn section_widgets() -> [(LiveId, ReaderSettingsTab); 18] {
+pub fn section_widgets() -> [(LiveId, ReaderSettingsTab); 17] {
     use ReaderSettingsTab::*;
     [
         (id!(reader_customise_theme_section), Theme),
@@ -402,8 +402,7 @@ pub fn section_widgets() -> [(LiveId, ReaderSettingsTab); 18] {
         (id!(reader_customise_paragraph_row), Text),
         (id!(reader_customise_text_reset), Text),
         (id!(reader_preview), Annotations),
-        (id!(reader_customise_gloss_title), Annotations),
-        (id!(reader_customise_gloss_enable), Annotations),
+        (id!(reader_customise_gloss_header_row), Annotations),
         (id!(reader_customise_gloss_size_row), Annotations),
         (id!(reader_customise_gloss_color_row), Annotations),
         (id!(reader_customise_gloss_bg_row), Annotations),
@@ -1123,7 +1122,7 @@ mod tests {
                 assert_eq!(section_visible(tab, owner, id, true), tab == owner);
             }
         }
-        assert_eq!(ids.len(), 18);
+        assert_eq!(ids.len(), 17);
     }
 
     #[test]
@@ -1132,7 +1131,7 @@ mod tests {
         assert!(section_visible(
             Annotations,
             Annotations,
-            id!(reader_customise_gloss_enable),
+            id!(reader_customise_gloss_header_row),
             false
         ));
         assert!(section_visible(

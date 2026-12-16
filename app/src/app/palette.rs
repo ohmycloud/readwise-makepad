@@ -68,21 +68,23 @@ pub(in crate::app) fn reader_scene_palette(
     theme: ReaderTheme,
 ) -> ReaderScenePalette {
     let (surface, text) = reader_palette(background, theme);
+    // Quiet Ink & Air: unified signature vermilion/terracotta accent across light
+    // scenes, deep moss on Sage, and warm antique gold on dark scenes.
     let values = match background {
         ReaderBackground::Original => (
-            0xfaf9_f7ff,
-            0xf3f3_f3ff,
-            0xd8d8_d8ff,
-            0x6666_66ff,
-            0x365f_8dff,
+            0xfafa_f7ff,
+            0xefef_ecff,
+            0xdcdf_dcff,
+            0x666a_6eff,
+            0x9c50_39ff,
             0x2222_2214,
             0x2222_2228,
         ),
         ReaderBackground::Paper => (
             0xfffd_f8ff,
-            0xe9e4_d7ff,
-            0xd5cd_bdff,
-            0x716a_60ff,
+            0xeee8_daff,
+            0xd8d0_c0ff,
+            0x766f_64ff,
             0x9c50_39ff,
             0x2b29_2514,
             0x2b29_2528,
@@ -92,43 +94,43 @@ pub(in crate::app) fn reader_scene_palette(
             0xe2cf_acff,
             0xccb9_95ff,
             0x7562_4eff,
-            0x8556_2fff,
+            0x984c_31ff,
             0x3b30_2514,
             0x3b30_2528,
         ),
         ReaderBackground::Sage => (
-            0xf1f6_eeff,
-            0xd3df_cfff,
+            0xf2f7_efff,
+            0xd5e1_d0ff,
             0xbecd_b8ff,
-            0x6070_65ff,
-            0x3e68_50ff,
+            0x5e70_64ff,
+            0x386c_52ff,
             0x2734_2b14,
             0x2734_2b28,
         ),
         ReaderBackground::Sepia => (
             0xf8f0_dfff,
-            0xe6d8_bcff,
-            0xcbbd_a2ff,
-            0x8c78_5bff,
-            0x3b7a_3dff,
+            0xe4d5_b7ff,
+            0xcdbe_a3ff,
+            0x826e_55ff,
+            0x9a48_2eff,
             0x3327_1b14,
             0x3327_1b28,
         ),
         ReaderBackground::Snow => (
-            0xf8f9_f8ff,
-            0xf3f4_f3ff,
-            0xd8dc_d8ff,
-            0x6b70_6bff,
-            0x3b7a_3dff,
+            0xfafa_f7ff,
+            0xefef_ecff,
+            0xdcdf_dcff,
+            0x6b6f_73ff,
+            0x9c50_39ff,
             0x1415_1814,
             0x1415_1828,
         ),
         ReaderBackground::Night => (
-            0x282e_36ff,
-            0x343b_43ff,
-            0x4650_5aff,
-            0x9a9b_99ff,
-            0xb7c9_a6ff,
+            0x272d_35ff,
+            0x3138_42ff,
+            0x3f48_54ff,
+            0x9492_8aff,
+            0xd6b1_7dff,
             0xffffff14,
             0xffffff28,
         ),
@@ -137,7 +139,7 @@ pub(in crate::app) fn reader_scene_palette(
             0xc7c7_c7ff,
             0xb9b9_b9ff,
             0x6868_68ff,
-            0x365f_8dff,
+            0x9c50_39ff,
             0x3333_3314,
             0x3333_3328,
         ),
@@ -146,7 +148,7 @@ pub(in crate::app) fn reader_scene_palette(
             0x5959_59ff,
             0x6868_68ff,
             0xaaaa_aaff,
-            0xb8c8_dcff,
+            0xd6b1_7dff,
             0xffffff14,
             0xffffff28,
         ),
@@ -253,7 +255,7 @@ pub(in crate::app) fn apply_primary_button_palette(
             (ids!(draw_bg.border_color_down), pressed),
             (ids!(draw_bg.border_color_focus), accent),
         ],
-        &[],
+        &[(ids!(draw_bg.border_radius), 4.0)],
     );
 }
 
@@ -288,14 +290,51 @@ pub(in crate::app) fn apply_reader_card_palette(
     widget: WidgetRef,
     palette: ReaderScenePalette,
 ) {
+    let soft_border = vec4(palette.border.x, palette.border.y, palette.border.z, 0.50);
     apply_widget_paint(
         cx,
         widget,
         &[
             (ids!(draw_bg.color), palette.card),
-            (ids!(draw_bg.border_color), palette.border),
+            (ids!(draw_bg.border_color), soft_border),
         ],
         &[(ids!(draw_bg.border_size), 1.0)],
+    );
+}
+
+pub(in crate::app) fn apply_quiet_section_palette(
+    cx: &mut Cx,
+    widget: WidgetRef,
+    palette: ReaderScenePalette,
+) {
+    let hairline = vec4(palette.border.x, palette.border.y, palette.border.z, 0.55);
+    apply_widget_paint(
+        cx,
+        widget,
+        &[
+            (ids!(draw_bg.color), palette.surface),
+            (ids!(draw_bg.border_color), hairline),
+        ],
+        &[],
+    );
+}
+
+pub(in crate::app) fn apply_segmented_container_palette(
+    cx: &mut Cx,
+    widget: WidgetRef,
+    palette: ReaderScenePalette,
+) {
+    // Quiet Ink & Air: transparent option strip resting on a crisp 1px bottom hairline.
+    let clear = vec4(palette.surface.x, palette.surface.y, palette.surface.z, 0.0);
+    let hairline = vec4(palette.border.x, palette.border.y, palette.border.z, 0.78);
+    apply_widget_paint(
+        cx,
+        widget,
+        &[
+            (ids!(draw_bg.color), clear),
+            (ids!(draw_bg.border_color), hairline),
+        ],
+        &[],
     );
 }
 
@@ -487,7 +526,7 @@ pub(in crate::app) fn apply_library_control_palette(
             (ids!(draw_text.color_down), text),
             (ids!(draw_text.color_disabled), muted),
         ],
-        &[],
+        &[(ids!(draw_bg.border_radius), 3.5)],
     );
 }
 
@@ -497,22 +536,25 @@ pub(in crate::app) fn apply_radio_tab_palette(
     palette: ReaderScenePalette,
 ) {
     let surface = palette.surface;
-    let text = palette.text;
+    let text = reader_toolbar_ink(palette);
+    let hover_text = palette.text;
     let muted = palette.muted;
     let border = palette.border;
     let accent = palette.accent;
+    let clear = vec4(surface.x, surface.y, surface.z, 0.0);
+    let soft_border = vec4(border.x, border.y, border.z, 0.55);
     let hover = if is_touch_platform() {
         surface
     } else {
         palette.hover
     };
     let pressed = palette.pressed;
-    // Give the selected tab a subtle accent-tinted fill alongside its accent
-    // border and text so active choices stand out clearly on every theme.
+    // Quiet Ink & Air: borderless pill with a soft accent wash when active,
+    // resting on the strip's bottom hairline without any enclosing stroke.
     let active_fill = vec4(
-        surface.x + (accent.x - surface.x) * 0.10,
-        surface.y + (accent.y - surface.y) * 0.10,
-        surface.z + (accent.z - surface.z) * 0.10,
+        surface.x + (accent.x - surface.x) * 0.13,
+        surface.y + (accent.y - surface.y) * 0.13,
+        surface.z + (accent.z - surface.z) * 0.13,
         1.0,
     );
     apply_widget_paint(
@@ -525,18 +567,39 @@ pub(in crate::app) fn apply_radio_tab_palette(
             (ids!(draw_bg.color_disabled), surface),
             (ids!(draw_bg.color_hover), hover),
             (ids!(draw_bg.color_down), pressed),
-            (ids!(draw_bg.border_color), border),
+            (ids!(draw_bg.border_color), clear),
             (ids!(draw_bg.border_color_active), accent),
-            (ids!(draw_bg.border_color_hover), border),
-            (ids!(draw_bg.border_color_focus), border),
-            (ids!(draw_bg.border_color_down), border),
-            (ids!(draw_bg.border_color_disabled), border),
+            (ids!(draw_bg.border_color_hover), soft_border),
+            (ids!(draw_bg.border_color_focus), clear),
+            (ids!(draw_bg.border_color_down), soft_border),
+            (ids!(draw_bg.border_color_disabled), clear),
             (ids!(draw_text.color), text),
             (ids!(draw_text.color_active), accent),
-            (ids!(draw_text.color_hover), text),
+            (ids!(draw_text.color_hover), hover_text),
             (ids!(draw_text.color_focus), text),
-            (ids!(draw_text.color_down), text),
+            (ids!(draw_text.color_down), hover_text),
             (ids!(draw_text.color_disabled), muted),
+        ],
+        &[
+            (ids!(draw_bg.border_size), 0.0),
+            (ids!(draw_bg.border_radius), 3.5),
+        ],
+    );
+}
+
+pub(in crate::app) fn apply_slider_palette(
+    cx: &mut Cx,
+    widget: WidgetRef,
+    palette: ReaderScenePalette,
+) {
+    let track = vec4(palette.border.x, palette.border.y, palette.border.z, 0.90);
+    apply_widget_paint(
+        cx,
+        widget,
+        &[
+            (ids!(draw_bg.color), track),
+            (ids!(draw_bg.val_color), palette.accent),
+            (ids!(draw_bg.handle_color), palette.accent),
         ],
         &[],
     );
@@ -951,16 +1014,27 @@ mod reader_scene_palette_tests {
     #[test]
     fn sepia_and_snow_match_the_reference_and_share_scene_paints() {
         for theme in [ReaderTheme::Dark, ReaderTheme::Light] {
-            for (background, surface, text) in [
-                (ReaderBackground::Sepia, 0xf1e6_cfff, 0x3327_1bff),
-                (ReaderBackground::Snow, 0xffffff_ff, 0x1415_18ff),
+            for (background, surface, text, accent) in [
+                (
+                    ReaderBackground::Sepia,
+                    0xf1e6_cfff,
+                    0x3327_1bff,
+                    0x9a48_2eff,
+                ),
+                (
+                    ReaderBackground::Snow,
+                    0xffffff_ff,
+                    0x1415_18ff,
+                    0x9c50_39ff,
+                ),
             ] {
                 let expected = (Vec4f::from_u32(surface), Vec4f::from_u32(text));
                 assert_eq!(reader_palette(background, theme), expected);
                 let scene = reader_scene_palette(background, theme);
                 assert_eq!((scene.surface, scene.text), expected);
+                assert_ne!(scene.card, scene.surface);
                 assert_ne!(scene.field, scene.surface);
-                assert_eq!(scene.accent, Vec4f::from_u32(0x3b7a_3dff));
+                assert_eq!(scene.accent, Vec4f::from_u32(accent));
             }
         }
     }

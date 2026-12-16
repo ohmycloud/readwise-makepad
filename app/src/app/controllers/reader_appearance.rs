@@ -139,9 +139,6 @@ impl App {
         self.ui
             .view(cx, ids!(reader_columns_row))
             .set_visible(cx, mode.is_paged());
-        self.ui
-            .widget(cx, ids!(reader_scroll_hint))
-            .set_visible(cx, !mode.is_paged());
     }
 
     pub(in crate::app) fn handle_reader_settings_notice(
@@ -149,21 +146,22 @@ impl App {
         cx: &mut Cx,
         notice: &ReaderSettingsAction,
     ) {
-        let text = match notice {
-            ReaderSettingsAction::Saved => localized(
-                "阅读设置已自动保存在本机。",
-                "Reading settings saved on this device.",
-            )
-            .to_string(),
+        let hint = self.ui.label(cx, ids!(settings_hint));
+        match notice {
+            ReaderSettingsAction::Saved => {
+                hint.set_text(cx, "");
+                hint.set_visible(cx, false);
+            }
             ReaderSettingsAction::Error(error) => {
-                if app_language() == AppLanguage::English {
+                let text = if app_language() == AppLanguage::English {
                     format!("Failed to save reading settings: {error}")
                 } else {
                     format!("阅读设置保存失败：{error}")
-                }
+                };
+                hint.set_text(cx, &text);
+                hint.set_visible(cx, true);
             }
-        };
-        self.ui.label(cx, ids!(settings_hint)).set_text(cx, &text);
+        }
     }
 
     pub(in crate::app) fn reader_controls(&self) -> ReaderControls<'_> {
@@ -405,17 +403,15 @@ impl App {
     /// 安全区变化触发 LiveEdit，开发重载可能触发 ScriptReapply；两者都可能
     /// 覆盖运行时布局。恢复安全区、当前页面和控件投影，业务状态仍由 Rust 持有。
 
-    pub(in crate::app) fn adjust_font(&mut self, cx: &mut Cx, delta: f32) {
-        let new_size = {
-            let mut guard = READER_FONT_SIZE.write().unwrap();
-            let cur = guard.unwrap_or(READER_FONT_DEFAULT);
-            let v = (cur + delta).clamp(READER_FONT_MIN, READER_FONT_MAX);
-            *guard = Some(v);
-            v
-        };
+    pub(in crate::app) fn set_font_size(&mut self, cx: &mut Cx, size: f32) {
+        let new_size = size.clamp(READER_FONT_MIN, READER_FONT_MAX);
+        *READER_FONT_SIZE.write().unwrap() = Some(new_size);
         self.ui
             .label(cx, ids!(font_size_label))
             .set_text(cx, &format!("{:.0}", new_size));
+        self.ui
+            .slider(cx, ids!(font_size_slider))
+            .set_value(cx, new_size as f64);
         self.preview_reader_layout_change(cx);
         self.invalidate_reader_pagination_layout(cx);
         self.sync_reader_customise_controls(cx);
@@ -564,18 +560,21 @@ impl App {
         *crate::mark_span::HL_SLOT.write().unwrap() = settings.highlight_color_slot;
 
         if full_projection || previous.font_size != settings.font_size || language_changed {
-            self.ui.label(cx, ids!(font_size_label)).set_text(
-                cx,
-                &settings
-                    .font_size
-                    .map(|value| format!("{value:.0}"))
-                    .unwrap_or_else(|| tr("default").to_string()),
-            );
+            let display_size = settings.font_size.unwrap_or(READER_FONT_DEFAULT);
+            self.ui
+                .label(cx, ids!(font_size_label))
+                .set_text(cx, &format!("{display_size:.0}"));
+            self.ui
+                .slider(cx, ids!(font_size_slider))
+                .set_value(cx, display_size as f64);
         }
         if full_projection || previous.gloss_font_size != settings.gloss_font_size {
             self.ui
                 .label(cx, ids!(gloss_size_label))
                 .set_text(cx, &format!("{:.1}", settings.gloss_font_size));
+            self.ui
+                .slider(cx, ids!(gloss_size_slider))
+                .set_value(cx, settings.gloss_font_size as f64);
         }
         if full_projection || previous.gloss_enabled != settings.gloss_enabled {
             self.ui.check_box(cx, ids!(gloss_enable)).set_active(
@@ -641,10 +640,7 @@ impl App {
     }
 
     pub(in crate::app) fn persist_reader_settings(&mut self, cx: &mut Cx) {
-        self.ui.label(cx, ids!(settings_hint)).set_text(
-            cx,
-            localized("正在保存阅读设置…", "Saving reading settings…"),
-        );
+        let _ = cx;
         spawn_save_reader_settings(current_reader_settings());
     }
 
@@ -728,17 +724,18 @@ impl App {
     }
 
     /// 调整注音字号（clamp 到 [6, 12]）。
-    pub(in crate::app) fn adjust_gloss_font(&mut self, cx: &mut Cx, delta: f32) {
-        let new_size = {
-            let mut guard = crate::ruby_word::GLOSS_FONT_SIZE.write().unwrap();
-            *guard = (*guard + delta).clamp(6.0, 12.0);
-            *guard
-        };
+    pub(in crate::app) fn set_gloss_font_size(&mut self, cx: &mut Cx, size: f32) {
+        let new_size = size.clamp(6.0, 12.0);
+        *crate::ruby_word::GLOSS_FONT_SIZE.write().unwrap() = new_size;
         self.ui
             .label(cx, ids!(gloss_size_label))
             .set_text(cx, &format!("{:.1}", new_size));
+        self.ui
+            .slider(cx, ids!(gloss_size_slider))
+            .set_value(cx, new_size as f64);
         self.preview_reader_layout_change(cx);
         self.invalidate_reader_pagination_layout(cx);
+        self.sync_reader_customise_controls(cx);
         self.persist_reader_settings(cx);
     }
 
@@ -869,17 +866,38 @@ impl App {
                 },
             );
         }
-        if controls.button(cx, ids!(font_inc)).clicked(actions) {
-            self.adjust_font(cx, 1.0);
+        if let Some(value) = controls.slider(cx, ids!(font_size_slider)).slided(actions) {
+            let edge = (READER_FONT_MAX - READER_FONT_MIN) as f64 * 0.05;
+            let size = if value <= READER_FONT_MIN as f64 + edge {
+                READER_FONT_MIN
+            } else if value >= READER_FONT_MAX as f64 - edge {
+                READER_FONT_MAX
+            } else {
+                value.round() as f32
+            }
+            .clamp(READER_FONT_MIN, READER_FONT_MAX);
+            let current = READER_FONT_SIZE
+                .read()
+                .unwrap()
+                .unwrap_or(READER_FONT_DEFAULT);
+            if (size - current).abs() > f32::EPSILON {
+                self.set_font_size(cx, size);
+            }
         }
-        if controls.button(cx, ids!(font_dec)).clicked(actions) {
-            self.adjust_font(cx, -1.0);
-        }
-        if controls.button(cx, ids!(gloss_inc)).clicked(actions) {
-            self.adjust_gloss_font(cx, 0.5);
-        }
-        if controls.button(cx, ids!(gloss_dec)).clicked(actions) {
-            self.adjust_gloss_font(cx, -0.5);
+        if let Some(value) = controls.slider(cx, ids!(gloss_size_slider)).slided(actions) {
+            let edge = (12.0 - 6.0) * 0.05;
+            let size = if value <= 6.0 + edge {
+                6.0
+            } else if value >= 12.0 - edge {
+                12.0
+            } else {
+                ((value * 2.0).round() / 2.0) as f32
+            }
+            .clamp(6.0, 12.0);
+            let current = *crate::ruby_word::GLOSS_FONT_SIZE.read().unwrap();
+            if (size - current).abs() > f32::EPSILON {
+                self.set_gloss_font_size(cx, size);
+            }
         }
         self.handle_swatch_rows(cx, actions);
         if let Some(on) = controls.check_box(cx, ids!(gloss_enable)).changed(actions) {

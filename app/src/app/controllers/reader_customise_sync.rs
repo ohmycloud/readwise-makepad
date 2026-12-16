@@ -127,6 +127,12 @@ impl ReaderControls<'_> {
         ] {
             apply_reader_button_palette(cx, self.ui.widget(cx, &[id]), palette);
         }
+        for id in [
+            id!(reader_customise_size_slider),
+            id!(reader_customise_gloss_size_slider),
+        ] {
+            apply_slider_palette(cx, self.ui.widget(cx, &[id]), palette);
+        }
         // CheckBox mixes active colours after its ordinary label/background.
         // Project those too when previewing a draft theme without scene reload.
         let text = palette.text;

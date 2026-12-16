@@ -271,6 +271,9 @@ impl App {
         let theme = *READER_THEME.read().unwrap();
         let palette = navigation_palette_for_page(page, *READER_BACKGROUND.read().unwrap(), theme);
 
+        // Quiet Ink & Air (Scheme 2): sidebar merges seamlessly with the paper canvas,
+        // separated only by a whisper-thin hairline; the active nav item carries a 3px
+        // left accent bar + light hover wash rather than a heavy block fill.
         for id in [id!(sidebar), id!(mobile_safe_top), id!(mobile_nav)] {
             apply_reader_surface_palette(
                 cx,
@@ -279,12 +282,10 @@ impl App {
                 palette.border,
             );
         }
-        apply_reader_surface_palette(
-            cx,
-            controls.widget(cx, ids!(sidebar_divider)),
-            palette.border,
-            palette.border,
-        );
+        let soft_divider = vec4(palette.border.x, palette.border.y, palette.border.z, 0.50);
+        for id in [id!(sidebar_divider), id!(sidebar_footer_divider)] {
+            apply_reader_surface_palette(cx, controls.widget(cx, &[id]), soft_divider, soft_divider);
+        }
         apply_reader_surface_palette(
             cx,
             controls.widget(cx, ids!(main_window.caption_bar)),
@@ -293,6 +294,8 @@ impl App {
         );
         apply_reader_label_palette(cx, controls.widget(cx, ids!(app_title)), palette.text);
         apply_reader_label_palette(cx, controls.widget(cx, ids!(db_status)), palette.muted);
+        let nav_idle_ink = reader_toolbar_ink(palette);
+        let nav_clear = vec4(palette.hover.x, palette.hover.y, palette.hover.z, 0.0);
         for (id, selected) in [
             (id!(nav_library), page == AppPage::Library),
             (
@@ -306,43 +309,39 @@ impl App {
             (id!(nav_settings), page == AppPage::Settings),
         ] {
             let widget = controls.widget(cx, &[id]);
-            let clear = vec4(0.0, 0.0, 0.0, 0.0);
-            let bg = if selected { palette.field } else { clear };
+            let bg = if selected { palette.hover } else { nav_clear };
             let fg = if selected {
-                palette.accent
-            } else {
                 palette.text
+            } else {
+                nav_idle_ink
             };
             let icon = if selected {
                 palette.accent
             } else {
                 palette.muted
             };
+            let bar_flag = if selected { 1.0 } else { 0.0 };
             apply_widget_paint(
                 cx,
                 widget.clone(),
                 &[
                     (ids!(draw_bg.color), bg),
-                    (
-                        ids!(draw_bg.color_hover),
-                        if selected {
-                            palette.field
-                        } else {
-                            palette.hover
-                        },
-                    ),
+                    (ids!(draw_bg.color_hover), palette.hover),
                     (ids!(draw_bg.color_down), palette.pressed),
                     (ids!(draw_bg.color_focus), bg),
-                    (ids!(draw_bg.border_color), clear),
-                    (ids!(draw_bg.border_color_hover), clear),
-                    (ids!(draw_bg.border_color_down), clear),
-                    (ids!(draw_bg.border_color_focus), clear),
+                    (ids!(draw_bg.border_color), palette.accent),
+                    (ids!(draw_bg.border_color_hover), palette.accent),
+                    (ids!(draw_bg.border_color_down), palette.accent),
+                    (ids!(draw_bg.border_color_focus), palette.accent),
                     (ids!(draw_text.color), fg),
-                    (ids!(draw_text.color_hover), fg),
-                    (ids!(draw_text.color_down), fg),
+                    (ids!(draw_text.color_hover), palette.text),
+                    (ids!(draw_text.color_down), palette.text),
                     (ids!(draw_text.color_focus), fg),
                 ],
-                &[],
+                &[
+                    (ids!(draw_bg.border_size), bar_flag),
+                    (ids!(draw_bg.border_radius), 3.5),
+                ],
             );
             apply_reader_icon_palette(cx, widget, icon);
         }
@@ -794,6 +793,22 @@ impl App {
         };
         let mut settings_page = self.ui.widget(cx, ids!(page_settings));
         script_apply_eval!(cx, settings_page, {padding: #(settings_padding)});
+        let section_top = if self.nav.compact_layout { 14.0 } else { 18.0 };
+        let section_padding = Inset {
+            left: 0.0,
+            right: 0.0,
+            top: section_top,
+            bottom: 8.0,
+        };
+        for card_id in [
+            id!(settings_reading_card),
+            id!(settings_annotations_card),
+            id!(settings_highlights_card),
+            id!(settings_ai_card),
+        ] {
+            let mut card = self.ui.widget(cx, &[card_id]);
+            script_apply_eval!(cx, card, {padding: #(section_padding)});
+        }
 
         for row_id in [id!(reader_background_row), id!(reader_turn_mode_row)] {
             if let Some(mut row) = self.ui.widget(cx, &[row_id]).borrow_mut::<View>() {
@@ -916,13 +931,6 @@ impl App {
                 }
                 self.project_db_ready_status(cx, *vocab_count, *known_count);
                 self.apply_reader_settings(cx, reader_settings.clone());
-                self.ui.label(cx, ids!(settings_hint)).set_text(
-                    cx,
-                    localized(
-                        "阅读设置已从本机恢复，更改后会自动保存。",
-                        "Reading settings restored; changes are saved automatically.",
-                    ),
-                );
                 spawn_load_shelf();
                 spawn_load_ai_state();
                 spawn_load_skills();

@@ -236,7 +236,6 @@ impl ReaderControls<'_> {
         set_text!(reader_customise_size_label, "reader_text_size");
         set_text!(reader_customise_highlight_label, "highlight_color");
         set_text!(reader_customise_gloss_title, "reader_annotations");
-        set_text!(reader_customise_gloss_enable, "reader_show_annotations");
         for (_, label, key) in crate::reader_settings_panel::annotation_rows() {
             self.ui.widget(cx, &[label]).set_text(
                 cx,
@@ -336,13 +335,6 @@ impl ReaderControls<'_> {
         self.ui
             .label(cx, ids!(reader_turn_mode_label))
             .set_text(cx, localized("翻页方式", "Page turns"));
-        self.ui.label(cx, ids!(reader_scroll_hint)).set_text(
-            cx,
-            localized(
-                "上下滚动使用单列连续正文，不显示页码。",
-                "Vertical scrolling uses one continuous column without page numbers.",
-            ),
-        );
         for (id, zh, en) in [
             (id!(reader_turn_curl), "仿真翻页", "Page curl"),
             (id!(reader_turn_slide), "左右滑动", "Horizontal slide"),
@@ -355,19 +347,18 @@ impl ReaderControls<'_> {
         set_text!(reader_spacing_comfortable, "comfortable");
         set_text!(reader_spacing_relaxed, "relaxed");
         set_text!(font_size_title, "font_size");
-        set_text!(gloss_enable, "gloss_enabled");
+        set_text!(settings_gloss_heading, "reader_settings_annotations");
         set_text!(gloss_size_title, "gloss_size");
         set_text!(gloss_color_title, "gloss_color");
         set_text!(gloss_bg_title, "gloss_background");
         set_text!(word_color_title, "word_color");
         set_text!(word_bg_title, "word_background");
-        set_text!(settings_text_heading, "text_section");
+        set_text!(settings_text_heading, "highlight_section");
         set_text!(selection_color_title, "selection_color");
         set_text!(highlight_color_title, "highlight_color");
         set_text!(ai_settings_heading, "ai_settings");
         set_text!(ai_save, "save_ai_settings");
         set_text!(reload_button, "reload_sample");
-        set_text!(ai_settings_status, "api_key_local_hint");
         set_text!(local_ai_heading, "local_ai");
         set_text!(local_ai_description, "local_ai_hint");
         set_text!(local_ai_port_label, "port");
@@ -381,14 +372,8 @@ impl ReaderControls<'_> {
         if self.ai.local_session.is_none() {
             set_text!(local_ai_status, "local_not_running");
         }
-        if READER_FONT_SIZE.read().unwrap().is_none() {
-            set_text!(font_size_label, "default");
-        }
 
         self.refresh_swatch_names(cx, language);
         self.sync_settings_page_layout(cx);
-        self.ui
-            .label(cx, ids!(settings_hint))
-            .set_text(cx, crate::i18n::text(language, "reader_settings_saved"));
     }
 }

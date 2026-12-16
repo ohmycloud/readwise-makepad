@@ -333,7 +333,7 @@ mod customise_highlight_tests {
             .split("\n    pub(in crate::app) fn apply_runtime_theme(")
             .nth(1)
             .unwrap()
-            .split("    pub(in crate::app) fn adjust_font(")
+            .split("    pub(in crate::app) fn set_font_size(")
             .next()
             .unwrap();
         assert!(!method.contains("request_script_reapply"));

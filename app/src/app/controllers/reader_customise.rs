@@ -300,7 +300,6 @@ impl App {
             };
         }
         for id in [
-            id!(reader_customise_gloss_title),
             id!(reader_customise_size_label),
             id!(reader_quick_pen_label),
             id!(reader_customise_highlight_label),

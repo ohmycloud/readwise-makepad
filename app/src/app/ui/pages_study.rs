@@ -18,7 +18,12 @@ script_mod! {
                 text: "生词本"
                 draw_text.text_style: theme.font_bold{font_size: 20}
             }
-            vocab_start_review := Button{text: "开始复习"}
+            vocab_start_review := Button{
+                height: 34
+                padding: Inset{left: 14 right: 14 top: 0 bottom: 0}
+                draw_bg.border_radius: 4.0
+                text: "开始复习"
+            }
         }
         vocab_summary := Label{
             width: Fill height: Fit
@@ -31,29 +36,27 @@ script_mod! {
             flow: Right spacing: 8
             align: Align{y: 0.5}
             vocab_search := TextInput{
-                width: Fill height: 38
+                width: Fill height: 36
                 is_multiline: false
                 flow: Right
                 empty_text: "搜索单词、原形或释义"
             }
-            vocab_filters := View{
-                width: Fit height: Fit
-                flow: Right spacing: 8
+            vocab_filters := mod.widgets.QuietTabStrip{
                 vocab_filter_all := mod.widgets.AppRadioTab{
-                    height: 34
-                    padding: Inset{left: 12 right: 12 top: 0 bottom: 0}
+                    height: 28
+                    padding: Inset{left: 11 right: 11 top: 0 bottom: 0}
                     align: Align{x: 0.5 y: 0.5}
                     text: "全部"
                 }
                 vocab_filter_learning := mod.widgets.AppRadioTab{
-                    height: 34
-                    padding: Inset{left: 12 right: 12 top: 0 bottom: 0}
+                    height: 28
+                    padding: Inset{left: 11 right: 11 top: 0 bottom: 0}
                     align: Align{x: 0.5 y: 0.5}
                     text: "学习中"
                 }
                 vocab_filter_mastered := mod.widgets.AppRadioTab{
-                    height: 34
-                    padding: Inset{left: 12 right: 12 top: 0 bottom: 0}
+                    height: 28
+                    padding: Inset{left: 11 right: 11 top: 0 bottom: 0}
                     align: Align{x: 0.5 y: 0.5}
                     text: "已掌握"
                 }
@@ -165,54 +168,44 @@ script_mod! {
             statistics_summary_top := View{
                 width: Fill height: Fit
                 flow: Right spacing: 10
-                stat_today_card := RoundedView{
-                    width: Fill height: 92
+                stat_today_card := mod.widgets.QuietSection{
+                    width: Fill height: 90
                     new_batch: true
-                    flow: Down spacing: 6 padding: 14
-                    draw_bg.color: theme.color_bg_container
-                    draw_bg.border_radius: 10.0
+                    flow: Down spacing: 6 padding: Inset{left: 2 right: 8 top: 14 bottom: 10}
                     stat_today_title := Label{width: Fill text: "今日阅读" draw_text.color: theme.color_label_inner_inactive draw_text.text_style.font_size: 10}
-                    stat_today := Label{width: Fill text: "0 分钟" draw_text.text_style: theme.font_bold{font_size: 21}}
+                    stat_today := Label{width: Fill text: "0 分钟" draw_text.text_style: theme.font_bold{font_size: 22}}
                 }
-                stat_total_card := RoundedView{
-                    width: Fill height: 92
+                stat_total_card := mod.widgets.QuietSection{
+                    width: Fill height: 90
                     new_batch: true
-                    flow: Down spacing: 6 padding: 14
-                    draw_bg.color: theme.color_bg_container
-                    draw_bg.border_radius: 10.0
+                    flow: Down spacing: 6 padding: Inset{left: 2 right: 8 top: 14 bottom: 10}
                     stat_total_title := Label{width: Fill text: "累计阅读" draw_text.color: theme.color_label_inner_inactive draw_text.text_style.font_size: 10}
-                    stat_total := Label{width: Fill text: "0 分钟" draw_text.text_style: theme.font_bold{font_size: 21}}
+                    stat_total := Label{width: Fill text: "0 分钟" draw_text.text_style: theme.font_bold{font_size: 22}}
                 }
             }
             statistics_summary_bottom := View{
                 width: Fill height: Fit
-                flow: Right spacing: 10
-                stat_days_card := RoundedView{
-                    width: Fill height: 92
+                flow: Right spacing: 18
+                stat_days_card := mod.widgets.QuietSection{
+                    width: Fill height: 90
                     new_batch: true
-                    flow: Down spacing: 6 padding: 14
-                    draw_bg.color: theme.color_bg_container
-                    draw_bg.border_radius: 10.0
+                    flow: Down spacing: 6 padding: Inset{left: 2 right: 8 top: 14 bottom: 10}
                     stat_days_title := Label{width: Fill text: "阅读天数" draw_text.color: theme.color_label_inner_inactive draw_text.text_style.font_size: 10}
-                    stat_days := Label{width: Fill text: "0 天" draw_text.text_style: theme.font_bold{font_size: 21}}
+                    stat_days := Label{width: Fill text: "0 天" draw_text.text_style: theme.font_bold{font_size: 22}}
                 }
-                stat_books_card := RoundedView{
-                    width: Fill height: 92
+                stat_books_card := mod.widgets.QuietSection{
+                    width: Fill height: 90
                     new_batch: true
-                    flow: Down spacing: 6 padding: 14
-                    draw_bg.color: theme.color_bg_container
-                    draw_bg.border_radius: 10.0
+                    flow: Down spacing: 6 padding: Inset{left: 2 right: 8 top: 14 bottom: 10}
                     stat_books_title := Label{width: Fill text: "读完书籍" draw_text.color: theme.color_label_inner_inactive draw_text.text_style.font_size: 10}
-                    stat_books := Label{width: Fill text: "0 / 0" draw_text.text_style: theme.font_bold{font_size: 21}}
+                    stat_books := Label{width: Fill text: "0 / 0" draw_text.text_style: theme.font_bold{font_size: 22}}
                 }
             }
         }
-        reading_chart_card := RoundedView{
+        reading_chart_card := mod.widgets.QuietSection{
             width: Fill height: Fit
             new_batch: true
-            flow: Down spacing: 10 padding: 16
-            draw_bg.color: theme.color_bg_container
-            draw_bg.border_radius: 10.0
+            flow: Down spacing: 10 padding: Inset{left: 2 right: 2 top: 18 bottom: 10}
             reading_chart_title := Label{width: Fill text: "最近 7 天阅读时长" draw_text.text_style: theme.font_bold{font_size: 13}}
             reading_chart_hint := Label{
                 width: Fill height: Fit
@@ -233,12 +226,10 @@ script_mod! {
                 stat_day_6 := Label{width: Fill align: Align{x: 0.5} text: "今天" draw_text.color: theme.color_label_inner_inactive draw_text.text_style.font_size: 9.5}
             }
         }
-        vocab_chart_card := RoundedView{
+        vocab_chart_card := mod.widgets.QuietSection{
             width: Fill height: Fit
             new_batch: true
-            flow: Down spacing: 10 padding: 16
-            draw_bg.color: theme.color_bg_container
-            draw_bg.border_radius: 10.0
+            flow: Down spacing: 10 padding: Inset{left: 2 right: 2 top: 18 bottom: 10}
             vocab_chart_title := Label{text: "词汇学习" draw_text.text_style: theme.font_bold{font_size: 13}}
             vocab_chart_hint := Label{
                 width: Fill height: Fit
@@ -339,18 +330,18 @@ script_mod! {
             padding: Inset{left: 24 right: 24 bottom: 20}
             skills_left := RoundedView{
                 width: 330 height: Fill
-                padding: 10
+                padding: 12
                 new_batch: true
                 draw_bg.color: theme.color_bg_app
-                draw_bg.border_radius: 9.0
+                draw_bg.border_radius: 6.5
                 skill_list := mod.widgets.SkillList{}
             }
             skill_editor := RoundedView{
                 width: Fill height: Fill
-                flow: Down spacing: 9 padding: 14
+                flow: Down spacing: 10 padding: 18
                 new_batch: true
                 draw_bg.color: theme.color_bg_container
-                draw_bg.border_radius: 9.0
+                draw_bg.border_radius: 6.5
                 skill_editor_title := Label{
                     width: Fill height: Fit
                     text: "新建技能"

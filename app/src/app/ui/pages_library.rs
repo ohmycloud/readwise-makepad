@@ -71,28 +71,31 @@ script_mod! {
                 library_actions := View{
                     width: Fit height: Fit flow: Right spacing: 10
                     align: Align{y: 0.5}
-                library_view_list := mod.widgets.AppRadioTab{
-                    height: 32
-                    padding: Inset{left: 12 right: 12 top: 0 bottom: 0}
-                    align: Align{x: 0.5 y: 0.5}
-                    text: "列表"
-                    draw_bg.color: theme.color_bg_app
-                    draw_bg.color_active: theme.color_bg_app
-                }
-                library_view_grid := mod.widgets.AppRadioTab{
-                    height: 32
-                    padding: Inset{left: 12 right: 12 top: 0 bottom: 0}
-                    align: Align{x: 0.5 y: 0.5}
-                    text: "网格"
-                    draw_bg.color: theme.color_bg_app
-                    draw_bg.color_active: theme.color_bg_app
+                library_view_segment := mod.widgets.QuietTabStrip{
+                    library_view_list := mod.widgets.AppRadioTab{
+                        height: 28
+                        padding: Inset{left: 11 right: 11 top: 0 bottom: 0}
+                        align: Align{x: 0.5 y: 0.5}
+                        text: "列表"
+                        draw_bg.color: theme.color_bg_app
+                        draw_bg.color_active: theme.color_bg_app
+                    }
+                    library_view_grid := mod.widgets.AppRadioTab{
+                        height: 28
+                        padding: Inset{left: 11 right: 11 top: 0 bottom: 0}
+                        align: Align{x: 0.5 y: 0.5}
+                        text: "网格"
+                        draw_bg.color: theme.color_bg_app
+                        draw_bg.color_active: theme.color_bg_app
+                    }
                 }
                 import_epub_btn := ButtonFlat{
                     visible: true
-                    height: 32
-                    padding: Inset{left: 12 right: 12 top: 0 bottom: 0}
+                    height: 34
+                    padding: Inset{left: 14 right: 14 top: 0 bottom: 0}
                     align: Align{x: 0.5 y: 0.5}
                     text: "导入书籍"
+                    draw_bg.border_radius: 4.0
                     draw_bg.color: theme.color_bg_app
                     draw_bg.color_focus: theme.color_bg_app
                 }

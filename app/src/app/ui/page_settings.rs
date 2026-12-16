@@ -11,22 +11,37 @@ script_mod! {
         padding: Inset{left: 10 right: 10 top: 6 bottom: 6}
     }
 
-    mod.widgets.PageSettings = ScrollYView{
-    width: Fill height: Fill
-    flow: Down padding: 24 spacing: 12
-    settings_title := Label{ text: "设置" draw_text.text_style: theme.font_bold{font_size: 20} }
-    settings_reading_heading := Label{
-        text: "阅读"
-        draw_text.text_style.font_size: 13
+    let SettingsSectionHeading = Label{
+        padding: 0
+        draw_text.text_style: theme.font_bold{font_size: 13}
         draw_text.color: theme.color_label_inner_inactive
     }
+
+    let SettingsRowLabel = Label{
+        padding: 0
+    }
+
+    mod.widgets.PageSettings = ScrollYView{
+    width: Fill height: Fill
+    flow: Down padding: 24 spacing: 10
+    settings_content := View{
+    width: Fill{max: 740} height: Fit
+    flow: Down spacing: 12
+    settings_title := Label{ padding: 0 text: "设置" draw_text.text_style: theme.font_bold{font_size: 20} }
+    settings_reading_card := mod.widgets.QuietSection{
+        width: Fill height: Fit
+        new_batch: true
+        flow: Down spacing: 12 padding: Inset{left: 0 right: 0 top: 18 bottom: 8}
+    settings_reading_heading := SettingsSectionHeading{text: "阅读"}
     language_row := View{
         width: Fill height: Fit
         flow: Flow.Right{wrap: true row_align: RowAlign.Center} spacing: 12
         align: Align{y: 0.5}
-        language_label := Label{text: "界面语言"}
-        language_chinese := SettingsOptionTab{text: "中文"}
-        language_english := SettingsOptionTab{text: "英文"}
+        language_label := SettingsRowLabel{text: "界面语言"}
+        language_options := mod.widgets.QuietTabStrip{
+            language_chinese := SettingsOptionTab{text: "中文"}
+            language_english := SettingsOptionTab{text: "英文"}
+        }
     }
     english_level_section := View{
         width: Fill height: Fit
@@ -35,7 +50,7 @@ script_mod! {
             width: Fill height: Fit
             flow: Flow.Right{wrap: true row_align: RowAlign.Center} spacing: 12
             align: Align{y: 0.5}
-            english_level_label := Label{text: "英文水平"}
+            english_level_label := SettingsRowLabel{text: "英文水平"}
             english_level_choice := DropDown{
                 popup_menu_position: mod.widgets.PopupMenuPosition.BelowInput
                 width: 180 height: 32
@@ -49,19 +64,32 @@ script_mod! {
         width: Fill height: Fit
         flow: Flow.Right{wrap: true row_align: RowAlign.Center} spacing: 12
         align: Align{y: 0.5}
-        theme_label := Label{text: "外观主题"}
-        theme_dark := SettingsOptionTab{text: "深色"}
-        theme_light := SettingsOptionTab{text: "浅色"}
+        theme_label := SettingsRowLabel{text: "外观主题"}
+        theme_options := mod.widgets.QuietTabStrip{
+            theme_dark := SettingsOptionTab{text: "深色"}
+            theme_light := SettingsOptionTab{text: "浅色"}
+        }
     }
     reader_background_row := View{
         width: Fill height: Fit
         flow: Right spacing: 12
         align: Align{y: 0.5}
-        reader_background_label := Label{text: "阅读背景"}
+        reader_background_label := SettingsRowLabel{text: "阅读背景"}
         reader_background_options := View{
             width: Fit height: Fit
-            flow: Right spacing: 8
+            flow: Right spacing: 4
             align: Align{y: 0.5}
+            padding: Inset{bottom: 1}
+            show_bg: true
+            draw_bg +: {
+                color: #0000
+                border_color: theme.color_bevel
+                pixel: fn() {
+                    let p = self.pos * self.rect_size
+                    let line = step(self.rect_size.y - 1.0, p.y)
+                    return Pal.premul(self.border_color) * line
+                }
+            }
             reader_background_paper := SettingsOptionTab{text: "纸白"}
             reader_background_sepia := SettingsOptionTab{text: "米黄"}
             reader_background_sage := SettingsOptionTab{text: "浅绿"}
@@ -73,36 +101,43 @@ script_mod! {
         width: Fill height: Fit
         flow: Right spacing: 12
         align: Align{y: 0.5}
-        reader_turn_mode_label := Label{text: "翻页方式"}
+        reader_turn_mode_label := SettingsRowLabel{text: "翻页方式"}
         reader_turn_mode_options := View{
             width: Fit height: Fit
-            flow: Right spacing: 8
+            flow: Right spacing: 4
             align: Align{y: 0.5}
+            padding: Inset{bottom: 1}
+            show_bg: true
+            draw_bg +: {
+                color: #0000
+                border_color: theme.color_bevel
+                pixel: fn() {
+                    let p = self.pos * self.rect_size
+                    let line = step(self.rect_size.y - 1.0, p.y)
+                    return Pal.premul(self.border_color) * line
+                }
+            }
             reader_turn_curl := SettingsOptionTab{text: "仿真翻页"}
             reader_turn_slide := SettingsOptionTab{text: "左右滑动"}
             reader_turn_scroll := SettingsOptionTab{text: "上下滚动"}
         }
     }
-    reader_scroll_hint := Label{
-        visible: false
-        width: Fill height: Fit
-        flow: Flow.Right{wrap: true}
-        text: "上下滚动使用单列连续正文，不显示页码。"
-    }
     reader_columns_row := View{
         width: Fill height: Fit
         flow: Flow.Right{wrap: true row_align: RowAlign.Center} spacing: 12
         align: Align{y: 0.5}
-        reader_columns_label := Label{text: "正文分栏"}
-        reader_columns_one := SettingsOptionTab{text: "单列"}
-        reader_columns_two := SettingsOptionTab{text: "双列"}
-        reader_columns_auto := SettingsOptionTab{text: "自动"}
+        reader_columns_label := SettingsRowLabel{text: "正文分栏"}
+        reader_columns_options := mod.widgets.QuietTabStrip{
+            reader_columns_one := SettingsOptionTab{text: "单列"}
+            reader_columns_two := SettingsOptionTab{text: "双列"}
+            reader_columns_auto := SettingsOptionTab{text: "自动"}
+        }
     }
     font_family_row := View{
         width: Fill height: Fit
         flow: Flow.Right{wrap: true row_align: RowAlign.Center} spacing: 12
         align: Align{y: 0.5}
-        font_family_label := Label{text: "正文字体"}
+        font_family_label := SettingsRowLabel{text: "正文字体"}
         reader_font_choice := DropDown{
             popup_menu_position: mod.widgets.PopupMenuPosition.BelowInput
             width: 190 height: 32
@@ -115,34 +150,56 @@ script_mod! {
         width: Fill height: Fit
         flow: Flow.Right{wrap: true row_align: RowAlign.Center} spacing: 12
         align: Align{y: 0.5}
-        line_spacing_label := Label{text: "正文行距"}
-        reader_spacing_default := SettingsOptionTab{text: "默认"}
-        reader_spacing_comfortable := SettingsOptionTab{text: "舒适"}
-        reader_spacing_relaxed := SettingsOptionTab{text: "宽松"}
+        line_spacing_label := SettingsRowLabel{text: "正文行距"}
+        line_spacing_options := mod.widgets.QuietTabStrip{
+            reader_spacing_default := SettingsOptionTab{text: "默认"}
+            reader_spacing_comfortable := SettingsOptionTab{text: "舒适"}
+            reader_spacing_relaxed := SettingsOptionTab{text: "宽松"}
+        }
     }
     font_row := View{
         width: Fill height: Fit
-        flow: Flow.Right{wrap: true row_align: RowAlign.Center} spacing: 12
+        flow: Right spacing: 12
         align: Align{ y: 0.5 }
-        font_size_title := Label{ text: "正文字号" }
-        font_dec := ButtonFlat{ text: "A-" }
-        font_size_label := Label{ text: "默认" }
-        font_inc := ButtonFlat{ text: "A+" }
+        font_size_title := SettingsRowLabel{ text: "正文字号" }
+        font_slider_controls := View{
+            width: Fill{max: 190} height: Fit
+            flow: Right spacing: 10
+            align: Align{ y: 0.5 }
+            font_size_slider := mod.widgets.ThemeSlider{ min: 8. max: 20. step: 1. precision: 0 }
+            font_size_label := Label{ width: 28 padding: 0 text: "11" }
+        }
     }
+    }
+    settings_annotations_card := mod.widgets.QuietSection{
+        width: Fill height: Fit
+        new_batch: true
+        flow: Down spacing: 10 padding: Inset{left: 0 right: 0 top: 18 bottom: 8}
     gloss_enable_row := View{
         width: Fill height: Fit
-        spacing: 12
+        flow: Right spacing: 8
         align: Align{ y: 0.5 }
-        gloss_enable := CheckBox{ width: Fill text: "生词注音（关闭则原样显示文章）" }
+        settings_gloss_heading := SettingsSectionHeading{text: "注音"}
+        gloss_enable := CheckBox{
+            width: 22 height: 22
+            margin: 0 padding: 0
+            align: Align{x: 0.5 y: 0.5}
+            label_walk: Walk{width: 0 height: 0 margin: 0}
+            text: ""
+        }
     }
     gloss_row := View{
         width: Fill height: Fit
-        flow: Flow.Right{wrap: true row_align: RowAlign.Center} spacing: 12
+        flow: Right spacing: 12
         align: Align{ y: 0.5 }
-        gloss_size_title := Label{ text: "注音字号" }
-        gloss_dec := ButtonFlat{ text: "A-" }
-        gloss_size_label := Label{ text: "7.5" }
-        gloss_inc := ButtonFlat{ text: "A+" }
+        gloss_size_title := SettingsRowLabel{ text: "注音字号" }
+        gloss_slider_controls := View{
+            width: Fill{max: 190} height: Fit
+            flow: Right spacing: 10
+            align: Align{ y: 0.5 }
+            gloss_size_slider := mod.widgets.ThemeSlider{ min: 6. max: 12. step: 0. precision: 1 }
+            gloss_size_label := Label{ width: 28 padding: 0 text: "7.5" }
+        }
     }
     // Wrapped rows use row_align rather than align.y.
     gloss_color_row := View{
@@ -193,11 +250,12 @@ script_mod! {
             word_bg_name := mod.widgets.SettingsColorName{text: "无"}
         }
     }
-    settings_text_heading := Label{
-        text: "文本"
-        draw_text.text_style.font_size: 13
-        draw_text.color: theme.color_label_inner_inactive
     }
+    settings_highlights_card := mod.widgets.QuietSection{
+        width: Fill height: Fit
+        new_batch: true
+        flow: Down spacing: 10 padding: Inset{left: 0 right: 0 top: 18 bottom: 8}
+    settings_text_heading := SettingsSectionHeading{text: "高亮"}
     sel_color_row := View{
         width: Fill height: Fit
         flow: Flow.Right{wrap: true row_align: RowAlign.Center} spacing: 12 align: Align{y: 0.5}
@@ -223,40 +281,43 @@ script_mod! {
         }
     }
     settings_hint := Label{
+        visible: false
         width: Fill height: Fit
         flow: Flow.Right{wrap: true}
-        text: "阅读设置与外观主题更改后自动保存在本机。"
+        text: ""
         draw_text.color: theme.color_label_inner_inactive
         draw_text.text_style.font_size: 9
     }
-    ai_settings_heading := Label{
-        text: "AI（OpenAI 兼容接口）"
-        draw_text.text_style.font_size: 13
-        draw_text.color: theme.color_label_inner_inactive
     }
+    settings_ai_card := mod.widgets.QuietSection{
+        width: Fill height: Fit
+        new_batch: true
+        flow: Down spacing: 10 padding: Inset{left: 0 right: 0 top: 18 bottom: 12}
+    ai_settings_heading := SettingsSectionHeading{text: "AI（OpenAI 兼容接口）"}
     ai_endpoint := TextInput{
-        width: Fill height: 38
+        width: Fill height: 36
         empty_text: "API 根地址或完整 /chat/completions 地址"
     }
     ai_model := TextInput{
-        width: Fill height: 38
+        width: Fill height: 36
         empty_text: "模型名称（必填）"
     }
     ai_api_key := TextInput{
-        width: Fill height: 38
+        width: Fill height: 36
         is_password: true
         empty_text: "API Key（本地免鉴权服务可留空）"
     }
     ai_settings_actions := View{
         width: Fill height: Fit
-        flow: Flow.Right{wrap: true row_align: RowAlign.Center} spacing: 12
-        ai_save := Button{ height: 34 text: "保存 AI 设置" }
-        reload_button := Button{ height: 34 text: "重载示例章节" }
+        flow: Flow.Right{wrap: true row_align: RowAlign.Center} spacing: 10
+        ai_save := Button{ height: 34 padding: Inset{left: 14 right: 14 top: 0 bottom: 0} draw_bg.border_radius: 4.0 text: "保存 AI 设置" }
+        reload_button := ButtonFlat{ height: 34 padding: Inset{left: 14 right: 14 top: 0 bottom: 0} draw_bg.border_radius: 4.0 text: "重载示例章节" }
     }
     ai_settings_status := Label{
+        visible: false
         width: Fill height: Fit
         flow: Flow.Right{wrap: true}
-        text: "密钥保存在本机应用数据库中。"
+        text: ""
         draw_text.color: theme.color_label_inner_inactive
         draw_text.text_style.font_size: 9
     }
@@ -264,12 +325,10 @@ script_mod! {
         visible: false
         width: Fill height: Fit
         flow: Down spacing: 9
-        local_ai_heading := Label{
-            text: "本地 AI（桌面 llama.cpp）"
-            draw_text.text_style.font_size: 13
-            draw_text.color: theme.color_label_inner_inactive
-        }
+        padding: Inset{top: 8}
+        local_ai_heading := SettingsSectionHeading{text: "本地 AI（桌面 llama.cpp）"}
         local_ai_description := Label{
+            padding: 0
             width: Fill height: Fit
             flow: Flow.Right{wrap: true}
             text: "填写已安装的 llama-server 与 GGUF 文件路径。服务只监听 127.0.0.1；启动后聊天会自动切换到本地模型。"
@@ -277,11 +336,11 @@ script_mod! {
             draw_text.text_style.font_size: 9
         }
         local_ai_binary := TextInput{
-            width: Fill height: 38
+            width: Fill height: 36
             empty_text: "llama-server 路径，或 PATH 中的 llama-server"
         }
         local_ai_model_path := TextInput{
-            width: Fill height: 38
+            width: Fill height: 36
             empty_text: "GGUF 模型完整路径"
         }
         local_ai_numbers := View{
@@ -290,25 +349,25 @@ script_mod! {
             align: Align{y: 0.5}
             local_ai_port_label := Label{text: "端口"}
             local_ai_port := TextInput{
-                width: 72 height: 38
+                width: 72 height: 36
                 is_numeric_only: true
                 text: "8080"
             }
             local_ai_context_label := Label{text: "上下文"}
             local_ai_context := TextInput{
-                width: 82 height: 38
+                width: 82 height: 36
                 is_numeric_only: true
                 text: "4096"
             }
             local_ai_threads_label := Label{text: "线程（0=自动）"}
             local_ai_threads := TextInput{
-                width: 62 height: 38
+                width: 62 height: 36
                 is_numeric_only: true
                 text: "0"
             }
             local_ai_gpu_layers_label := Label{text: "GPU 层"}
             local_ai_gpu_layers := TextInput{
-                width: 62 height: 38
+                width: 62 height: 36
                 is_numeric_only: true
                 text: "0"
             }
@@ -320,8 +379,8 @@ script_mod! {
         local_ai_actions := View{
             width: Fill height: Fit
             flow: Flow.Right{wrap: true row_align: RowAlign.Center} spacing: 10
-            local_ai_start := Button{height: 34 text: "启动并使用"}
-            local_ai_save := ButtonFlat{height: 34 text: "仅保存设置"}
+            local_ai_start := Button{height: 34 padding: Inset{left: 14 right: 14 top: 0 bottom: 0} draw_bg.border_radius: 4.0 text: "启动并使用"}
+            local_ai_save := ButtonFlat{height: 34 padding: Inset{left: 14 right: 14 top: 0 bottom: 0} draw_bg.border_radius: 4.0 text: "仅保存设置"}
             local_ai_stop := ButtonFlatter{
                 visible: false
                 height: 34
@@ -335,6 +394,8 @@ script_mod! {
             draw_text.color: theme.color_label_inner_inactive
             draw_text.text_style.font_size: 9
         }
+    }
+    }
     }
     }
 }
