@@ -7,6 +7,7 @@ pub mod paths;
 pub mod settings;
 pub mod skills;
 pub mod statistics;
+pub mod themes;
 pub mod threads;
 pub mod vocab;
 

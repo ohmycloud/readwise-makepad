@@ -16,10 +16,12 @@ mod reader_scene_paint;
 mod reader_selection;
 mod reader_session;
 mod reader_word_card;
+mod themes;
 mod vocab;
 
 use crate::app::*;
 pub(in crate::app) use app_state::*;
+pub(in crate::app) use themes::ThemesState;
 #[cfg(test)]
 pub(in crate::app) use reader_session::{
     effective_footer_visible_pages, reader_footer_column_spec,

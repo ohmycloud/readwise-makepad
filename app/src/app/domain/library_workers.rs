@@ -334,8 +334,74 @@ pub(in crate::app) enum DbAction {
         vocab_count: usize,
         known_count: usize,
         reader_settings: ReaderSettings,
+        themes: Vec<ColorTheme>,
+        active_theme_id: Option<String>,
     },
     Failed(String),
+}
+
+#[derive(Debug)]
+pub(in crate::app) enum ThemeAction {
+    Saved {
+        themes: Vec<ColorTheme>,
+        saved_id: String,
+    },
+    Deleted {
+        themes: Vec<ColorTheme>,
+    },
+    FavoriteUpdated {
+        themes: Vec<ColorTheme>,
+    },
+    Error(String),
+}
+
+pub(in crate::app) fn spawn_save_active_theme_id(theme_id: String) {
+    std::thread::spawn(move || {
+        let Some(db) = DB.get() else { return };
+        if let Err(err) = db.save_active_theme_id(&theme_id) {
+            ::log::warn!("保存当前主题失败: {}", err);
+        }
+    });
+}
+
+pub(in crate::app) fn spawn_save_custom_theme(theme: ColorTheme) {
+    let saved_id = theme.id.clone();
+    std::thread::spawn(move || {
+        let Some(db) = DB.get() else {
+            Cx::post_action(ThemeAction::Error("数据库尚未就绪".to_string()));
+            return;
+        };
+        match db.save_custom_theme(&theme) {
+            Ok(themes) => Cx::post_action(ThemeAction::Saved { themes, saved_id }),
+            Err(err) => Cx::post_action(ThemeAction::Error(err)),
+        }
+    });
+}
+
+pub(in crate::app) fn spawn_delete_custom_theme(theme_id: String) {
+    std::thread::spawn(move || {
+        let Some(db) = DB.get() else {
+            Cx::post_action(ThemeAction::Error("数据库尚未就绪".to_string()));
+            return;
+        };
+        match db.delete_custom_theme(&theme_id) {
+            Ok(themes) => Cx::post_action(ThemeAction::Deleted { themes }),
+            Err(err) => Cx::post_action(ThemeAction::Error(err)),
+        }
+    });
+}
+
+pub(in crate::app) fn spawn_set_theme_favorite(theme_id: String, favorite: bool) {
+    std::thread::spawn(move || {
+        let Some(db) = DB.get() else {
+            Cx::post_action(ThemeAction::Error("数据库尚未就绪".to_string()));
+            return;
+        };
+        match db.set_theme_favorite(&theme_id, favorite) {
+            Ok(themes) => Cx::post_action(ThemeAction::FavoriteUpdated { themes }),
+            Err(err) => Cx::post_action(ThemeAction::Error(err)),
+        }
+    });
 }
 
 #[derive(Debug)]
@@ -370,11 +436,17 @@ pub(in crate::app) fn db_ready_action(db: &readwise_core::Db) -> DbAction {
     let entries = db.vocab_book_list().unwrap_or_default();
     let known = db.get_known_words().unwrap_or_default();
     let reader_settings = db.load_reader_settings().unwrap_or_default();
+    let themes = db
+        .load_all_themes()
+        .unwrap_or_else(|_| ColorTheme::builtin_themes());
+    let active_theme_id = db.load_active_theme_id().unwrap_or(None);
     *DB_READY_COUNTS.write().unwrap() = Some((entries.len(), known.len()));
     DbAction::Ready {
         vocab_count: entries.len(),
         known_count: known.len(),
         reader_settings,
+        themes,
+        active_theme_id,
     }
 }
 

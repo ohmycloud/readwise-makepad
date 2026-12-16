@@ -19,6 +19,12 @@ impl App {
         *APP_LANGUAGE.write().unwrap() = language;
         self.sync_app_language_controls(cx, language);
         self.apply_ui_language(cx, language);
+        self.sync_settings_active_theme_label(cx);
+        self.reader_controls()
+            .sync_reader_mode_controls(cx, *READER_BACKGROUND.read().unwrap());
+        if self.nav.active_page == AppPage::Themes {
+            self.refresh_themes_page(cx, false);
+        }
         if self.library.import_dialog_open {
             self.sync_library_import_dialog(cx);
         }
@@ -100,6 +106,7 @@ impl ReaderControls<'_> {
         set_text!(nav_reader, "reader");
         set_text!(nav_chat, "chat");
         set_text!(nav_skills, "skills");
+        set_text!(nav_themes, "themes");
         set_text!(nav_vocab, "vocabulary");
         set_text!(nav_statistics, "statistics");
         set_text!(nav_settings, "settings");
@@ -124,6 +131,7 @@ impl ReaderControls<'_> {
         self.sync_mobile_chrome(cx);
         set_text!(profile_chat, "chat");
         set_text!(profile_skills, "skills");
+        set_text!(profile_themes, "themes");
         set_text!(profile_settings, "settings");
         set_text!(reading_home_title, "reader");
         set_text!(reading_home_hint, "reading_home_hint");
@@ -223,12 +231,7 @@ impl ReaderControls<'_> {
         set_text!(card_copy_btn, "copy_word");
         set_text!(card_copied_btn, "copy_word");
         set_text!(card_context_title, "book_context");
-        set_text!(reader_mode_original, "reader_mode_original");
-        set_text!(reader_mode_blush, "reader_mode_blush");
-        set_text!(reader_mode_paper, "reader_mode_paper");
-        set_text!(reader_mode_sepia, "reader_mode_sepia");
-        set_text!(reader_mode_calm, "reader_mode_calm");
-        set_text!(reader_mode_stone, "reader_mode_stone");
+        self.sync_reader_mode_controls(cx, *READER_BACKGROUND.read().unwrap());
         set_text!(reader_quick_pen_label, "reader_pen");
         set_text!(reader_preview_heading, "reader_preview");
 
@@ -303,6 +306,33 @@ impl ReaderControls<'_> {
         set_empty_text!(local_ai_binary, "local_binary_placeholder");
         set_empty_text!(local_ai_model_path, "local_model_placeholder");
 
+        set_text!(themes_title, "themes");
+        set_text!(theme_filter_all, "theme_filter_all");
+        set_text!(theme_filter_builtin, "theme_filter_builtin");
+        set_text!(theme_filter_fav, "theme_filter_fav");
+        set_text!(theme_filter_custom, "theme_filter_custom");
+        set_text!(themes_gallery_heading, "themes_gallery_heading");
+        set_text!(themes_gallery_hint, "themes_gallery_hint");
+        set_text!(themes_empty_hint, "themes_empty_hint");
+        set_text!(themes_customizer_heading, "themes_customizer_heading");
+        set_text!(theme_preview_meta, "theme_preview_meta");
+        set_text!(theme_target_label, "theme_target_label");
+        set_text!(theme_target_surface, "theme_target_surface");
+        set_text!(theme_target_text, "theme_target_text");
+        set_text!(theme_target_accent, "theme_target_accent");
+        set_text!(theme_target_gloss, "theme_target_gloss");
+        set_text!(theme_target_hl, "theme_target_hl");
+        set_text!(theme_target_sel, "theme_target_sel");
+        set_text!(theme_palette_label, "theme_palette_label");
+        set_text!(theme_hex_label, "theme_hex_label");
+        set_text!(theme_hex_apply, "theme_hex_apply");
+        set_text!(theme_live_preview_btn, "theme_live_preview_btn");
+        set_text!(theme_name_label, "theme_name_label");
+        set_empty_text!(theme_name_input, "theme_name_placeholder");
+        set_text!(theme_save_btn, "theme_save_btn");
+        set_text!(theme_reset_btn, "theme_reset_btn");
+        set_text!(theme_delete_btn, "delete");
+
         set_text!(settings_title, "settings");
         set_text!(settings_reading_heading, "reading_section");
         set_text!(language_label, "language");
@@ -315,12 +345,9 @@ impl ReaderControls<'_> {
         set_text!(theme_label, "appearance_theme");
         set_text!(theme_dark, "dark");
         set_text!(theme_light, "light");
-        set_text!(reader_background_label, "reader_background");
-        set_text!(reader_background_paper, "background_paper");
-        set_text!(reader_background_sepia, "background_sepia");
-        set_text!(reader_background_sage, "background_sage");
-        set_text!(reader_background_blush, "background_blush");
-        set_text!(reader_background_theme, "background_theme");
+        set_text!(active_theme_label, "theme_and_colors");
+        set_text!(settings_open_themes, "open_theme_studio");
+        self.sync_settings_active_theme_label(cx);
         self.ui
             .label(cx, ids!(reader_columns_label))
             .set_text(cx, localized("正文分栏", "Columns"));
@@ -349,13 +376,6 @@ impl ReaderControls<'_> {
         set_text!(font_size_title, "font_size");
         set_text!(settings_gloss_heading, "reader_settings_annotations");
         set_text!(gloss_size_title, "gloss_size");
-        set_text!(gloss_color_title, "gloss_color");
-        set_text!(gloss_bg_title, "gloss_background");
-        set_text!(word_color_title, "word_color");
-        set_text!(word_bg_title, "word_background");
-        set_text!(settings_text_heading, "highlight_section");
-        set_text!(selection_color_title, "selection_color");
-        set_text!(highlight_color_title, "highlight_color");
         set_text!(ai_settings_heading, "ai_settings");
         set_text!(ai_save, "save_ai_settings");
         set_text!(reload_button, "reload_sample");

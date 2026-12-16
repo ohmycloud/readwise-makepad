@@ -16,10 +16,15 @@ pub fn theme_modes() -> [(LiveId, ReaderBackground); 6] {
 
 /// Only shortcut an isolated theme click. Mixed data, navigation or multiple
 /// clicks must continue through the normal action router without losing work.
+#[allow(dead_code)]
 pub fn theme_button_choice(
     actions: &Actions,
     buttons: &[(WidgetUid, ReaderBackground)],
 ) -> Option<ReaderBackground> {
+    isolated_button_choice(actions, buttons)
+}
+
+pub fn theme_slot_choice(actions: &Actions, buttons: &[(WidgetUid, usize)]) -> Option<usize> {
     isolated_button_choice(actions, buttons)
 }
 

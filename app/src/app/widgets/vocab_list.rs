@@ -102,7 +102,7 @@ pub struct VocabList {
     #[rust]
     pub alternate_template: bool,
     #[rust]
-    pub last_style: Option<(AppLanguage, ReaderBackground, ReaderTheme)>,
+    pub last_style: Option<(AppLanguage, ReaderBackground, ReaderTheme, u64)>,
 }
 
 impl Widget for VocabList {
@@ -111,9 +111,10 @@ impl Widget for VocabList {
         let language = *APP_LANGUAGE.read().unwrap();
         let background = *READER_BACKGROUND.read().unwrap();
         let theme = *READER_THEME.read().unwrap();
-        let style = (language, background, theme);
+        let theme_version = ACTIVE_THEME_VERSION.load(Ordering::Relaxed);
+        let style = (language, background, theme, theme_version);
         let style_changed = self.last_style != Some(style);
-        let palette = reader_scene_palette(background, theme);
+        let palette = current_scene_palette();
         while let Some(step) = self.view.draw_walk(cx, scope, walk).step() {
             if let Some(mut list) = step.as_portal_list().borrow_mut() {
                 list.set_item_range(cx, 0, projection.entries.len());

@@ -187,8 +187,10 @@ impl App {
         self.apply_reader_background(cx, *READER_BACKGROUND.read().unwrap());
         if page == AppPage::Settings {
             self.refresh_swatches(cx);
-        } else {
-            self.stop_settings_swatch_ripples(cx);
+            self.sync_settings_active_theme_label(cx);
+        }
+        if page == AppPage::Themes {
+            self.refresh_themes_page(cx, true);
         }
         self.sync_reading_home(cx);
         if page == AppPage::Skills {
@@ -268,8 +270,12 @@ impl App {
     pub(in crate::app) fn apply_navigation_palette(&self, cx: &mut Cx, page: AppPage) {
         let mut controls = AppUiIndex::default();
         controls.begin_projection(&self.ui);
-        let theme = *READER_THEME.read().unwrap();
-        let palette = navigation_palette_for_page(page, *READER_BACKGROUND.read().unwrap(), theme);
+        let palette = if ACTIVE_THEME.read().unwrap().is_some() {
+            current_scene_palette()
+        } else {
+            let theme = *READER_THEME.read().unwrap();
+            navigation_palette_for_page(page, *READER_BACKGROUND.read().unwrap(), theme)
+        };
 
         // Quiet Ink & Air (Scheme 2): sidebar merges seamlessly with the paper canvas,
         // separated only by a whisper-thin hairline; the active nav item carries a 3px
@@ -304,6 +310,7 @@ impl App {
             ),
             (id!(nav_chat), page == AppPage::Chat),
             (id!(nav_skills), page == AppPage::Skills),
+            (id!(nav_themes), page == AppPage::Themes),
             (id!(nav_vocab), page == AppPage::Vocab),
             (id!(nav_statistics), page == AppPage::Statistics),
             (id!(nav_settings), page == AppPage::Settings),
@@ -372,6 +379,7 @@ impl App {
                     AppPage::Profile
                         | AppPage::Chat
                         | AppPage::Skills
+                        | AppPage::Themes
                         | AppPage::Statistics
                         | AppPage::Settings
                         | AppPage::Notes
@@ -460,6 +468,9 @@ impl App {
         if matches!(self.nav.active_page, AppPage::Statistics | AppPage::Profile) {
             spawn_load_statistics();
         }
+        if self.nav.active_page == AppPage::Themes {
+            self.refresh_themes_page(cx, true);
+        }
         self.ui.redraw(cx);
     }
 
@@ -475,6 +486,7 @@ impl App {
         let detail_key = match self.nav.active_page {
             AppPage::Chat => Some("chat"),
             AppPage::Skills => Some("skills"),
+            AppPage::Themes => Some("themes"),
             AppPage::Statistics => Some("statistics"),
             AppPage::Settings => Some("settings"),
             AppPage::Notes => Some("notes"),
@@ -731,6 +743,8 @@ impl App {
         };
         let mut statistics_page = self.ui.widget(cx, ids!(page_statistics));
         script_apply_eval!(cx, statistics_page, {padding: #(scroll_padding)});
+        let mut themes_page = self.ui.widget(cx, ids!(page_themes));
+        script_apply_eval!(cx, themes_page, {padding: #(scroll_padding)});
         let vocab_padding = if compact {
             Inset {
                 left: safe_area_insets.left + 16.0,
@@ -803,41 +817,42 @@ impl App {
         for card_id in [
             id!(settings_reading_card),
             id!(settings_annotations_card),
-            id!(settings_highlights_card),
             id!(settings_ai_card),
         ] {
             let mut card = self.ui.widget(cx, &[card_id]);
             script_apply_eval!(cx, card, {padding: #(section_padding)});
         }
 
-        for row_id in [id!(reader_background_row), id!(reader_turn_mode_row)] {
-            if let Some(mut row) = self.ui.widget(cx, &[row_id]).borrow_mut::<View>() {
-                row.layout.flow = if layout.stack_label {
-                    Flow::Down
-                } else {
-                    Flow::right()
-                };
-                row.layout.spacing = layout.row_spacing;
-                row.layout.align = if layout.stack_label {
-                    Align { x: 0.0, y: 0.0 }
-                } else {
-                    Align { x: 0.0, y: 0.5 }
-                };
-            }
+        if let Some(mut row) = self
+            .ui
+            .widget(cx, ids!(reader_turn_mode_row))
+            .borrow_mut::<View>()
+        {
+            row.layout.flow = if layout.stack_label {
+                Flow::Down
+            } else {
+                Flow::right()
+            };
+            row.layout.spacing = layout.row_spacing;
+            row.layout.align = if layout.stack_label {
+                Align { x: 0.0, y: 0.0 }
+            } else {
+                Align { x: 0.0, y: 0.5 }
+            };
         }
-        for group_id in [
-            id!(reader_background_options),
-            id!(reader_turn_mode_options),
-        ] {
-            if let Some(mut group) = self.ui.widget(cx, &[group_id]).borrow_mut::<View>() {
-                group.layout.flow = Flow::right();
-                group.layout.spacing = layout.option_spacing;
-                group.layout.align = Align { x: 0.0, y: 0.5 };
-            }
+        if let Some(mut group) = self
+            .ui
+            .widget(cx, ids!(reader_turn_mode_options))
+            .borrow_mut::<View>()
+        {
+            group.layout.flow = Flow::right();
+            group.layout.spacing = layout.option_spacing;
+            group.layout.align = Align { x: 0.0, y: 0.5 };
         }
         for row_id in [
             id!(language_row),
             id!(theme_row),
+            id!(active_theme_row),
             id!(reader_columns_row),
             id!(line_spacing_row),
         ] {
@@ -849,7 +864,7 @@ impl App {
             id!(language_label),
             id!(english_level_label),
             id!(theme_label),
-            id!(reader_background_label),
+            id!(active_theme_label),
             id!(reader_turn_mode_label),
             id!(reader_columns_label),
             id!(font_family_label),
@@ -872,11 +887,6 @@ impl App {
             id!(language_english),
             id!(theme_dark),
             id!(theme_light),
-            id!(reader_background_paper),
-            id!(reader_background_sepia),
-            id!(reader_background_sage),
-            id!(reader_background_blush),
-            id!(reader_background_theme),
             id!(reader_turn_curl),
             id!(reader_turn_slide),
             id!(reader_turn_scroll),
@@ -914,6 +924,8 @@ impl App {
             ids!(skill_content_input),
             ids!(vocab_search),
             ids!(library_tag_input),
+            ids!(theme_hex_input),
+            ids!(theme_name_input),
         ]
         .into_iter()
         .any(|path| self.ui.text_input(cx, path).key_focus(cx))
@@ -925,12 +937,20 @@ impl App {
                 vocab_count,
                 known_count,
                 reader_settings,
+                themes,
+                active_theme_id,
             } => {
                 if let Some(elapsed) = startup_elapsed_ms() {
                     ::log::info!("Startup: database and settings ready in {elapsed}ms");
                 }
                 self.project_db_ready_status(cx, *vocab_count, *known_count);
                 self.apply_reader_settings(cx, reader_settings.clone());
+                self.init_themes_from_db(
+                    cx,
+                    themes.clone(),
+                    active_theme_id.clone(),
+                    reader_settings.background,
+                );
                 spawn_load_shelf();
                 spawn_load_ai_state();
                 spawn_load_skills();
@@ -1072,6 +1092,17 @@ impl App {
                 self.stop_reading_timer(cx, false);
             }
             self.activate_page(cx, AppPage::Skills);
+        }
+        if controls.button(cx, ids!(nav_themes)).clicked(actions)
+            || controls.button(cx, ids!(profile_themes)).clicked(actions)
+            || controls
+                .button(cx, ids!(settings_open_themes))
+                .clicked(actions)
+        {
+            if self.nav.on_reader_page {
+                self.stop_reading_timer(cx, false);
+            }
+            self.activate_page(cx, AppPage::Themes);
         }
         if controls.button(cx, ids!(nav_vocab)).clicked(actions)
             || controls.button(cx, ids!(mobile_nav_vocab)).clicked(actions)

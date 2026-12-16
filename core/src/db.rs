@@ -657,6 +657,193 @@ impl Db {
         })
     }
 
+    pub fn load_active_theme_id(&self) -> Result<Option<String>, String> {
+        self.rt.block_on(async {
+            let value: Option<String> =
+                sqlx::query_scalar("SELECT value FROM app_settings WHERE key = 'theme.active_id'")
+                    .fetch_optional(&self.pool)
+                    .await
+                    .map_err(|e| format!("读取当前主题失败: {e}"))?;
+            Ok(value.filter(|v| !v.trim().is_empty()))
+        })
+    }
+
+    pub fn save_active_theme_id(&self, theme_id: &str) -> Result<(), String> {
+        self.rt.block_on(async {
+            let now = chrono::Utc::now().timestamp_millis();
+            sqlx::query(
+                "INSERT INTO app_settings (key, value, updated_at) VALUES ('theme.active_id', ?, ?) \
+                 ON CONFLICT(key) DO UPDATE SET value = excluded.value, updated_at = excluded.updated_at",
+            )
+            .bind(theme_id.trim())
+            .bind(now)
+            .execute(&self.pool)
+            .await
+            .map_err(|e| format!("保存当前主题失败: {e}"))?;
+            Ok(())
+        })
+    }
+
+    /// Loads all themes: custom themes (most recently updated first) + 12 built-in Chinese themes
+    /// with persisted favorite overrides applied.
+    pub fn load_all_themes(&self) -> Result<Vec<crate::themes::ColorTheme>, String> {
+        self.rt.block_on(async {
+            use sqlx::Row;
+
+            let fav_rows = sqlx::query("SELECT theme_id, favorite FROM theme_favorites")
+                .fetch_all(&self.pool)
+                .await
+                .map_err(|e| format!("读取主题收藏失败: {e}"))?;
+            let mut fav_overrides = std::collections::HashMap::new();
+            for row in fav_rows {
+                let id: String = row.get("theme_id");
+                let fav: i64 = row.get("favorite");
+                fav_overrides.insert(id, fav != 0);
+            }
+
+            let custom_rows = sqlx::query(
+                "SELECT id, name, surface, text_color, accent, gloss, highlight, selection, favorite \
+                 FROM custom_themes ORDER BY updated_at DESC",
+            )
+            .fetch_all(&self.pool)
+            .await
+            .map_err(|e| format!("读取自定义主题失败: {e}"))?;
+
+            let mut themes = Vec::with_capacity(custom_rows.len() + 12);
+            for row in custom_rows {
+                let id: String = row.get("id");
+                let name: String = row.get("name");
+                let surface: String = row.get("surface");
+                let text: String = row.get("text_color");
+                let accent: String = row.get("accent");
+                let gloss: String = row.get("gloss");
+                let highlight: String = row.get("highlight");
+                let selection: String = row.get("selection");
+                let favorite: i64 = row.get("favorite");
+                let dark = crate::themes::ColorTheme::is_dark_hex(&surface);
+                themes.push(
+                    crate::themes::ColorTheme {
+                        id,
+                        name_en: name.clone(),
+                        name,
+                        pinyin: "自定义收藏".into(),
+                        builtin: false,
+                        favorite: favorite != 0,
+                        dark,
+                        surface,
+                        text,
+                        accent,
+                        gloss,
+                        highlight,
+                        selection,
+                        card: None,
+                        field: None,
+                        border: None,
+                        muted: None,
+                    }
+                    .normalized(),
+                );
+            }
+            for mut builtin in crate::themes::ColorTheme::builtin_themes() {
+                if let Some(&fav) = fav_overrides.get(&builtin.id) {
+                    builtin.favorite = fav;
+                }
+                themes.push(builtin);
+            }
+            Ok(themes)
+        })
+    }
+
+    pub fn save_custom_theme(
+        &self,
+        theme: &crate::themes::ColorTheme,
+    ) -> Result<Vec<crate::themes::ColorTheme>, String> {
+        let mut normalized = theme.clone().normalized();
+        normalized.builtin = false;
+        if normalized.id.trim().is_empty() || crate::themes::ColorTheme::builtin_by_id(&normalized.id).is_some() {
+            normalized.id = format!("custom-{}", chrono::Utc::now().timestamp_millis());
+        }
+        self.rt.block_on(async {
+            let now = chrono::Utc::now().timestamp_millis();
+            sqlx::query(
+                "INSERT INTO custom_themes \
+                 (id, name, surface, text_color, accent, gloss, highlight, selection, favorite, created_at, updated_at) \
+                 VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?) \
+                 ON CONFLICT(id) DO UPDATE SET \
+                    name = excluded.name, \
+                    surface = excluded.surface, \
+                    text_color = excluded.text_color, \
+                    accent = excluded.accent, \
+                    gloss = excluded.gloss, \
+                    highlight = excluded.highlight, \
+                    selection = excluded.selection, \
+                    favorite = excluded.favorite, \
+                    updated_at = excluded.updated_at",
+            )
+            .bind(&normalized.id)
+            .bind(&normalized.name)
+            .bind(&normalized.surface)
+            .bind(&normalized.text)
+            .bind(&normalized.accent)
+            .bind(&normalized.gloss)
+            .bind(&normalized.highlight)
+            .bind(&normalized.selection)
+            .bind(if normalized.favorite { 1i64 } else { 0i64 })
+            .bind(now)
+            .bind(now)
+            .execute(&self.pool)
+            .await
+            .map_err(|e| format!("保存自定义主题失败: {e}"))?;
+            Ok::<(), String>(())
+        })?;
+        self.load_all_themes()
+    }
+
+    pub fn delete_custom_theme(
+        &self,
+        theme_id: &str,
+    ) -> Result<Vec<crate::themes::ColorTheme>, String> {
+        self.rt.block_on(async {
+            sqlx::query("DELETE FROM custom_themes WHERE id = ?")
+                .bind(theme_id)
+                .execute(&self.pool)
+                .await
+                .map_err(|e| format!("删除自定义主题失败: {e}"))?;
+            Ok::<(), String>(())
+        })?;
+        self.load_all_themes()
+    }
+
+    pub fn set_theme_favorite(
+        &self,
+        theme_id: &str,
+        favorite: bool,
+    ) -> Result<Vec<crate::themes::ColorTheme>, String> {
+        self.rt.block_on(async {
+            let fav_int = if favorite { 1i64 } else { 0i64 };
+            if crate::themes::ColorTheme::builtin_by_id(theme_id).is_some() {
+                sqlx::query(
+                    "INSERT INTO theme_favorites (theme_id, favorite) VALUES (?, ?) \
+                     ON CONFLICT(theme_id) DO UPDATE SET favorite = excluded.favorite",
+                )
+                .bind(theme_id)
+                .bind(fav_int)
+                .execute(&self.pool)
+                .await
+                .map_err(|e| format!("更新内置主题收藏失败: {e}"))?;
+            } else {
+                sqlx::query("UPDATE custom_themes SET favorite = ? WHERE id = ?")
+                    .bind(fav_int)
+                    .bind(theme_id)
+                    .execute(&self.pool)
+                    .await
+                    .map_err(|e| format!("更新自定义主题收藏失败: {e}"))?;
+            }
+            Ok::<(), String>(())
+        })?;
+        self.load_all_themes()
+    }
+
     pub fn load_local_ai_settings(&self) -> Result<crate::local_ai::LocalAiSettings, String> {
         self.rt.block_on(async {
             use sqlx::Row;
@@ -1617,5 +1804,48 @@ mod migration_tests {
             ))
             .unwrap_err();
         assert!(error.contains("不存在"));
+    }
+
+    #[test]
+    fn custom_themes_and_favorites_round_trip_in_sqlite() {
+        let (rt, pool) = runtime_and_pool();
+        rt.block_on(initialize_schema(&pool)).unwrap();
+        let db = Db {
+            reader_epoch: Default::default(),
+            rt,
+            pool,
+            data_dir: std::path::PathBuf::new(),
+        };
+
+        let initial = db.load_all_themes().unwrap();
+        assert_eq!(initial.len(), 12);
+        assert_eq!(db.load_active_theme_id().unwrap(), None);
+
+        let mut custom = crate::themes::ColorTheme::builtin_themes()[0].clone();
+        custom.id = "custom-rainy".into();
+        custom.name = "雨后书斋".into();
+        custom.surface = "#edf2f0".into();
+        custom.accent = "#2d6f72".into();
+        custom.builtin = false;
+        custom.favorite = true;
+
+        let after_save = db.save_custom_theme(&custom).unwrap();
+        assert_eq!(after_save.len(), 13);
+        assert_eq!(after_save[0].id, "custom-rainy");
+        assert_eq!(after_save[0].name, "雨后书斋");
+        assert_eq!(after_save[0].surface, "#EDF2F0");
+        assert!(after_save[0].favorite);
+
+        db.save_active_theme_id("custom-rainy").unwrap();
+        assert_eq!(
+            db.load_active_theme_id().unwrap().as_deref(),
+            Some("custom-rainy")
+        );
+
+        let after_fav = db.set_theme_favorite("yuebai", true).unwrap();
+        assert!(after_fav.iter().find(|t| t.id == "yuebai").unwrap().favorite);
+
+        let after_delete = db.delete_custom_theme("custom-rainy").unwrap();
+        assert_eq!(after_delete.len(), 12);
     }
 }

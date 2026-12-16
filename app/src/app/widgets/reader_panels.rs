@@ -366,10 +366,7 @@ impl Widget for NoteList {
     fn draw_walk(&mut self, cx: &mut Cx2d, scope: &mut Scope, walk: Walk) -> DrawStep {
         let projection = NOTES.read().unwrap();
         let language = *APP_LANGUAGE.read().unwrap();
-        let palette = reader_scene_palette(
-            *READER_BACKGROUND.read().unwrap(),
-            *READER_THEME.read().unwrap(),
-        );
+        let palette = current_scene_palette();
         let note_input_palette = ReaderScenePalette {
             field: palette.surface,
             ..palette
@@ -446,10 +443,7 @@ pub struct AllNotesList {
 impl Widget for AllNotesList {
     fn draw_walk(&mut self, cx: &mut Cx2d, scope: &mut Scope, walk: Walk) -> DrawStep {
         let notes = ALL_NOTES.read().unwrap();
-        let palette = reader_scene_palette(
-            *READER_BACKGROUND.read().unwrap(),
-            *READER_THEME.read().unwrap(),
-        );
+        let palette = current_scene_palette();
         while let Some(step) = self.view.draw_walk(cx, scope, walk).step() {
             if let Some(mut list) = step.as_portal_list().borrow_mut() {
                 list.set_item_range(cx, 0, notes.len());

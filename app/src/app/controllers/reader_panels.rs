@@ -35,10 +35,7 @@ impl App {
     }
 
     pub(in crate::app) fn sync_reader_toolbar_active_states(&self, cx: &mut Cx) {
-        let palette = reader_scene_palette(
-            *READER_BACKGROUND.read().unwrap(),
-            *READER_THEME.read().unwrap(),
-        );
+        let palette = current_scene_palette();
         let toolbar_ink = reader_toolbar_ink(palette);
         for (toolbar_id, titlebar_id, active, is_icon) in [
             (id!(toc_btn), id!(titlebar_toc_btn), self.reader.toc_open, true),

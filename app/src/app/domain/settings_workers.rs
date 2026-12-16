@@ -68,6 +68,8 @@ pub(in crate::app) fn reader_customise_change_is_paint_only(
     expected != *current && expected == *draft
 }
 
+#[cfg(test)]
+#[allow(dead_code)]
 pub(in crate::app) fn settings_swatch_rows(
     settings: &ReaderSettings,
 ) -> [([LiveId; 4], LiveId, ColorKind, usize); 6] {
@@ -348,15 +350,15 @@ mod customise_highlight_tests {
         let actions_src = include_str!("../controllers/actions.rs");
         let customise_src = include_str!("../controllers/reader_customise.rs");
         let shortcut = actions_src
-            .split("\n            if let Some(background) = choice {")
+            .split("\n            if let Some(slot) = choice {")
             .nth(1)
             .unwrap()
-            .split("self.apply_reader_customise_live(cx);")
+            .split("return;")
             .next()
             .unwrap();
         let normal_route = customise_src
             .split(
-                "\n        for (id, background) in crate::reader_settings_panel::theme_modes() {",
+                "\n        for (idx, (id, _)) in crate::reader_settings_panel::theme_modes()",
             )
             .nth(1)
             .unwrap()
@@ -364,7 +366,7 @@ mod customise_highlight_tests {
             .next()
             .unwrap();
         for route in [shortcut, normal_route] {
-            assert!(route.contains("draft.background = background;"));
+            assert!(route.contains("self.apply_color_theme(cx, chosen, true);"));
             assert!(!route.contains("draft.bold_text"));
             assert!(!route.contains("draft.font"));
             assert!(!route.contains("draft.spacing"));

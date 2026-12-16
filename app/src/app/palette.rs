@@ -22,18 +22,68 @@ pub(in crate::app) fn reader_palette(
     (Vec4f::from_u32(surface), Vec4f::from_u32(text))
 }
 
-pub(crate) fn current_reader_image_palette() -> (Vec4f, Vec4f) {
-    reader_palette(
+pub(in crate::app) fn scene_palette_for_theme(theme: &ColorTheme) -> ReaderScenePalette {
+    let from_hex = |hex: &str, fallback: u32| -> Vec4f {
+        let rgba = ColorTheme::normalize_hex(hex)
+            .map(|h| ColorTheme::hex_to_rgba_u32(&h, 0xff))
+            .unwrap_or(fallback);
+        Vec4f::from_u32(rgba)
+    };
+    let surface = from_hex(&theme.surface, 0xf7f4_eaff);
+    let text = from_hex(&theme.text, 0x2b29_25ff);
+    let accent = from_hex(&theme.accent, 0x9c50_39ff);
+    let card = from_hex(&theme.resolved_card_hex(), 0xfffd_f8ff);
+    let field = from_hex(&theme.resolved_field_hex(), 0xeee8_daff);
+    let border = from_hex(&theme.resolved_border_hex(), 0xd8d0_c0ff);
+    let muted = from_hex(&theme.resolved_muted_hex(), 0x766f_64ff);
+    let (hover, pressed) = if theme.dark {
+        (Vec4f::from_u32(0xffffff14), Vec4f::from_u32(0xffffff28))
+    } else {
+        (
+            vec4(text.x, text.y, text.z, 0.08),
+            vec4(text.x, text.y, text.z, 0.16),
+        )
+    };
+    ReaderScenePalette {
+        surface,
+        card,
+        text,
+        field,
+        border,
+        muted,
+        accent,
+        hover,
+        pressed,
+    }
+}
+
+pub(in crate::app) fn current_scene_palette() -> ReaderScenePalette {
+    if let Some(theme) = ACTIVE_THEME.read().unwrap().as_ref() {
+        return scene_palette_for_theme(theme);
+    }
+    reader_scene_palette(
         *READER_BACKGROUND.read().unwrap(),
         *READER_THEME.read().unwrap(),
     )
 }
 
-pub(crate) fn current_reader_link_color(hovered: bool, pressed: bool) -> Vec4f {
+pub(in crate::app) fn current_scene_is_dark() -> bool {
+    if let Some(theme) = ACTIVE_THEME.read().unwrap().as_ref() {
+        return theme.dark;
+    }
     let background = *READER_BACKGROUND.read().unwrap();
     let theme = *READER_THEME.read().unwrap();
-    let dark = background == ReaderBackground::Night
-        || (background == ReaderBackground::FollowTheme && theme == ReaderTheme::Dark);
+    background == ReaderBackground::Night
+        || (background == ReaderBackground::FollowTheme && theme == ReaderTheme::Dark)
+}
+
+pub(crate) fn current_reader_image_palette() -> (Vec4f, Vec4f) {
+    let palette = current_scene_palette();
+    (palette.surface, palette.text)
+}
+
+pub(crate) fn current_reader_link_color(hovered: bool, pressed: bool) -> Vec4f {
+    let dark = current_scene_is_dark();
     let rgba = if dark {
         if pressed {
             0xff91_91ff
@@ -782,9 +832,7 @@ pub(in crate::app) fn register_theme_mod(vm: &mut ScriptVm) {
             color_chart_vocab: #x397F70
         }
     });
-    let background = *READER_BACKGROUND.read().unwrap();
-    let theme = *READER_THEME.read().unwrap();
-    let palette = reader_scene_palette(background, theme);
+    let palette = current_scene_palette();
     let surface = palette.surface;
     let text = palette.text;
     let field = palette.field;
@@ -793,8 +841,7 @@ pub(in crate::app) fn register_theme_mod(vm: &mut ScriptVm) {
     let accent = palette.accent;
     let hover = palette.hover;
     let pressed = palette.pressed;
-    let uses_dark_controls = background == ReaderBackground::Night
-        || (background == ReaderBackground::FollowTheme && theme == ReaderTheme::Dark);
+    let uses_dark_controls = current_scene_is_dark();
     let chart_vocab = if uses_dark_controls {
         Vec4f::from_u32(0x7fb2_a6ff)
     } else {

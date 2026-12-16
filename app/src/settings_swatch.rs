@@ -2,6 +2,11 @@
 //! Colour/slot semantics stay in the existing reader settings and presets.
 use makepad_widgets::*;
 use readwise_core::settings::AppLanguage;
+use std::sync::{LazyLock, RwLock};
+
+/// Optional selection wash supplied by the active dynamic `ColorTheme`.
+pub static CUSTOM_SELECTION_RGBA: LazyLock<RwLock<Option<Vec4f>>> =
+    LazyLock::new(|| RwLock::new(None));
 
 /// New Pen colours use separate slots so a saved classic selection keeps its ink.
 pub const PEN_SLOTS: [usize; 4] = [4, 5, 6, 7];
@@ -21,6 +26,14 @@ pub fn selection_color(slot: usize) -> Vec4f {
     Vec4f::from_u32(SELECTION_RGBA[slot.min(7)])
 }
 
+/// Active selection paint used by the reader, preferring the active dynamic `ColorTheme` when set.
+pub fn active_selection_color(slot: usize) -> Vec4f {
+    if let Some(color) = *CUSTOM_SELECTION_RGBA.read().unwrap() {
+        return color;
+    }
+    selection_color(slot)
+}
+
 #[derive(Clone, Copy, Debug)]
 pub enum ColorKind {
     Gloss,
@@ -33,6 +46,7 @@ pub enum ColorKind {
 impl ColorKind {
     /// Keep the settings page on the active palette without remapping a saved
     /// classic colour. Choosing an aA marker switches that row to the new set.
+    #[cfg(test)]
     pub fn option_slot(self, option: usize, selected_slot: usize) -> usize {
         let offset = if matches!(self, Self::Selection | Self::Highlight) && selected_slot >= 4 {
             4

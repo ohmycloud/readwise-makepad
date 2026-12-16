@@ -7,6 +7,7 @@ use super::*;
 
 pub(in crate::app) type AiSettings = readwise_core::ai::AiSettings;
 pub(in crate::app) type AppLanguage = readwise_core::settings::AppLanguage;
+pub(in crate::app) type ColorTheme = readwise_core::themes::ColorTheme;
 pub(in crate::app) type EnglishLevel = readwise_core::settings::EnglishLevel;
 pub(in crate::app) type LibraryViewMode = readwise_core::settings::LibraryViewMode;
 pub(in crate::app) type LocalAiSettings = readwise_core::local_ai::LocalAiSettings;
@@ -34,6 +35,7 @@ pub(in crate::app) enum AppPage {
     ReadingHome,
     Profile,
     Notes,
+    Themes,
 }
 
 impl AppPage {
@@ -49,6 +51,7 @@ impl AppPage {
             Self::ReadingHome => id!(page_reading_home),
             Self::Profile => id!(page_profile),
             Self::Notes => id!(page_notes),
+            Self::Themes => id!(page_themes),
         }
     }
 
@@ -63,6 +66,7 @@ impl AppPage {
             7 => Self::ReadingHome,
             8 => Self::Profile,
             9 => Self::Notes,
+            10 => Self::Themes,
             _ => Self::Library,
         }
     }
@@ -79,6 +83,7 @@ impl AppPage {
             Self::ReadingHome => 7,
             Self::Profile => 8,
             Self::Notes => 9,
+            Self::Themes => 10,
         }
     }
 }
@@ -113,6 +118,13 @@ pub(in crate::app) static INITIAL_LIBRARY_READY_LOGGED: AtomicBool = AtomicBool:
 /// Process-lifetime navigation state. Android can rebuild Makepad's App while
 /// keeping the native process alive during an OEM configuration transition.
 pub(in crate::app) static ACTIVE_PAGE: AtomicUsize = AtomicUsize::new(0);
+/// Active dynamic ColorTheme (built-in Chinese traditional theme or user-defined custom theme).
+/// When `Some`, overrides `reader_scene_palette` across the entire app without invalidating pagination.
+pub(in crate::app) static ACTIVE_THEME: LazyLock<RwLock<Option<ColorTheme>>> =
+    LazyLock::new(|| RwLock::new(None));
+pub(in crate::app) static ALL_THEMES: LazyLock<RwLock<Vec<ColorTheme>>> =
+    LazyLock::new(|| RwLock::new(ColorTheme::builtin_themes()));
+pub(in crate::app) static ACTIVE_THEME_VERSION: AtomicU64 = AtomicU64::new(0);
 
 pub(in crate::app) fn startup_elapsed_ms() -> Option<u128> {
     APP_STARTED_AT

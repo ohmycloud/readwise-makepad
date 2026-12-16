@@ -2,35 +2,6 @@
 
 use crate::app::*;
 
-fn settings_swatch_ids() -> [LiveId; 24] {
-    [
-        id!(gc0),
-        id!(gc1),
-        id!(gc2),
-        id!(gc3),
-        id!(gb0),
-        id!(gb1),
-        id!(gb2),
-        id!(gb3),
-        id!(wc0),
-        id!(wc1),
-        id!(wc2),
-        id!(wc3),
-        id!(wb0),
-        id!(wb1),
-        id!(wb2),
-        id!(wb3),
-        id!(sc0),
-        id!(sc1),
-        id!(sc2),
-        id!(sc3),
-        id!(hc0),
-        id!(hc1),
-        id!(hc2),
-        id!(hc3),
-    ]
-}
-
 fn customise_theme_swatch_ids() -> [LiveId; 8] {
     [
         id!(reader_quick_pen_vermilion),
@@ -170,13 +141,6 @@ impl App {
         ReaderControls { app: self, ui }
     }
 
-    pub(in crate::app) fn stop_settings_swatch_ripples(&self, cx: &mut Cx) {
-        let page = self.ui.widget(cx, ids!(page_settings));
-        for id in settings_swatch_ids() {
-            stop_button_ripple(cx, page.button(cx, &[id]));
-        }
-    }
-
     pub(in crate::app) fn stop_customise_swatch_ripples(&self, cx: &mut Cx) {
         let panel = self.ui.widget(cx, ids!(reader_customise_card));
         for id in customise_theme_swatch_ids()
@@ -281,21 +245,9 @@ impl App {
     pub(in crate::app) fn sync_reader_background_controls(
         &self,
         cx: &mut Cx,
-        background: ReaderBackground,
+        _background: ReaderBackground,
     ) {
-        self.reader_controls()
-            .sync_reader_background_controls(cx, background);
-    }
-    pub(in crate::app) fn paint_color_swatch(
-        &self,
-        cx: &mut Cx,
-        id: LiveId,
-        color: Vec4f,
-        selected: bool,
-        palette: ReaderScenePalette,
-    ) {
-        self.reader_controls()
-            .paint_color_swatch(cx, id, color, selected, palette);
+        self.sync_settings_active_theme_label(cx);
     }
     pub(in crate::app) fn sync_reader_quick_colors(&self, cx: &mut Cx) {
         self.reader_controls().sync_reader_quick_colors(cx);
@@ -308,23 +260,6 @@ impl App {
     ) {
         self.reader_controls()
             .apply_reader_background(cx, background);
-    }
-
-    pub(in crate::app) fn set_reader_background(
-        &mut self,
-        cx: &mut Cx,
-        background: ReaderBackground,
-    ) {
-        if *READER_BACKGROUND.read().unwrap() == background {
-            self.sync_reader_background_controls(cx, background);
-            self.apply_reader_background(cx, background);
-            return;
-        }
-        *READER_BACKGROUND.write().unwrap() = background;
-        self.sync_reader_background_controls(cx, background);
-        self.apply_reader_background(cx, background);
-        self.persist_reader_settings(cx);
-        self.apply_runtime_theme(cx, *READER_THEME.read().unwrap());
     }
 
     pub(in crate::app) fn sync_reader_font_controls(&self, cx: &mut Cx, font: ReaderFont) {
@@ -385,7 +320,19 @@ impl App {
         }
         *READER_THEME.write().unwrap() = theme;
         self.sync_theme_controls(cx, theme);
-        self.apply_reader_background(cx, *READER_BACKGROUND.read().unwrap());
+        let want_dark = theme == ReaderTheme::Dark;
+        let matching_theme = {
+            let all = ALL_THEMES.read().unwrap();
+            all.iter()
+                .find(|candidate| candidate.dark == want_dark && candidate.favorite)
+                .or_else(|| all.iter().find(|candidate| candidate.dark == want_dark))
+                .cloned()
+        };
+        if let Some(color_theme) = matching_theme {
+            self.apply_color_theme(cx, color_theme, true);
+        } else {
+            self.apply_reader_background(cx, *READER_BACKGROUND.read().unwrap());
+        }
         self.persist_reader_settings(cx);
         self.apply_runtime_theme(cx, theme);
     }
@@ -418,53 +365,12 @@ impl App {
         self.persist_reader_settings(cx);
     }
 
-    pub(in crate::app) fn refresh_swatch_names(&self, cx: &mut Cx, language: AppLanguage) {
-        // Chinese titles fit a compact column; keep room for longer English names.
-        let title_width = if language == AppLanguage::English {
-            136.0
-        } else {
-            88.0
-        };
-        for id in [
-            id!(gloss_color_title),
-            id!(gloss_bg_title),
-            id!(word_color_title),
-            id!(word_bg_title),
-            id!(selection_color_title),
-            id!(highlight_color_title),
-        ] {
-            let mut title = self.ui.widget(cx, &[id]);
-            script_apply_eval!(cx, title, {width: #(title_width)});
-        }
-        for (_, name, kind, slot) in settings_swatch_rows(&current_reader_settings()) {
-            self.ui
-                .widget(cx, &[name])
-                .set_text(cx, kind.name(slot, language));
-        }
+    pub(in crate::app) fn refresh_swatch_names(&self, cx: &mut Cx, _language: AppLanguage) {
         self.sync_reader_quick_colors(cx);
     }
 
     /// Only project the saved colours and selected slots; never reflow a chapter.
     pub(in crate::app) fn refresh_swatches(&self, cx: &mut Cx) {
-        let palette = reader_scene_palette(
-            *READER_BACKGROUND.read().unwrap(),
-            *READER_THEME.read().unwrap(),
-        );
-        for (cells, name, kind, slot) in settings_swatch_rows(&current_reader_settings()) {
-            for (index, cell) in cells.into_iter().enumerate() {
-                let option_slot = kind.option_slot(index, slot);
-                self.paint_color_swatch(
-                    cx,
-                    cell,
-                    kind.color(option_slot, palette.text),
-                    option_slot == slot,
-                    palette,
-                );
-            }
-            self.ui
-                .widget(cx, &[name])
-                .set_text(cx, kind.name(slot, app_language()));
-        }
         self.sync_reader_quick_colors(cx);
         if SEL_RANGE.read().unwrap().is_some() {
             if let Some(mut reader) = self
@@ -647,15 +553,7 @@ impl App {
     /// 用当前章内容重建 PortalList 块（保滚动位置：块数不变时 first_id 不动）。
 
     pub(in crate::app) fn set_gloss_rows_visible(&mut self, cx: &mut Cx, visible: bool) {
-        for row in [
-            ids!(gloss_row),
-            ids!(gloss_color_row),
-            ids!(gloss_bg_row),
-            ids!(word_color_row),
-            ids!(word_bg_row),
-        ] {
-            self.ui.widget(cx, row).set_visible(cx, visible);
-        }
+        self.ui.widget(cx, ids!(gloss_row)).set_visible(cx, visible);
     }
 
     /// 注音总开关切换：保留原始章节，打开时只惰性生成当前章注音。
@@ -665,62 +563,6 @@ impl App {
         self.refresh_current_chapter(cx);
         self.ui.redraw(cx);
         self.persist_reader_settings(cx);
-    }
-
-    /// 四行色板的点击分发。
-    pub(in crate::app) fn handle_swatch_rows(&mut self, cx: &mut Cx, actions: &Actions) {
-        use crate::ruby_word::*;
-        let mut changed = false;
-        let gc = [ids!(gc0), ids!(gc1), ids!(gc2), ids!(gc3)];
-        for (i, cell) in gc.into_iter().enumerate() {
-            if self.ui.button(cx, cell).clicked(actions) {
-                *GLOSS_COLOR.write().unwrap() = GLOSS_PRESETS[i].1;
-                changed = true;
-            }
-        }
-        let gb = [ids!(gb0), ids!(gb1), ids!(gb2), ids!(gb3)];
-        for (i, cell) in gb.into_iter().enumerate() {
-            if self.ui.button(cx, cell).clicked(actions) {
-                *GLOSS_BG.write().unwrap() = BG_PRESETS[i].1;
-                changed = true;
-            }
-        }
-        let wc = [ids!(wc0), ids!(wc1), ids!(wc2), ids!(wc3)];
-        for (i, cell) in wc.into_iter().enumerate() {
-            if self.ui.button(cx, cell).clicked(actions) {
-                *WORD_COLOR.write().unwrap() = WORD_COLOR_PRESETS[i].1;
-                changed = true;
-            }
-        }
-        let wb = [ids!(wb0), ids!(wb1), ids!(wb2), ids!(wb3)];
-        for (i, cell) in wb.into_iter().enumerate() {
-            if self.ui.button(cx, cell).clicked(actions) {
-                *WORD_BG.write().unwrap() = BG_PRESETS[i].1;
-                changed = true;
-            }
-        }
-        let sc = [ids!(sc0), ids!(sc1), ids!(sc2), ids!(sc3)];
-        for (i, cell) in sc.into_iter().enumerate() {
-            if self.ui.button(cx, cell).clicked(actions) {
-                let selected = *SELECTION_SLOT.read().unwrap();
-                *SELECTION_SLOT.write().unwrap() = ColorKind::Selection.option_slot(i, selected);
-                changed = true;
-            }
-        }
-        let hc = [ids!(hc0), ids!(hc1), ids!(hc2), ids!(hc3)];
-        for (i, cell) in hc.into_iter().enumerate() {
-            if self.ui.button(cx, cell).clicked(actions) {
-                let selected = *crate::mark_span::HL_SLOT.read().unwrap();
-                *crate::mark_span::HL_SLOT.write().unwrap() =
-                    ColorKind::Highlight.option_slot(i, selected);
-                changed = true;
-            }
-        }
-        if changed {
-            self.refresh_swatches(cx);
-            self.ui.redraw(cx);
-            self.persist_reader_settings(cx);
-        }
     }
 
     /// 调整注音字号（clamp 到 [6, 12]）。
@@ -776,30 +618,6 @@ impl App {
                     ReaderTheme::Dark
                 } else {
                     ReaderTheme::Light
-                },
-            );
-        }
-        if let Some(index) = controls
-            .radio_button_set(
-                cx,
-                ids_array!(
-                    reader_background_paper,
-                    reader_background_sepia,
-                    reader_background_sage,
-                    reader_background_blush,
-                    reader_background_theme
-                ),
-            )
-            .selected(cx, actions)
-        {
-            self.set_reader_background(
-                cx,
-                match index {
-                    1 => ReaderBackground::Sepia,
-                    2 => ReaderBackground::Sage,
-                    3 => ReaderBackground::Blush,
-                    4 => ReaderBackground::FollowTheme,
-                    _ => ReaderBackground::Paper,
                 },
             );
         }
@@ -899,7 +717,6 @@ impl App {
                 self.set_gloss_font_size(cx, size);
             }
         }
-        self.handle_swatch_rows(cx, actions);
         if let Some(on) = controls.check_box(cx, ids!(gloss_enable)).changed(actions) {
             self.toggle_gloss(cx, on);
         }
@@ -907,53 +724,60 @@ impl App {
 }
 
 impl ReaderControls<'_> {
-    pub(in crate::app) fn sync_reader_background_controls(
-        &self,
-        cx: &mut Cx,
-        background: ReaderBackground,
-    ) {
-        for (id, option) in [
-            (id!(reader_background_paper), ReaderBackground::Paper),
-            (id!(reader_background_sepia), ReaderBackground::Sepia),
-            (id!(reader_background_sage), ReaderBackground::Sage),
-            (id!(reader_background_blush), ReaderBackground::Blush),
-            (id!(reader_background_theme), ReaderBackground::FollowTheme),
-        ] {
-            self.ui
-                .radio_button(cx, &[id])
-                .set_active(cx, background == option, Animate::No);
-        }
-    }
-
     pub(in crate::app) fn sync_reader_mode_controls(
         &self,
         cx: &mut Cx,
-        background: ReaderBackground,
+        _background: ReaderBackground,
     ) {
-        let accent = reader_scene_palette(background, *READER_THEME.read().unwrap()).accent;
-        for (id, mode) in crate::reader_settings_panel::theme_modes() {
+        let english = app_language() == AppLanguage::English;
+        let quick = App::quick_reader_themes();
+        let active_id = ACTIVE_THEME
+            .read()
+            .unwrap()
+            .as_ref()
+            .map(|t| t.id.clone());
+        for (index, (id, fallback_mode)) in crate::reader_settings_panel::theme_modes()
+            .into_iter()
+            .enumerate()
+        {
             let button = self.ui.widget(cx, &[id]);
-            let (surface, text) = reader_palette(mode, *READER_THEME.read().unwrap());
-            let border = if mode == background { accent } else { surface };
-            apply_widget_paint(
-                cx,
-                button,
-                &[
-                    (ids!(draw_bg.color), surface),
-                    (ids!(draw_bg.color_hover), surface),
-                    (ids!(draw_bg.color_down), surface),
-                    (ids!(draw_bg.color_focus), surface),
-                    (ids!(draw_bg.border_color), border),
-                    (ids!(draw_bg.border_color_focus), border),
-                    (ids!(draw_bg.border_color_hover), border),
-                    (ids!(draw_bg.border_color_down), border),
-                    (ids!(draw_text.color), text),
-                    (ids!(draw_text.color_focus), text),
-                    (ids!(draw_text.color_hover), text),
-                    (ids!(draw_text.color_down), text),
-                ],
-                &[(ids!(draw_bg.border_size), 2.0)],
-            );
+            if let Some(theme) = quick.get(index) {
+                let card = scene_palette_for_theme(theme);
+                let is_active = active_id.as_deref() == Some(theme.id.as_str());
+                let border = if is_active { card.accent } else { card.border };
+                let border_size = if is_active { 2.0 } else { 1.0 };
+                button.set_text(cx, &theme.short_label(english));
+                apply_widget_paint(
+                    cx,
+                    button,
+                    &[
+                        (ids!(draw_bg.color), card.surface),
+                        (ids!(draw_bg.color_hover), card.surface),
+                        (ids!(draw_bg.color_down), card.surface),
+                        (ids!(draw_bg.color_focus), card.surface),
+                        (ids!(draw_bg.border_color), border),
+                        (ids!(draw_bg.border_color_focus), border),
+                        (ids!(draw_bg.border_color_hover), card.accent),
+                        (ids!(draw_bg.border_color_down), card.accent),
+                        (ids!(draw_text.color), card.text),
+                        (ids!(draw_text.color_focus), card.text),
+                        (ids!(draw_text.color_hover), card.text),
+                        (ids!(draw_text.color_down), card.text),
+                    ],
+                    &[(ids!(draw_bg.border_size), border_size)],
+                );
+            } else {
+                let (surface, text) = reader_palette(fallback_mode, *READER_THEME.read().unwrap());
+                apply_widget_paint(
+                    cx,
+                    button,
+                    &[
+                        (ids!(draw_bg.color), surface),
+                        (ids!(draw_text.color), text),
+                    ],
+                    &[(ids!(draw_bg.border_size), 1.0)],
+                );
+            }
         }
     }
 
@@ -982,9 +806,6 @@ impl ReaderControls<'_> {
     }
 
     fn swatch_surface_is_active(&self, id: LiveId) -> bool {
-        if settings_swatch_ids().contains(&id) {
-            return self.app.nav.active_page == AppPage::Settings;
-        }
         if customise_theme_swatch_ids().contains(&id) {
             return self.app.customise.draft.is_some()
                 && self.app.customise.tab == ReaderSettingsTab::Theme;
@@ -1008,7 +829,7 @@ impl ReaderControls<'_> {
             .draft
             .clone()
             .unwrap_or_else(current_reader_settings);
-        let palette = reader_scene_palette(settings.background, settings.theme);
+        let palette = current_scene_palette();
         for (cells, name, label, kind, selected, slots) in [(
             [
                 id!(reader_quick_pen_vermilion),

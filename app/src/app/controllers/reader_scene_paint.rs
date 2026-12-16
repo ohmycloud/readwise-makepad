@@ -8,7 +8,18 @@ impl ReaderControls<'_> {
         cx: &mut Cx,
         background: ReaderBackground,
     ) {
-        let palette = reader_scene_palette(background, *READER_THEME.read().unwrap());
+        let palette = if let Some(theme) = ACTIVE_THEME.read().unwrap().as_ref() {
+            scene_palette_for_theme(theme)
+        } else {
+            reader_scene_palette(background, *READER_THEME.read().unwrap())
+        };
+        let is_dark = if let Some(theme) = ACTIVE_THEME.read().unwrap().as_ref() {
+            theme.dark
+        } else {
+            background == ReaderBackground::Night
+                || (background == ReaderBackground::FollowTheme
+                    && *READER_THEME.read().unwrap() == ReaderTheme::Dark)
+        };
         let reader = self.ui.widget(cx, ids!(chapter_list));
         let list = reader
             .borrow::<ChapterList>()
@@ -31,7 +42,8 @@ impl ReaderControls<'_> {
             id!(vocab_filters),
             id!(language_options),
             id!(theme_options),
-            id!(reader_background_options),
+            id!(themes_filter_tabs),
+            id!(theme_target_tabs),
             id!(reader_turn_mode_options),
             id!(reader_columns_options),
             id!(line_spacing_options),
@@ -54,6 +66,7 @@ impl ReaderControls<'_> {
             id!(page_profile),
             id!(page_notes),
             id!(page_reading_home),
+            id!(page_themes),
             id!(page_settings),
         ] {
             apply_reader_surface_palette(
@@ -83,17 +96,15 @@ impl ReaderControls<'_> {
             id!(stat_books_card),
             id!(reading_chart_card),
             id!(vocab_chart_card),
+            id!(themes_gallery_section),
+            id!(themes_customizer_section),
             id!(settings_reading_card),
             id!(settings_annotations_card),
-            id!(settings_highlights_card),
             id!(settings_ai_card),
         ] {
             apply_quiet_section_palette(cx, self.ui.widget(cx, &[id]), palette);
         }
-        let chart_vocab = if background == ReaderBackground::Night
-            || (background == ReaderBackground::FollowTheme
-                && *READER_THEME.read().unwrap() == ReaderTheme::Dark)
-        {
+        let chart_vocab = if is_dark {
             Vec4f::from_u32(0x88b4_d6ff)
         } else {
             Vec4f::from_u32(0x3f7a_68ff)
@@ -133,6 +144,11 @@ impl ReaderControls<'_> {
             id!(skill_cancel),
             id!(chat_cancel),
             id!(chat_clear),
+            id!(settings_open_themes),
+            id!(theme_hex_apply),
+            id!(theme_live_preview_btn),
+            id!(theme_reset_btn),
+            id!(theme_delete_btn),
         ] {
             apply_reader_button_palette(cx, self.ui.widget(cx, &[id]), page_button_palette);
         }
@@ -146,6 +162,7 @@ impl ReaderControls<'_> {
             id!(local_ai_start),
             id!(library_tag_save),
             id!(library_rename_save),
+            id!(theme_save_btn),
         ] {
             apply_primary_button_palette(cx, self.ui.widget(cx, &[id]), palette);
         }
@@ -158,11 +175,16 @@ impl ReaderControls<'_> {
             id!(language_english),
             id!(theme_dark),
             id!(theme_light),
-            id!(reader_background_paper),
-            id!(reader_background_sepia),
-            id!(reader_background_sage),
-            id!(reader_background_blush),
-            id!(reader_background_theme),
+            id!(theme_filter_all),
+            id!(theme_filter_builtin),
+            id!(theme_filter_fav),
+            id!(theme_filter_custom),
+            id!(theme_target_surface),
+            id!(theme_target_text),
+            id!(theme_target_accent),
+            id!(theme_target_gloss),
+            id!(theme_target_hl),
+            id!(theme_target_sel),
             id!(reader_columns_one),
             id!(reader_columns_two),
             id!(reader_columns_auto),
@@ -178,6 +200,9 @@ impl ReaderControls<'_> {
         for id in [
             id!(font_size_slider),
             id!(gloss_size_slider),
+            id!(theme_rgb_r),
+            id!(theme_rgb_g),
+            id!(theme_rgb_b),
             id!(reader_customise_size_slider),
             id!(reader_customise_gloss_size_slider),
         ] {
@@ -227,6 +252,17 @@ impl ReaderControls<'_> {
             id!(reading_continue_title),
             id!(profile_detail_title),
             id!(all_notes_status),
+            id!(themes_title),
+            id!(theme_target_label),
+            id!(theme_hex_label),
+            id!(theme_name_label),
+            id!(theme_rgb_r_label),
+            id!(theme_rgb_g_label),
+            id!(theme_rgb_b_label),
+            id!(theme_rgb_r_val),
+            id!(theme_rgb_g_val),
+            id!(theme_rgb_b_val),
+            id!(settings_active_theme_name),
         ] {
             apply_reader_label_palette(cx, self.ui.widget(cx, &[id]), palette.text);
         }
@@ -235,6 +271,13 @@ impl ReaderControls<'_> {
             id!(reading_home_hint),
             id!(reading_continue_hint),
             id!(profile_status),
+            id!(themes_gallery_heading),
+            id!(themes_gallery_hint),
+            id!(themes_empty_hint),
+            id!(themes_customizer_heading),
+            id!(theme_editing_badge),
+            id!(theme_palette_label),
+            id!(theme_editor_status),
         ] {
             apply_reader_label_palette(cx, self.ui.widget(cx, &[id]), palette.muted);
         }
@@ -257,6 +300,7 @@ impl ReaderControls<'_> {
         for id in [
             id!(profile_chat),
             id!(profile_skills),
+            id!(profile_themes),
             id!(profile_settings),
             id!(reading_browse),
             id!(profile_back),
@@ -269,6 +313,7 @@ impl ReaderControls<'_> {
         for id in [
             id!(profile_chat),
             id!(profile_skills),
+            id!(profile_themes),
             id!(profile_settings),
             id!(reading_browse),
             id!(profile_back),
@@ -306,6 +351,8 @@ impl ReaderControls<'_> {
             id!(local_ai_context),
             id!(local_ai_threads),
             id!(local_ai_gpu_layers),
+            id!(theme_hex_input),
+            id!(theme_name_input),
         ] {
             apply_reader_input_palette(cx, self.ui.widget(cx, &[id]), quiet_input_palette);
         }
@@ -416,18 +463,6 @@ impl ReaderControls<'_> {
             id!(library_rename_status),
             id!(library_import_instructions),
             id!(library_import_status),
-            id!(gloss_color_title),
-            id!(gloss_color_name),
-            id!(gloss_bg_title),
-            id!(gloss_bg_name),
-            id!(word_color_title),
-            id!(word_color_name),
-            id!(word_bg_title),
-            id!(word_bg_name),
-            id!(selection_color_title),
-            id!(selection_color_name),
-            id!(highlight_color_title),
-            id!(highlight_color_name),
             id!(reader_customise_columns_title),
             id!(reader_customise_font_label),
             id!(reader_customise_size_label),
@@ -575,10 +610,7 @@ impl ReaderControls<'_> {
         ] {
             apply_reader_button_palette(cx, self.ui.widget(cx, &[id]), popup_button_palette);
         }
-        let destructive = if background == ReaderBackground::Night
-            || (background == ReaderBackground::FollowTheme
-                && *READER_THEME.read().unwrap() == ReaderTheme::Dark)
-        {
+        let destructive = if is_dark {
             Vec4f::from_u32(0xff8a_84ff)
         } else {
             Vec4f::from_u32(0xb43c_36ff)

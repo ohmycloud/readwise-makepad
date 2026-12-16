@@ -150,16 +150,20 @@ impl MatchEvent for App {
                 return;
             }
             let controls = self.reader_controls();
-            let buttons = crate::reader_settings_panel::theme_modes()
-                .map(|(id, mode)| (controls.ui.widget(cx, &[id]).widget_uid(), mode));
-            let choice = crate::reader_settings_panel::theme_button_choice(actions, &buttons);
+            let mode_ids = crate::reader_settings_panel::theme_modes();
+            let buttons: Vec<(WidgetUid, usize)> = mode_ids
+                .iter()
+                .enumerate()
+                .map(|(idx, (id, _))| (controls.ui.widget(cx, &[*id]).widget_uid(), idx))
+                .collect();
+            let choice = crate::reader_settings_panel::theme_slot_choice(actions, &buttons);
             drop(controls);
-            if let Some(background) = choice {
-                if let Some(draft) = &mut self.customise.draft {
-                    draft.background = background;
+            if let Some(slot) = choice {
+                if let Some(chosen) = Self::quick_reader_themes().get(slot).cloned() {
+                    self.apply_color_theme(cx, chosen, true);
+                    self.sync_reader_customise_controls(cx);
+                    return;
                 }
-                self.apply_reader_customise_live(cx);
-                return;
             }
         }
         // A menu action can close the overlay before this action batch reaches
@@ -207,6 +211,10 @@ impl MatchEvent for App {
             }
             if let Some(db_action) = action.downcast_ref::<DbAction>() {
                 self.handle_db_action(cx, db_action);
+                continue;
+            }
+            if let Some(theme_action) = action.downcast_ref::<ThemeAction>() {
+                self.handle_theme_action(cx, theme_action);
                 continue;
             }
             if let Some(settings_action) = action.downcast_ref::<ReaderSettingsAction>() {
@@ -300,6 +308,7 @@ impl MatchEvent for App {
         self.handle_navigation_widget_actions(cx, &controls, actions);
         self.handle_skill_editor_widget_actions(cx, &controls, actions);
         self.handle_vocab_review_widget_actions(cx, &controls, actions);
+        self.handle_themes_widget_actions(cx, &controls, actions);
         self.handle_settings_page_widget_actions(cx, &controls, actions);
         self.handle_selection_widget_actions(cx, &controls, actions);
         self.handle_note_and_word_card_widget_actions(cx, &controls, actions);

@@ -8,7 +8,7 @@ impl ReaderControls<'_> {
         cx: &mut Cx,
         settings: &ReaderSettings,
     ) {
-        let palette = reader_scene_palette(settings.background, settings.theme);
+        let palette = current_scene_palette();
         for (cells, name, label, kind, selected) in [
             (
                 [
@@ -83,7 +83,7 @@ impl ReaderControls<'_> {
         settings: &ReaderSettings,
     ) {
         use crate::reader_settings_panel::{section_visible, section_widgets, ReaderSettingsTab};
-        let palette = reader_scene_palette(settings.background, settings.theme);
+        let palette = current_scene_palette();
         for (id, owner) in section_widgets() {
             self.ui.widget(cx, &[id]).set_visible(
                 cx,
@@ -209,12 +209,7 @@ impl ReaderControls<'_> {
         self.ui
             .widget(cx, ids!(reader_customise_font_choice))
             .set_text(cx, font.label());
-        let settings = self
-            .customise
-            .draft
-            .clone()
-            .unwrap_or_else(current_reader_settings);
-        let palette = reader_scene_palette(settings.background, settings.theme);
+        let palette = current_scene_palette();
         apply_reader_button_palette(
             cx,
             self.ui.widget(cx, ids!(reader_customise_font_choice)),
@@ -262,7 +257,7 @@ impl ReaderControls<'_> {
         cx: &mut Cx,
         settings: &ReaderSettings,
     ) {
-        let palette = reader_scene_palette(settings.background, settings.theme);
+        let palette = current_scene_palette();
         let cells = [
             id!(reader_customise_highlight_yellow),
             id!(reader_customise_highlight_green),
@@ -293,7 +288,7 @@ impl ReaderControls<'_> {
     }
 
     pub(in crate::app) fn sync_reader_text_segments(&self, cx: &mut Cx, settings: &ReaderSettings) {
-        let palette = reader_scene_palette(settings.background, settings.theme);
+        let palette = current_scene_palette();
         for id in [
             id!(reader_customise_line_controls),
             id!(reader_customise_margin_controls),
@@ -383,8 +378,7 @@ impl ReaderControls<'_> {
             .draft
             .clone()
             .unwrap_or_else(current_reader_settings);
-        let background = settings.background;
-        let palette = reader_scene_palette(background, settings.theme);
+        let palette = current_scene_palette();
         self.sync_reader_customise_tabs(cx, &settings);
         self.sync_reader_mode_controls(cx, settings.background);
         self.sync_reader_quick_colors(cx);

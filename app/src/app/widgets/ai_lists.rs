@@ -117,7 +117,7 @@ pub struct ChatList {
     #[rust]
     pub was_streaming: bool,
     #[rust]
-    pub last_style: Option<(AppLanguage, ReaderBackground, ReaderTheme)>,
+    pub last_style: Option<(AppLanguage, ReaderBackground, ReaderTheme, u64)>,
     #[rust]
     pub last_width: Option<f64>,
     #[rust]
@@ -135,12 +135,13 @@ impl Widget for ChatList {
         let language = *APP_LANGUAGE.read().unwrap();
         let background = *READER_BACKGROUND.read().unwrap();
         let theme = *READER_THEME.read().unwrap();
-        let style = (language, background, theme);
+        let theme_version = ACTIVE_THEME_VERSION.load(Ordering::Relaxed);
+        let style = (language, background, theme, theme_version);
         let style_changed = self.last_style != Some(style);
         let thread_changed = self.last_revision != data.revision;
         let streaming_changed = self.was_streaming != data.is_streaming
             || self.last_streaming_revision != data.streaming_revision;
-        let palette = reader_scene_palette(background, theme);
+        let palette = current_scene_palette();
         if thread_changed || style_changed || width_changed {
             // A script reload may reset a cached row's measured height to a
             // single line. Recreate only the visible rows when the whole
@@ -373,10 +374,7 @@ impl Widget for SkillList {
                     let skill_use = item.widget(cx, ids!(skill_use));
                     let skill_edit = item.widget(cx, ids!(skill_edit));
                     let skill_delete = item.widget(cx, ids!(skill_delete));
-                    let palette = reader_scene_palette(
-                        *READER_BACKGROUND.read().unwrap(),
-                        *READER_THEME.read().unwrap(),
-                    );
+                    let palette = current_scene_palette();
                     apply_reader_surface_palette(cx, item.clone(), palette.surface, palette.border);
                     apply_reader_label_palette(cx, skill_name, palette.text);
                     apply_reader_label_palette(cx, skill_kind, palette.accent);

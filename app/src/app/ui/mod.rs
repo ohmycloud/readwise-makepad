@@ -5,6 +5,7 @@
 
 mod modals;
 mod page_settings;
+mod page_themes;
 mod pages_library;
 mod pages_reader;
 mod pages_study;
@@ -179,6 +180,10 @@ script_mod! {
                             draw_icon +: {svg: crate_resource("self:resources/icons/nav_skills.svg")}
                             text: "AI 技能"
                         }
+                        nav_themes := SidebarNavItem{
+                            draw_icon +: {svg: crate_resource("self:resources/icons/nav_themes.svg")}
+                            text: "主题"
+                        }
                         sidebar_fill := View{ width: Fill height: Fill }
                         db_status := Label{
                             visible: false
@@ -235,6 +240,7 @@ script_mod! {
                             page_statistics := PageStatistics{}
                             page_chat := PageChat{}
                             page_skills := PageSkills{}
+                            page_themes := PageThemes{}
                             page_settings := PageSettings{}
                         }
                         mobile_nav := SolidView{
@@ -276,6 +282,7 @@ pub fn register_and_build(vm: &mut ScriptVm) -> ScriptValue {
     pages_library::script_mod(vm);
     pages_reader::script_mod(vm);
     pages_study::script_mod(vm);
+    page_themes::script_mod(vm);
     page_settings::script_mod(vm);
     modals::script_mod(vm);
     self::script_mod(vm)
@@ -339,6 +346,7 @@ mod tests {
             (id!(page_statistics), id!(reading_chart_card)),
             (id!(page_chat), id!(chat_list)),
             (id!(page_skills), id!(skill_list)),
+            (id!(page_themes), id!(theme_cards_grid)),
             (id!(page_settings), id!(english_level_choice)),
         ] {
             let page = pages
@@ -393,15 +401,36 @@ mod tests {
         );
         drop(card_body_view);
 
+        // Verify Theme Studio activation & paint-only ColorTheme switching emit zero VM errors
+        // and never invalidate reader content/pagination.
+        app.activate_page(&mut cx, crate::app::AppPage::Themes);
+        let content_version_before =
+            crate::app::state::READER_CONTENT_VERSION.load(std::sync::atomic::Ordering::Relaxed);
+        let second_theme = readwise_core::themes::ColorTheme::builtin_themes()[2].clone();
+        cx.with_vm(|vm| vm.bx.captured_errors = Some(Vec::new()));
+        app.apply_color_theme(&mut cx, second_theme, false);
+        let theme_errors = cx.with_vm(|vm| vm.take_errors());
+        assert!(
+            theme_errors.is_empty(),
+            "apply_color_theme emitted Splash VM errors:\n{}",
+            theme_errors.join("\n")
+        );
+        assert_eq!(
+            crate::app::state::READER_CONTENT_VERSION.load(std::sync::atomic::Ordering::Relaxed),
+            content_version_before,
+            "switching ColorTheme must be paint-only and never invalidate reader content"
+        );
+
         // Verify SettingsColorSwatch watercolor loop actually advances `draw_bg.anim_time`
-        // across NextFrame ticks (even after hover ran first) and stops when leaving Settings.
-        app.activate_page(&mut cx, crate::app::AppPage::Settings);
-        let gc0 = app.ui.button(&cx, ids!(gc0));
-        let gc1 = app.ui.button(&cx, ids!(gc1));
+        // across NextFrame ticks (even after hover ran first) on the aA popup and stops on close.
+        app.activate_page(&mut cx, crate::app::AppPage::Reader);
+        app.open_reader_customise(&mut cx);
+        let hl0 = app.ui.button(&cx, ids!(reader_customise_highlight_yellow));
+        let hl1 = app.ui.button(&cx, ids!(reader_customise_highlight_green));
         {
             // Simulate hover on an unselected swatch before selecting it to ensure
             // `state_object.draw_bg` populated by `hover.on` never breaks `time.on`.
-            let mut b1 = gc1.borrow_mut().expect("gc1 should borrow as Button");
+            let mut b1 = hl1.borrow_mut().expect("hl1 should borrow as Button");
             b1.animator_play(&mut cx, ids!(hover.on));
         }
         let pump_frame = |cx: &mut Cx, app: &mut App, time: f64| {
@@ -421,27 +450,27 @@ mod tests {
             val[0]
         };
         assert!(
-            gc0.borrow()
-                .expect("gc0 should borrow as Button")
+            hl0.borrow()
+                .expect("hl0 should borrow as Button")
                 .animator_field()
                 .is_track_animating(id!(time)),
-            "selected SettingsColorSwatch must start its watercolor loop on AppPage::Settings"
+            "selected SettingsColorSwatch must start its watercolor loop on aA Theme tab"
         );
         assert!(
-            !gc1.borrow()
-                .expect("gc1 should borrow as Button")
+            !hl1.borrow()
+                .expect("hl1 should borrow as Button")
                 .animator_field()
                 .is_track_animating(id!(time)),
             "unselected SettingsColorSwatch must not animate"
         );
         pump_frame(&mut cx, &mut app, 10.0);
-        let t0 = read_anim_time(&mut cx, &gc0);
+        let t0 = read_anim_time(&mut cx, &hl0);
         pump_frame(&mut cx, &mut app, 10.7);
-        let t1 = read_anim_time(&mut cx, &gc0);
+        let t1 = read_anim_time(&mut cx, &hl0);
         pump_frame(&mut cx, &mut app, 11.4);
-        let t2 = read_anim_time(&mut cx, &gc0);
+        let t2 = read_anim_time(&mut cx, &hl0);
         pump_frame(&mut cx, &mut app, 13.5);
-        let t3 = read_anim_time(&mut cx, &gc0);
+        let t3 = read_anim_time(&mut cx, &hl0);
         assert!(
             (t0 - 0.0).abs() < 0.02,
             "expected anim_time ~0.0 at start, got {t0}"
@@ -459,41 +488,41 @@ mod tests {
             "expected anim_time to wrap smoothly back to ~0.25 at +3.5s (2.8s loop), got {t3}"
         );
 
-        // Now select gc1 (which had hover.on earlier) and confirm its anim_time ramps too.
-        let prev_gloss_color = *crate::ruby_word::GLOSS_COLOR.read().unwrap();
-        *crate::ruby_word::GLOSS_COLOR.write().unwrap() = crate::ruby_word::GLOSS_PRESETS[1].1;
-        app.refresh_swatches(&mut cx);
+        // Now select hl1 (which had hover.on earlier) and confirm its anim_time ramps too.
+        if let Some(draft) = app.customise.draft.as_mut() {
+            draft.highlight_color_slot = crate::mark_span::MARKER_SLOTS[1];
+        }
+        app.sync_reader_customise_controls(&mut cx);
         assert!(
-            !gc0.borrow()
-                .expect("gc0 should borrow as Button")
+            !hl0.borrow()
+                .expect("hl0 should borrow as Button")
                 .animator_field()
                 .is_track_animating(id!(time)),
-            "deselected gc0 must stop its watercolor loop"
+            "deselected hl0 must stop its watercolor loop"
         );
         assert!(
-            gc1.borrow()
-                .expect("gc1 should borrow as Button")
+            hl1.borrow()
+                .expect("hl1 should borrow as Button")
                 .animator_field()
                 .is_track_animating(id!(time)),
-            "newly selected gc1 must start its watercolor loop"
+            "newly selected hl1 must start its watercolor loop"
         );
         pump_frame(&mut cx, &mut app, 20.0);
         pump_frame(&mut cx, &mut app, 21.4);
-        let hovered_t = read_anim_time(&mut cx, &gc1);
+        let hovered_t = read_anim_time(&mut cx, &hl1);
         assert!(
             (hovered_t - 0.50).abs() < 0.02,
-            "expected hovered-then-selected gc1 anim_time ~0.50 at +1.4s, got {hovered_t}"
+            "expected hovered-then-selected hl1 anim_time ~0.50 at +1.4s, got {hovered_t}"
         );
-        *crate::ruby_word::GLOSS_COLOR.write().unwrap() = prev_gloss_color;
 
-        // Leaving Settings must stop all swatch loops so idle reading pays zero animation cost.
-        app.activate_page(&mut cx, crate::app::AppPage::Reader);
+        // Closing aA popup must stop all swatch loops so idle reading pays zero animation cost.
+        app.close_reader_customise(&mut cx);
         assert!(
-            !gc1.borrow()
-                .expect("gc1 should borrow as Button")
+            !hl1.borrow()
+                .expect("hl1 should borrow as Button")
                 .animator_field()
                 .is_track_animating(id!(time)),
-            "leaving Settings must stop SettingsColorSwatch watercolor loop"
+            "closing aA popup must stop SettingsColorSwatch watercolor loop"
         );
 
         // Verify both LiveEdit (Apply::Reload) and ScriptReapply run cleanly with zero VM errors.

@@ -68,22 +68,26 @@ impl ChapterList {
         let reader_spacing = *READER_SPACING.read().unwrap();
         let reader_background = *READER_BACKGROUND.read().unwrap();
         let reader_theme = *READER_THEME.read().unwrap();
-        let (_, reader_text_color) = reader_palette(reader_background, reader_theme);
-        let reader_scene = reader_scene_palette(reader_background, reader_theme);
-        let code_template = match reader_background {
-            ReaderBackground::Original => id!(CodeThemeLight),
-            ReaderBackground::Paper => id!(CodePaper),
-            ReaderBackground::Quiet => id!(CodeQuiet),
-            ReaderBackground::Sepia => id!(CodeSepia),
-            ReaderBackground::Sage => id!(CodeSage),
-            ReaderBackground::Blush => id!(CodeBlush),
-            ReaderBackground::Stone => id!(CodeStone),
-            ReaderBackground::Snow => id!(CodeSnow),
-            ReaderBackground::Night => id!(CodeNight),
-            ReaderBackground::FollowTheme if reader_theme == ReaderTheme::Light => {
-                id!(CodeThemeLight)
+        let reader_scene = current_scene_palette();
+        let reader_text_color = reader_scene.text;
+        let code_template = if current_scene_is_dark() {
+            id!(CodeNight)
+        } else {
+            match reader_background {
+                ReaderBackground::Original => id!(CodeThemeLight),
+                ReaderBackground::Paper => id!(CodePaper),
+                ReaderBackground::Quiet => id!(CodeQuiet),
+                ReaderBackground::Sepia => id!(CodeSepia),
+                ReaderBackground::Sage => id!(CodeSage),
+                ReaderBackground::Blush => id!(CodeBlush),
+                ReaderBackground::Stone => id!(CodeStone),
+                ReaderBackground::Snow => id!(CodeSnow),
+                ReaderBackground::Night => id!(CodeNight),
+                ReaderBackground::FollowTheme if reader_theme == ReaderTheme::Light => {
+                    id!(CodeThemeLight)
+                }
+                ReaderBackground::FollowTheme => id!(CodeThemeDark),
             }
-            ReaderBackground::FollowTheme => id!(CodeThemeDark),
         };
         let reader_font_size = READER_FONT_SIZE
             .read()
@@ -95,7 +99,7 @@ impl ChapterList {
             (Vec4f::default(), None, Vec::new())
         } else {
             let selection_color =
-                crate::settings_swatch::selection_color(*SELECTION_SLOT.read().unwrap());
+                crate::settings_swatch::active_selection_color(*SELECTION_SLOT.read().unwrap());
             self.draw_reader_selection.color = selection_color;
             let selection_range = *SEL_RANGE.read().unwrap();
             let highlights = CURRENT_BOOK
@@ -210,9 +214,7 @@ impl ChapterList {
                     let range = highlight_range_in_block(highlight, item_id, source_len)?;
                     Some((
                         range,
-                        crate::mark_span::hl_color(crate::mark_span::hl_slot_for_name(
-                            &highlight.color,
-                        )),
+                        crate::mark_span::hl_color_for_name(&highlight.color),
                     ))
                 })
                 .collect()

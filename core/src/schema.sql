@@ -226,3 +226,24 @@ CREATE TABLE IF NOT EXISTS custom_words (
 
 CREATE INDEX IF NOT EXISTS idx_vocab_book_status ON vocab_book(status);
 CREATE INDEX IF NOT EXISTS idx_vocab_book_created ON vocab_book(created_at DESC);
+
+-- 用户自定义主题色（可命名、收藏、复用）
+CREATE TABLE IF NOT EXISTS custom_themes (
+    id TEXT PRIMARY KEY NOT NULL,
+    name TEXT NOT NULL,
+    surface TEXT NOT NULL,
+    text_color TEXT NOT NULL,
+    accent TEXT NOT NULL,
+    gloss TEXT NOT NULL,
+    highlight TEXT NOT NULL,
+    selection TEXT NOT NULL,
+    favorite INTEGER NOT NULL DEFAULT 1,
+    created_at INTEGER NOT NULL,
+    updated_at INTEGER NOT NULL
+);
+
+-- 内置中国传统色主题的收藏状态覆盖
+CREATE TABLE IF NOT EXISTS theme_favorites (
+    theme_id TEXT PRIMARY KEY NOT NULL,
+    favorite INTEGER NOT NULL
+);

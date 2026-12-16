@@ -40,7 +40,7 @@ use action_guards::*;
 use controllers::{effective_footer_visible_pages, reader_footer_column_spec};
 use controllers::{
     AiState, CustomiseState, LibraryState, NavigationState, ReaderControls, ReaderOverlayState,
-    ReaderState, VocabState,
+    ReaderState, ThemesState, VocabState,
 };
 use domain::reader_prepare;
 use domain::CardAction;
@@ -82,4 +82,6 @@ pub struct App {
     vocab: VocabState,
     #[rust]
     ai: AiState,
+    #[rust]
+    themes: ThemesState,
 }

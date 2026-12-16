@@ -260,6 +260,7 @@ script_mod! {
             draw_bg.color: theme.color_bg_container draw_bg.border_radius: 12.0
             profile_chat := ProfileEntry{text: "AI 对话" draw_icon +: {svg: crate_resource("self:resources/icons/nav_chat.svg")}}
             profile_skills := ProfileEntry{text: "AI 技能" draw_icon +: {svg: crate_resource("self:resources/icons/nav_skills.svg")}}
+            profile_themes := ProfileEntry{text: "主题" draw_icon +: {svg: crate_resource("self:resources/icons/nav_themes.svg")}}
             profile_settings := ProfileEntry{text: "设置" draw_icon +: {svg: crate_resource("self:resources/icons/reader_settings.svg")}}
         }
     }

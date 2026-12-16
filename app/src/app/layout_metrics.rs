@@ -1693,7 +1693,7 @@ mod selection_popup_tests {
 
         // Structural guards in page_settings.rs
         let settings_ui = include_str!("ui/page_settings.rs");
-        assert!(settings_ui.contains("reader_background_options := View{"));
+        assert!(settings_ui.contains("active_theme_row := View{"));
         assert!(settings_ui.contains("reader_turn_mode_options := View{"));
         assert!(!settings_ui.contains("english_level_hint"));
     }

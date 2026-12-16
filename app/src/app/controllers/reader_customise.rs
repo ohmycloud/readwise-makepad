@@ -468,8 +468,7 @@ impl App {
         panel
             .widget(cx, ids!(reader_customise_scroll))
             .set_scroll_pos(cx, DVec2::default());
-        let settings = self.customise.draft.as_ref().unwrap();
-        let palette = reader_scene_palette(settings.background, settings.theme);
+        let palette = current_scene_palette();
         for candidate in ReaderSettingsTab::ALL {
             let selected = candidate == tab;
             let text = if selected {
@@ -684,10 +683,14 @@ impl App {
         {
             self.toggle_reader_bookmark(cx);
         }
-        for (id, background) in crate::reader_settings_panel::theme_modes() {
+        for (idx, (id, _)) in crate::reader_settings_panel::theme_modes()
+            .into_iter()
+            .enumerate()
+        {
             if controls.button(cx, &[id]).clicked(actions) {
-                if let Some(draft) = self.customise.draft.as_mut() {
-                    draft.background = background;
+                if let Some(chosen) = Self::quick_reader_themes().get(idx).cloned() {
+                    self.apply_color_theme(cx, chosen, true);
+                    self.sync_reader_customise_controls(cx);
                 }
             }
         }
@@ -709,6 +712,7 @@ impl App {
         .zip(crate::settings_swatch::PEN_SLOTS)
         {
             if controls.button(cx, &[id]).clicked(actions) {
+                *crate::settings_swatch::CUSTOM_SELECTION_RGBA.write().unwrap() = None;
                 if let Some(draft) = self.customise.draft.as_mut() {
                     draft.selection_color_slot = slot;
                     self.sync_reader_customise_controls(cx);
@@ -769,6 +773,7 @@ impl App {
         .zip(crate::mark_span::MARKER_SLOTS)
         {
             if controls.button(cx, &[id]).clicked(actions) {
+                *crate::mark_span::CUSTOM_HL_HEX.write().unwrap() = None;
                 if let Some(draft) = self.customise.draft.as_mut() {
                     draft.highlight_color_slot = slot;
                     highlight_changed = true;

@@ -269,13 +269,11 @@ pub(in crate::app) fn spawn_apply_highlight(
 }
 
 pub(in crate::app) fn spawn_add_highlight(book_id: String, chapter: usize, range: TextRange) {
-    let slot = *crate::mark_span::HL_SLOT.read().unwrap();
+    let color = crate::mark_span::active_hl_color_name();
     std::thread::spawn(move || {
         let Some(db) = DB.get() else { return };
-        let names = crate::mark_span::HL_COLOR_NAMES;
-        let color = names[slot.min(names.len() - 1)];
         let ((sb, sc), (eb, ec)) = range;
-        match db.add_highlight(&book_id, chapter, (sb, sc, eb, ec), color) {
+        match db.add_highlight(&book_id, chapter, (sb, sc, eb, ec), &color) {
             Ok(id) => {
                 let hl = readwise_core::books::Highlight {
                     id,
@@ -283,7 +281,7 @@ pub(in crate::app) fn spawn_add_highlight(book_id: String, chapter: usize, range
                     start_char: sc,
                     end_block: eb,
                     end_char: ec,
-                    color: color.to_string(),
+                    color,
                 };
                 Cx::post_action(HlAction::Saved {
                     book_id,

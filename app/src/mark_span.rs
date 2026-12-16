@@ -4,8 +4,31 @@ use std::sync::{LazyLock, RwLock};
 /// 0..=3 retain the original colours and saved preferences. The aA picker uses
 /// 4..=7 (yellow/green/blue/pink); never reuse a legacy slot or note colour name.
 pub static HL_SLOT: LazyLock<RwLock<usize>> = LazyLock::new(|| RwLock::new(4));
+/// Optional `#RRGGBB` highlight colour supplied by the active dynamic `ColorTheme`.
+pub static CUSTOM_HL_HEX: LazyLock<RwLock<Option<String>>> = LazyLock::new(|| RwLock::new(None));
 pub const MARKER_SLOTS: [usize; 4] = [4, 5, 6, 7];
 pub const MARKER_RGB: [u32; 4] = [0xf2c4_38ff, 0x7cc6_6fff, 0x6aa8_f0ff, 0xf084_acff];
+
+/// Returns the colour name persisted into `book_notes.color` when adding a default highlight.
+pub fn active_hl_color_name() -> String {
+    if let Some(hex) = CUSTOM_HL_HEX.read().unwrap().as_ref() {
+        return hex.clone();
+    }
+    let slot = *HL_SLOT.read().unwrap();
+    HL_COLOR_NAMES[slot.min(HL_COLOR_NAMES.len() - 1)].to_string()
+}
+
+/// Resolves either a `#RRGGBB` custom highlight colour or a legacy/marker slot name to RGBA.
+pub fn hl_color_for_name(color: &str) -> Vec4f {
+    if color.starts_with('#') {
+        if let Some(norm) = readwise_core::themes::ColorTheme::normalize_hex(color) {
+            return Vec4f::from_u32(readwise_core::themes::ColorTheme::hex_to_rgba_u32(
+                &norm, 0x5c,
+            ));
+        }
+    }
+    hl_color(hl_slot_for_name(color))
+}
 
 /// 槽位 → 半透明底色。
 pub fn hl_color(slot: usize) -> Vec4f {
