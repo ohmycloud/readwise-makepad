@@ -44,25 +44,34 @@ script_mod! {
                             padding: Inset{left: 92 right: 18 top: 0 bottom: 4}
                             reader_titlebar_left := View{
                                 width: 160 height: Fit
-                                flow: Right spacing: 4
+                                flow: Right spacing: 3 align: Align{y: 0.5}
                                 reader_titlebar_left_buttons := View{
                                     visible: false
                                     width: Fit height: Fit
-                                    flow: Right spacing: 4
+                                    flow: Right spacing: 3 align: Align{y: 0.5}
                                     titlebar_back_btn := ButtonFlatterIcon{
-                                        width: 28 height: 28 icon_walk: Walk{width: 14 height: 14}
+                                        width: 28 height: 28 padding: 0 margin: 0 icon_walk: Walk{width: 14 height: 14}
+                                        draw_bg +: {border_size: 0.0 border_radius: 4.0}
                                         draw_icon +: {svg: crate_resource("self:resources/icons/reader_back.svg")}
                                     }
+                                    titlebar_back_divider := SolidView{
+                                        width: 1 height: 14
+                                        margin: Inset{left: 4 right: 4}
+                                        draw_bg.color: #xd5cdbd99
+                                    }
                                     titlebar_toc_btn := ButtonFlatterIcon{
-                                        width: 28 height: 28 icon_walk: Walk{width: 14 height: 14}
+                                        width: 28 height: 28 padding: 0 margin: 0 icon_walk: Walk{width: 14 height: 14}
+                                        draw_bg +: {border_size: 0.0 border_radius: 4.0}
                                         draw_icon +: {svg: crate_resource("self:resources/icons/reader_contents.svg")}
                                     }
                                     titlebar_bookmarks_btn := ButtonFlatterIcon{
-                                        width: 28 height: 28 icon_walk: Walk{width: 14 height: 14}
+                                        width: 28 height: 28 padding: 0 margin: 0 icon_walk: Walk{width: 14 height: 14}
+                                        draw_bg +: {border_size: 0.0 border_radius: 4.0}
                                         draw_icon +: {svg: crate_resource("self:resources/icons/reader_bookmarks.svg")}
                                     }
                                     titlebar_notes_btn := ButtonFlatterIcon{
-                                        width: 28 height: 28 icon_walk: Walk{width: 14 height: 14}
+                                        width: 28 height: 28 padding: 0 margin: 0 icon_walk: Walk{width: 14 height: 14}
+                                        draw_bg +: {border_size: 0.0 border_radius: 4.0}
                                         draw_icon +: {svg: crate_resource("self:resources/icons/reader_notes.svg")}
                                     }
                                 }
@@ -77,27 +86,31 @@ script_mod! {
                             }
                             reader_titlebar_right := View{
                                 width: 234 height: Fit
-                                flow: Right spacing: 4
+                                flow: Right spacing: 3
                                 align: Align{x: 1.0 y: 0.5}
                                 reader_titlebar_right_buttons := View{
                                     visible: false
                                     width: Fit height: Fit
-                                    flow: Right spacing: 4
+                                    flow: Right spacing: 3 align: Align{y: 0.5}
                                     titlebar_appearance_btn := ButtonFlatter{
-                                        width: 28 height: 28 text: "aA"
-                                        draw_text.text_style.font_size: 11
+                                        width: 28 height: 28 padding: 0 margin: 0 text: "aA"
+                                        draw_bg +: {border_size: 0.0 border_radius: 4.0}
+                                        draw_text.text_style.font_size: 11.5
                                     }
                                     titlebar_search_btn := ButtonFlatterIcon{
-                                        width: 28 height: 28 icon_walk: Walk{width: 14 height: 14}
+                                        width: 28 height: 28 padding: 0 margin: 0 icon_walk: Walk{width: 14 height: 14}
+                                        draw_bg +: {border_size: 0.0 border_radius: 4.0}
                                         draw_icon +: {svg: crate_resource("self:resources/icons/reader_search.svg")}
                                     }
                                     titlebar_bookmark_btn := ButtonFlatterIcon{
-                                        width: 28 height: 28 icon_walk: Walk{width: 14 height: 14}
+                                        width: 28 height: 28 padding: 0 margin: 0 icon_walk: Walk{width: 14 height: 14}
+                                        draw_bg +: {border_size: 0.0 border_radius: 4.0}
                                         draw_icon +: {svg: crate_resource("self:resources/icons/reader_bookmark.svg")}
                                     }
                                     titlebar_bookmark_filled_btn := ButtonFlatterIcon{
                                         visible: false
-                                        width: 28 height: 28 icon_walk: Walk{width: 14 height: 14}
+                                        width: 28 height: 28 padding: 0 margin: 0 icon_walk: Walk{width: 14 height: 14}
+                                        draw_bg +: {border_size: 0.0 border_radius: 4.0}
                                         draw_icon +: {svg: crate_resource("self:resources/icons/reader_bookmark_filled.svg")}
                                     }
                                 }

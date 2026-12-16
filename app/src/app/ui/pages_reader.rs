@@ -194,7 +194,7 @@ script_mod! {
                     toc_arrow_row := View{
                         width: Fill height: 10
                         flow: Right
-                        padding: Inset{left: 112}
+                        padding: Inset{left: 123}
                         toc_arrow := ReaderPopoverArrow{}
                     }
                     toc_panel := RoundedShadowView{
@@ -232,7 +232,7 @@ script_mod! {
                     reader_bookmarks_arrow_row := View{
                         width: Fill height: 10
                         flow: Right
-                        padding: Inset{left: 144}
+                        padding: Inset{left: 154}
                         reader_bookmarks_arrow := ReaderPopoverArrow{}
                     }
                     reader_bookmarks_panel := RoundedShadowView{
@@ -269,7 +269,7 @@ script_mod! {
                     note_arrow_row := View{
                         width: Fill height: 10
                         flow: Right
-                        padding: Inset{left: 176}
+                        padding: Inset{left: 185}
                         note_arrow := ReaderPopoverArrow{}
                     }
                     note_panel := RoundedShadowView{
@@ -365,39 +365,49 @@ script_mod! {
                     width: Fill height: Fill
                     flow: Overlay
                     align: Align{x: 1.0 y: 0.0}
-                    padding: Inset{top: 8}
-                    reader_search_panel := RoundedShadowView{
-                        width: 320 height: Fill{max: 620}
-                        new_batch: true
-                        flow: Down spacing: 9 padding: 12
-                        draw_bg.color: theme.color_bg_container
-                        draw_bg.border_radius: 12.0
-                        draw_bg.shadow_color: #0003
-                        draw_bg.shadow_radius: 14.0
-                        draw_bg.shadow_offset: vec2(0, 5)
-                        reader_search_header := View{
-                            width: Fill height: Fit
+                    reader_search_popup := View{
+                        width: 340 height: Fill
+                        flow: Down
+                        reader_search_arrow_row := View{
+                            width: Fill height: 10
                             flow: Right
-                            align: Align{y: 0.5}
-                            reader_search_title := Label{
-                                width: Fill text: "Search in Book"
-                                draw_text.text_style.font_size: 14
+                            align: Align{x: 1.0}
+                            padding: Inset{right: 37}
+                            reader_search_arrow := ReaderPopoverArrow{}
+                        }
+                        reader_search_panel := RoundedShadowView{
+                            width: Fill height: Fill{max: 620}
+                            new_batch: true
+                            flow: Down spacing: 9 padding: 12
+                            draw_bg.color: theme.color_bg_container
+                            draw_bg.border_radius: 12.0
+                            draw_bg.shadow_color: #0003
+                            draw_bg.shadow_radius: 14.0
+                            draw_bg.shadow_offset: vec2(0, 5)
+                            reader_search_header := View{
+                                width: Fill height: Fit
+                                flow: Right
+                                align: Align{y: 0.5}
+                                reader_search_title := Label{
+                                    width: Fill text: "Search in Book"
+                                    draw_text.text_style.font_size: 14
+                                }
+                                reader_search_close := ButtonFlatter{text: "X"}
                             }
-                            reader_search_close := ButtonFlatter{text: "X"}
+                            reader_search_input := TextInput{
+                                width: Fill height: 40
+                                empty_text: "搜索书中内容"
+                            }
+                            reader_search_submit := ButtonFlat{
+                                width: Fill height: 36 text: "搜索"
+                            }
+                            reader_search_hint := Label{
+                                width: Fill height: Fit
+                                text: "输入关键词后按回车搜索"
+                                draw_text.text_style.font_size: 9
+                            }
+                            reader_search_list := mod.widgets.ReaderJumpList{bookmarks: false}
                         }
-                        reader_search_input := TextInput{
-                            width: Fill height: 40
-                            empty_text: "搜索书中内容"
-                        }
-                        reader_search_submit := ButtonFlat{
-                            width: Fill height: 36 text: "搜索"
-                        }
-                        reader_search_hint := Label{
-                            width: Fill height: Fit
-                            text: "输入关键词后按回车搜索"
-                            draw_text.text_style.font_size: 9
-                        }
-                        reader_search_list := mod.widgets.ReaderJumpList{bookmarks: false}
                     }
                 }
             }
@@ -790,25 +800,34 @@ script_mod! {
                 flow: Right align: Align{y: 0.5}
                 reader_toolbar_left := View{
                     width: 180 height: Fit
-                    flow: Right spacing: 4
+                    flow: Right spacing: 3 align: Align{y: 0.5}
                     reader_toolbar_left_buttons := View{
                         visible: false
                         width: Fit height: Fit
-                        flow: Right spacing: 4
+                        flow: Right spacing: 3 align: Align{y: 0.5}
                         reader_back_btn := ButtonFlatterIcon{
-                            width: 36 height: 36 icon_walk: Walk{width: 16 height: 16}
+                            width: 36 height: 36 padding: 0 margin: 0 icon_walk: Walk{width: 16 height: 16}
+                            draw_bg +: {border_size: 0.0 border_radius: 4.0}
                             draw_icon +: {svg: crate_resource("self:resources/icons/reader_back.svg")}
                         }
+                        reader_back_divider := SolidView{
+                            width: 1 height: 15
+                            margin: Inset{left: 4 right: 4}
+                            draw_bg.color: #xd5cdbd99
+                        }
                         toc_btn := ButtonFlatterIcon{
-                            width: 36 height: 36 icon_walk: Walk{width: 16 height: 16}
+                            width: 36 height: 36 padding: 0 margin: 0 icon_walk: Walk{width: 16 height: 16}
+                            draw_bg +: {border_size: 0.0 border_radius: 4.0}
                             draw_icon +: {svg: crate_resource("self:resources/icons/reader_contents.svg")}
                         }
                         reader_bookmarks_btn := ButtonFlatterIcon{
-                            width: 36 height: 36 icon_walk: Walk{width: 16 height: 16}
+                            width: 36 height: 36 padding: 0 margin: 0 icon_walk: Walk{width: 16 height: 16}
+                            draw_bg +: {border_size: 0.0 border_radius: 4.0}
                             draw_icon +: {svg: crate_resource("self:resources/icons/reader_bookmarks.svg")}
                         }
                         notes_btn := ButtonFlatterIcon{
-                            width: 36 height: 36 icon_walk: Walk{width: 16 height: 16}
+                            width: 36 height: 36 padding: 0 margin: 0 icon_walk: Walk{width: 16 height: 16}
+                            draw_bg +: {border_size: 0.0 border_radius: 4.0}
                             draw_icon +: {svg: crate_resource("self:resources/icons/reader_notes.svg")}
                         }
                     }
@@ -823,27 +842,31 @@ script_mod! {
                 }
                 reader_toolbar_right := View{
                     width: 180 height: Fit
-                    flow: Right spacing: 4
+                    flow: Right spacing: 3
                     align: Align{x: 1.0 y: 0.5}
                     reader_toolbar_right_buttons := View{
                         visible: false
                         width: Fit height: Fit
-                        flow: Right spacing: 4
+                        flow: Right spacing: 3 align: Align{y: 0.5}
                         reader_appearance_btn := ButtonFlatter{
-                            width: 36 height: 36 text: "aA"
-                            draw_text.text_style.font_size: 13
+                            width: 36 height: 36 padding: 0 margin: 0 text: "aA"
+                            draw_bg +: {border_size: 0.0 border_radius: 4.0}
+                            draw_text.text_style.font_size: 13.5
                         }
                         reader_search_btn := ButtonFlatterIcon{
-                            width: 36 height: 36 icon_walk: Walk{width: 16 height: 16}
+                            width: 36 height: 36 padding: 0 margin: 0 icon_walk: Walk{width: 16 height: 16}
+                            draw_bg +: {border_size: 0.0 border_radius: 4.0}
                             draw_icon +: {svg: crate_resource("self:resources/icons/reader_search.svg")}
                         }
                         reader_bookmark_btn := ButtonFlatterIcon{
-                            width: 36 height: 36 icon_walk: Walk{width: 16 height: 16}
+                            width: 36 height: 36 padding: 0 margin: 0 icon_walk: Walk{width: 16 height: 16}
+                            draw_bg +: {border_size: 0.0 border_radius: 4.0}
                             draw_icon +: {svg: crate_resource("self:resources/icons/reader_bookmark.svg")}
                         }
                         reader_bookmark_filled_btn := ButtonFlatterIcon{
                             visible: false
-                            width: 36 height: 36 icon_walk: Walk{width: 16 height: 16}
+                            width: 36 height: 36 padding: 0 margin: 0 icon_walk: Walk{width: 16 height: 16}
+                            draw_bg +: {border_size: 0.0 border_radius: 4.0}
                             draw_icon +: {svg: crate_resource("self:resources/icons/reader_bookmark_filled.svg")}
                         }
                     }

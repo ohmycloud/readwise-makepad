@@ -121,6 +121,26 @@ impl App {
         }
     }
 
+    fn sync_reader_appearance_button_state(&self, cx: &mut Cx, active: bool) {
+        let palette = reader_scene_palette(
+            *READER_BACKGROUND.read().unwrap(),
+            *READER_THEME.read().unwrap(),
+        );
+        for id in [id!(reader_appearance_btn), id!(titlebar_appearance_btn)] {
+            let widget = self.ui.widget(cx, &[id]);
+            apply_reader_toolbar_button_palette(cx, widget.clone(), palette, active);
+            if let Some(mut inner) = widget.as_button().borrow_mut() {
+                // Modal overlay swallows FingerHoverOut when the pointer moves from
+                // `aA` onto Search or elsewhere, so clear hover/focus explicitly.
+                inner.animator_cut(cx, ids!(hover.off));
+                inner.animator_cut(cx, ids!(focus.off));
+                inner.draw_bg.redraw(cx);
+            }
+        }
+        self.ui.widget(cx, ids!(main_window.caption_bar)).redraw(cx);
+        self.ui.widget(cx, ids!(header)).redraw(cx);
+    }
+
     pub(in crate::app) fn open_reader_customise(&mut self, cx: &mut Cx) {
         self.customise.open_dropdown = None;
         self.customise.draft = Some(current_reader_settings());
@@ -140,6 +160,7 @@ impl App {
             .widget(cx, ids!(reader_customise_scroll))
             .set_scroll_pos(cx, DVec2::default());
         self.ui.modal(cx, ids!(reader_customise_modal)).open(cx);
+        self.sync_reader_appearance_button_state(cx, true);
         self.load_reader_font(cx, self.customise.draft.as_ref().unwrap().font, true);
         self.sync_reader_customise_controls(cx);
     }
@@ -507,6 +528,7 @@ impl App {
         READER_CUSTOMISE_OPEN.store(false, Ordering::Release);
         self.customise.draft = None;
         self.customise.pending_preview_after_draw = false;
+        self.sync_reader_appearance_button_state(cx, false);
         self.ui.modal(cx, ids!(reader_customise_modal)).close(cx);
     }
 

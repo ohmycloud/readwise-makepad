@@ -37,33 +37,106 @@ impl App {
     pub(in crate::app) fn sync_reader_popup_arrow_alignment(&self, cx: &mut Cx, in_caption: bool) {
         let button_size =
             mobile_reader_button_size(self.nav.responsive_window_size.x, self.nav.safe_area_insets);
-        let left_offsets = if self.nav.compact_layout {
+        let usable_width = self.nav.responsive_window_size.x
+            - self.nav.safe_area_insets.left
+            - self.nav.safe_area_insets.right;
+        let compact_divider_extra = if self.nav.compact_layout && usable_width >= 360.0 {
+            7.0
+        } else {
+            0.0
+        };
+        let fallback_left = if self.nav.compact_layout {
             [1.0, 2.0, 3.0].map(|index| {
-                self.nav.safe_area_insets.left + index * (button_size + 2.0) + button_size / 2.0
-                    - 18.0
+                index * (button_size + 2.0) + compact_divider_extra + button_size * 0.5 - 18.0
             })
         } else if in_caption {
-            [112.0, 144.0, 176.0]
+            // titlebar padding.left(92) + back(28) + gap(3) + divider(4+1+4) + gap(3) = 135
+            // minus reader_panel_layer padding.left(18) and half arrow(8) = 109 + center(14) = 123
+            [123.0, 154.0, 185.0]
         } else {
-            [50.0, 90.0, 130.0]
+            // header padding.left(18) + back(36) + gap(3) + divider(4+1+4) + gap(3) = 69
+            // minus reader_panel_layer padding.left(18) and half arrow(8) = 43 + center(18) = 61
+            [61.0, 100.0, 139.0]
         };
-        for (id, left) in [
+        let fallback_search_right = if self.nav.compact_layout {
+            (button_size + 2.0 + button_size * 0.5 - 18.0).max(12.0)
+        } else if in_caption {
+            // bookmark(28) + gap(3) + half search(14) - half arrow(8) = 37
+            37.0
+        } else {
+            // bookmark(36) + gap(3) + half search(18) - half arrow(8) = 49
+            49.0
+        };
+
+        let layer_rect =
+            current_clipped_rect(cx, self.ui.widget(cx, ids!(reader_panel_layer)).area());
+        let panel_left = layer_rect.pos.x + self.nav.safe_area_insets.left + 18.0;
+        let panel_right =
+            layer_rect.pos.x + layer_rect.size.x - self.nav.safe_area_insets.right - 18.0;
+
+        let left_triggers = if in_caption {
+            [
+                id!(titlebar_toc_btn),
+                id!(titlebar_bookmarks_btn),
+                id!(titlebar_notes_btn),
+            ]
+        } else {
+            [id!(toc_btn), id!(reader_bookmarks_btn), id!(notes_btn)]
+        };
+        for ((row_id, trigger_id), fallback) in [
             id!(toc_arrow_row),
             id!(reader_bookmarks_arrow_row),
             id!(note_arrow_row),
         ]
         .into_iter()
-        .zip(left_offsets)
+        .zip(left_triggers)
+        .zip(fallback_left)
         {
+            let left = if layer_rect.size.x > 0.0 {
+                let trigger = current_clipped_rect(cx, self.ui.widget(cx, &[trigger_id]).area());
+                if trigger.size.x > 0.0 {
+                    (trigger.pos.x + trigger.size.x * 0.5 - panel_left - 8.0).max(12.0)
+                } else {
+                    fallback
+                }
+            } else {
+                fallback
+            };
             let padding = Inset {
                 left,
                 right: 0.0,
                 top: 0.0,
                 bottom: 0.0,
             };
-            let mut row = self.ui.widget(cx, &[id]);
+            let mut row = self.ui.widget(cx, &[row_id]);
             script_apply_eval!(cx, row, {padding: #(padding)});
         }
+
+        let search_trigger_id = if in_caption {
+            id!(titlebar_search_btn)
+        } else {
+            id!(reader_search_btn)
+        };
+        let search_right = if layer_rect.size.x > 0.0 {
+            let trigger =
+                current_clipped_rect(cx, self.ui.widget(cx, &[search_trigger_id]).area());
+            if trigger.size.x > 0.0 {
+                (panel_right - (trigger.pos.x + trigger.size.x * 0.5) - 8.0).max(12.0)
+            } else {
+                fallback_search_right
+            }
+        } else {
+            fallback_search_right
+        };
+        let search_padding = Inset {
+            left: 0.0,
+            right: search_right,
+            top: 0.0,
+            bottom: 0.0,
+        };
+        let mut search_row = self.ui.widget(cx, ids!(reader_search_arrow_row));
+        script_apply_eval!(cx, search_row, {padding: #(search_padding)});
+
         self.ui.widget(cx, ids!(reader_panel_layer)).redraw(cx);
     }
 
@@ -162,10 +235,30 @@ impl App {
             id!(reader_toolbar_left_buttons),
             id!(reader_toolbar_right_buttons),
         ] {
-            let spacing = if compact { 2.0 } else { 4.0 };
+            let spacing = if compact { 2.0 } else { 3.0 };
             let mut group = self.ui.widget(cx, &[id]);
             script_apply_eval!(cx, group, {spacing: #(spacing)});
         }
+        let usable_width = size.x - self.nav.safe_area_insets.left - self.nav.safe_area_insets.right;
+        let show_back_divider = !compact || usable_width >= 360.0;
+        let divider_margin = if compact {
+            Inset {
+                left: 2.0,
+                right: 2.0,
+                top: 0.0,
+                bottom: 0.0,
+            }
+        } else {
+            Inset {
+                left: 4.0,
+                right: 4.0,
+                top: 0.0,
+                bottom: 0.0,
+            }
+        };
+        let mut back_divider = self.ui.widget(cx, ids!(reader_back_divider));
+        back_divider.set_visible(cx, show_back_divider);
+        script_apply_eval!(cx, back_divider, {margin: #(divider_margin)});
         for id in [
             id!(reader_back_btn),
             id!(toc_btn),
@@ -332,7 +425,7 @@ impl App {
             self.ui.widget(cx, ids!(toc_popup)),
             self.ui.widget(cx, ids!(reader_bookmarks_popup)),
             self.ui.widget(cx, ids!(note_popup)),
-            self.ui.widget(cx, ids!(reader_search_panel)),
+            self.ui.widget(cx, ids!(reader_search_popup)),
             self.ui.widget(cx, ids!(reader_ai_panel)),
         ]
         .into_iter()
@@ -341,6 +434,14 @@ impl App {
             if let Some(mut inner) = widget.borrow_mut::<View>() {
                 inner.walk.width = width;
             }
+        }
+        if self.reader.toc_open
+            || self.reader.bookmarks_open
+            || self.reader.note_open
+            || self.reader.search_open
+        {
+            let in_caption = self.ui.widget(cx, ids!(reader_titlebar)).visible();
+            self.sync_reader_popup_arrow_alignment(cx, in_caption);
         }
         if let Some(mut panel) = self
             .ui

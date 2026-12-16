@@ -325,6 +325,76 @@ pub(in crate::app) fn apply_flat_entry_background(
     );
 }
 
+pub(in crate::app) fn reader_toolbar_ink(palette: ReaderScenePalette) -> Vec4f {
+    // Calm warm ink between `muted` and `text` so the 7 reader toolbar controls
+    // stay legible across all scenes without competing with the title or prose.
+    vec4(
+        palette.muted.x + (palette.text.x - palette.muted.x) * 0.38,
+        palette.muted.y + (palette.text.y - palette.muted.y) * 0.38,
+        palette.muted.z + (palette.text.z - palette.muted.z) * 0.38,
+        1.0,
+    )
+}
+
+/// Paper Minimal (Scheme A) borderless toolbar buttons: transparent at rest with
+/// a matching-RGB clear color (preventing hover-out gray flashes), soft hover
+/// pill, and subtle accent tint when active.
+pub(in crate::app) fn apply_reader_toolbar_button_palette(
+    cx: &mut Cx,
+    widget: WidgetRef,
+    palette: ReaderScenePalette,
+    active: bool,
+) {
+    let hover = palette.hover;
+    let pressed = palette.pressed;
+    let clear = vec4(hover.x, hover.y, hover.z, 0.0);
+    let accent_tint = vec4(palette.accent.x, palette.accent.y, palette.accent.z, 0.14);
+    let idle_bg = if active { accent_tint } else { clear };
+    let hover_bg = if active {
+        accent_tint
+    } else if is_touch_platform() {
+        clear
+    } else {
+        hover
+    };
+    let down_bg = if active {
+        vec4(palette.accent.x, palette.accent.y, palette.accent.z, 0.22)
+    } else {
+        pressed
+    };
+    let idle_text = if active {
+        palette.accent
+    } else {
+        reader_toolbar_ink(palette)
+    };
+    let hover_text = if active { palette.accent } else { palette.text };
+    apply_widget_paint(
+        cx,
+        widget,
+        &[
+            (ids!(draw_bg.color), idle_bg),
+            (ids!(draw_bg.color_hover), hover_bg),
+            (ids!(draw_bg.color_down), down_bg),
+            (ids!(draw_bg.color_focus), idle_bg),
+            (ids!(draw_bg.border_color), clear),
+            (ids!(draw_bg.border_color_hover), clear),
+            (ids!(draw_bg.border_color_down), clear),
+            (ids!(draw_bg.border_color_focus), clear),
+            (ids!(draw_text.color), idle_text),
+            (ids!(draw_text.color_hover), hover_text),
+            (ids!(draw_text.color_down), hover_text),
+            (ids!(draw_text.color_focus), hover_text),
+        ],
+        &[
+            (ids!(draw_bg.border_size), 0.0),
+            // Makepad `Sdf2d::box_all` doubles the radius parameter, so 4.0
+            // yields an 8px visual rounded square (matching Scheme A) instead
+            // of clamping 28px titlebar buttons into a full circle.
+            (ids!(draw_bg.border_radius), 4.0),
+        ],
+    );
+}
+
 pub(in crate::app) fn apply_reader_icon_palette(cx: &mut Cx, widget: WidgetRef, color: Vec4f) {
     apply_widget_paint(cx, widget, &[(ids!(draw_icon.color), color)], &[]);
 }
