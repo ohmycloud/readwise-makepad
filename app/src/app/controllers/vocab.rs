@@ -416,10 +416,78 @@ impl App {
         self.show_vocab_review_card(cx);
     }
 
+    pub(in crate::app) fn set_vocab_review_progress_display(
+        &self,
+        cx: &mut Cx,
+        text: &str,
+        ratio: f32,
+    ) {
+        self.ui
+            .label(cx, ids!(vocab_review_progress))
+            .set_text(cx, text);
+        self.ui
+            .label(cx, ids!(vocab_review_progress_m))
+            .set_text(cx, text);
+        for bar_id in [
+            id!(vocab_review_progress_bar),
+            id!(vocab_review_progress_bar_m),
+        ] {
+            if let Some(mut bar) = self
+                .ui
+                .widget(cx, &[bar_id])
+                .borrow_mut::<VocabReviewProgressBar>()
+            {
+                bar.set_progress(cx, ratio);
+            }
+        }
+    }
+
+    pub(in crate::app) fn sync_vocab_review_rating_labels(&self, cx: &mut Cx) {
+        let Some(entry) = self.current_review_entry() else {
+            return;
+        };
+        let english = app_language() == AppLanguage::English;
+        let compact = self.nav.compact_layout;
+        let now_ms = readwise_core::vocab::fsrs::now_epoch_ms();
+        let card = readwise_core::vocab::fsrs::FsrsCard::from_entry(&entry);
+        let previews = readwise_core::vocab::fsrs::preview_intervals(&card, now_ms, english);
+        for (button_id, (rating, interval)) in [
+            (id!(vocab_review_again), &previews[0]),
+            (id!(vocab_review_hard), &previews[1]),
+            (id!(vocab_review_good), &previews[2]),
+            (id!(vocab_review_easy), &previews[3]),
+        ] {
+            let label = if compact {
+                format!("{}·{}", rating.label(english), interval)
+            } else {
+                format!("{} · {}", rating.label(english), interval)
+            };
+            self.ui.button(cx, &[button_id]).set_text(cx, &label);
+        }
+    }
+
     pub(in crate::app) fn sync_vocab_review_stage_layout(&self, cx: &mut Cx) {
         let compact = self.nav.compact_layout;
+        let english = app_language() == AppLanguage::English;
         let insets = self.nav.safe_area_insets;
         let side_pad = if compact { 14.0 } else { 24.0 };
+        self.ui
+            .widget(cx, ids!(vocab_review_progress_col))
+            .set_visible(cx, !compact);
+        self.ui
+            .widget(cx, ids!(vocab_review_top_filler))
+            .set_visible(cx, compact);
+        self.ui
+            .widget(cx, ids!(vocab_review_progress_mobile))
+            .set_visible(cx, compact);
+        self.ui.button(cx, ids!(vocab_review_close)).set_text(
+            cx,
+            if compact {
+                if english { "← Back" } else { "← 返回" }
+            } else {
+                tr("back_to_vocab_arrow")
+            },
+        );
         if let Some(mut topbar) = self.ui.view(cx, ids!(vocab_review_topbar)).borrow_mut() {
             topbar.layout.padding = Inset {
                 left: side_pad + insets.left,
@@ -429,14 +497,14 @@ impl App {
                 } else {
                     18.0
                 },
-                bottom: 10.0,
+                bottom: if compact { 6.0 } else { 10.0 },
             };
         }
         if let Some(mut scroll) = self.ui.view(cx, ids!(vocab_review_scroll)).borrow_mut() {
             scroll.layout.padding = Inset {
                 left: side_pad + insets.left,
                 right: side_pad + insets.right,
-                top: if compact { 16.0 } else { 44.0 },
+                top: if compact { 10.0 } else { 44.0 },
                 bottom: if compact {
                     insets.bottom.max(16.0)
                 } else {
@@ -444,20 +512,13 @@ impl App {
                 },
             };
         }
-        if let Some(mut veil) = self
-            .ui
-            .widget(cx, ids!(vocab_review_answer_box))
-            .borrow_mut::<VocabGlossVeil>()
-        {
-            veil.view.walk.height = Size::Fixed(if compact { 96.0 } else { 112.0 });
-        }
         if let Some(mut card) = self.ui.view(cx, ids!(vocab_review_panel)).borrow_mut() {
             card.layout.padding = if compact {
                 Inset {
-                    left: 18.0,
-                    right: 18.0,
-                    top: 20.0,
-                    bottom: 20.0,
+                    left: 16.0,
+                    right: 16.0,
+                    top: 18.0,
+                    bottom: 18.0,
                 }
             } else {
                 Inset {
@@ -468,6 +529,54 @@ impl App {
                 }
             };
         }
+        if let Some(mut veil) = self
+            .ui
+            .widget(cx, ids!(vocab_review_answer_box))
+            .borrow_mut::<VocabGlossVeil>()
+        {
+            veil.view.walk.height = Size::Fixed(if compact { 96.0 } else { 112.0 });
+        }
+        if let Some(mut actions) = self.ui.view(cx, ids!(vocab_review_actions)).borrow_mut() {
+            actions.layout.spacing = if compact { 5.0 } else { 9.0 };
+        }
+        let rating_h = 38.0;
+        let rating_pad = if compact {
+            Inset {
+                left: 3.0,
+                right: 3.0,
+                top: 0.0,
+                bottom: 0.0,
+            }
+        } else {
+            Inset {
+                left: 8.0,
+                right: 8.0,
+                top: 0.0,
+                bottom: 0.0,
+            }
+        };
+        let rating_font: f32 = if compact { 10.0 } else { 12.0 };
+        for id in [
+            id!(vocab_review_again),
+            id!(vocab_review_hard),
+            id!(vocab_review_good),
+            id!(vocab_review_easy),
+        ] {
+            let mut btn = self.ui.widget(cx, &[id]);
+            script_apply_eval!(cx, btn, {
+                height: #(rating_h)
+                padding: #(rating_pad)
+                draw_text +: { text_style +: { font_size: #(rating_font) } }
+            });
+        }
+        let mut reveal_btn = self.ui.widget(cx, ids!(vocab_review_reveal));
+        let reveal_w = if compact { Size::fill() } else { Size::fit() };
+        let reveal_h = if compact { 42.0 } else { 38.0 };
+        script_apply_eval!(cx, reveal_btn, {
+            width: #(reveal_w)
+            height: #(reveal_h)
+        });
+        self.sync_vocab_review_rating_labels(cx);
         self.ui
             .widget(cx, ids!(vocab_review_shortcut_hint))
             .set_visible(cx, !compact);
@@ -549,16 +658,7 @@ impl App {
         } else {
             format!("本组完成 · {total} / {total}")
         };
-        self.ui
-            .label(cx, ids!(vocab_review_progress))
-            .set_text(cx, &top_progress);
-        if let Some(mut bar) = self
-            .ui
-            .widget(cx, ids!(vocab_review_progress_bar))
-            .borrow_mut::<VocabReviewProgressBar>()
-        {
-            bar.set_progress(cx, 1.0);
-        }
+        self.set_vocab_review_progress_display(cx, &top_progress, 1.0);
 
         let title = if english {
             format!("Completed {total} words ✓")
@@ -617,8 +717,6 @@ impl App {
             self.show_vocab_review_round_complete(cx);
             return;
         };
-        let now_ms = readwise_core::vocab::fsrs::now_epoch_ms();
-        let card = readwise_core::vocab::fsrs::FsrsCard::from_entry(&entry);
         let total = self.vocab.review_round_size.max(1);
         let current_step = (self.vocab.review_round_completed + 1).min(total);
         let top_progress = if english {
@@ -626,16 +724,11 @@ impl App {
         } else {
             format!("本组复习 {current_step} / {total}")
         };
-        self.ui
-            .label(cx, ids!(vocab_review_progress))
-            .set_text(cx, &top_progress);
-        if let Some(mut bar) = self
-            .ui
-            .widget(cx, ids!(vocab_review_progress_bar))
-            .borrow_mut::<VocabReviewProgressBar>()
-        {
-            bar.set_progress(cx, (self.vocab.review_round_completed as f32) / (total as f32));
-        }
+        self.set_vocab_review_progress_display(
+            cx,
+            &top_progress,
+            (self.vocab.review_round_completed as f32) / (total as f32),
+        );
         self.sync_vocab_auto_speak_button(cx);
         self.sync_pronunciation_accent_labels(cx);
         self.ui
@@ -742,16 +835,7 @@ impl App {
             .label(cx, ids!(vocab_review_gloss))
             .set_text(cx, &gloss_display);
 
-        let previews = readwise_core::vocab::fsrs::preview_intervals(&card, now_ms, english);
-        for (button_id, (rating, interval)) in [
-            (id!(vocab_review_again), &previews[0]),
-            (id!(vocab_review_hard), &previews[1]),
-            (id!(vocab_review_good), &previews[2]),
-            (id!(vocab_review_easy), &previews[3]),
-        ] {
-            let label = format!("{} · {}", rating.label(english), interval);
-            self.ui.button(cx, &[button_id]).set_text(cx, &label);
-        }
+        self.sync_vocab_review_rating_labels(cx);
 
         self.vocab.review_revealed = false;
         self.vocab.review_round_done = false;

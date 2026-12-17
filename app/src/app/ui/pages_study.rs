@@ -115,48 +115,75 @@ script_mod! {
 
         vocab_review_topbar := View{
             width: Fill height: Fit
-            flow: Right spacing: 12
+            flow: Down spacing: 8
             padding: Inset{left: 24 right: 24 top: 18 bottom: 10}
-            align: Align{y: 0.5}
 
-            vocab_review_close := ButtonFlatter{
-                height: 30
-                padding: Inset{left: 10 right: 10 top: 0 bottom: 0}
-                margin: 0
-                draw_text.text_style.font_size: 11.5
-                text: "← 返回生词本"
+            vocab_review_topbar_main := View{
+                width: Fill height: Fit
+                flow: Right spacing: 12
+                align: Align{y: 0.5}
+
+                vocab_review_close := ButtonFlatter{
+                    height: 30
+                    padding: Inset{left: 10 right: 10 top: 0 bottom: 0}
+                    margin: 0
+                    draw_text.text_style.font_size: 11.5
+                    text: "← 返回生词本"
+                }
+
+                vocab_review_progress_col := View{
+                    width: Fill height: Fit
+                    flow: Down spacing: 6
+                    align: Align{x: 0.5 y: 0.5}
+                    vocab_review_progress := Label{
+                        width: Fit height: Fit
+                        text: ""
+                        draw_text.color: theme.color_label_inner_inactive
+                        draw_text.text_style.font_size: 10.5
+                    }
+                    vocab_review_progress_bar := mod.widgets.VocabReviewProgressBar{}
+                }
+
+                vocab_review_top_filler := View{
+                    visible: false
+                    width: Fill height: 1
+                }
+
+                vocab_review_top_right := View{
+                    width: Fit height: Fit
+                    flow: Right spacing: 6
+                    align: Align{y: 0.5}
+                    vocab_review_accent_toggle := ButtonFlatter{
+                        height: 28
+                        padding: Inset{left: 9 right: 9 top: 0 bottom: 0}
+                        margin: 0
+                        draw_text.text_style.font_size: 10.5
+                        text: "美音"
+                    }
+                    vocab_review_auto_speak := ButtonFlatter{
+                        height: 28
+                        padding: Inset{left: 9 right: 9 top: 0 bottom: 0}
+                        margin: 0
+                        draw_text.text_style.font_size: 10.5
+                        text: "自动发音：开"
+                    }
+                }
             }
 
-            vocab_review_progress_col := View{
+            vocab_review_progress_mobile := View{
+                visible: false
                 width: Fill height: Fit
-                flow: Down spacing: 6
+                flow: Down spacing: 5
+                padding: Inset{left: 2 right: 2 top: 2 bottom: 0}
                 align: Align{x: 0.5 y: 0.5}
-                vocab_review_progress := Label{
+                vocab_review_progress_m := Label{
                     width: Fit height: Fit
                     text: ""
                     draw_text.color: theme.color_label_inner_inactive
                     draw_text.text_style.font_size: 10.5
                 }
-                vocab_review_progress_bar := mod.widgets.VocabReviewProgressBar{}
-            }
-
-            vocab_review_top_right := View{
-                width: Fit height: Fit
-                flow: Right spacing: 6
-                align: Align{y: 0.5}
-                vocab_review_accent_toggle := ButtonFlatter{
-                    height: 28
-                    padding: Inset{left: 9 right: 9 top: 0 bottom: 0}
-                    margin: 0
-                    draw_text.text_style.font_size: 10.5
-                    text: "美音"
-                }
-                vocab_review_auto_speak := ButtonFlatter{
-                    height: 28
-                    padding: Inset{left: 9 right: 9 top: 0 bottom: 0}
-                    margin: 0
-                    draw_text.text_style.font_size: 10.5
-                    text: "自动发音：开"
+                vocab_review_progress_bar_m := mod.widgets.VocabReviewProgressBar{
+                    width: Fill height: 4
                 }
             }
         }
@@ -261,6 +288,7 @@ script_mod! {
                         align: Align{y: 0.5}
                         vocab_review_book_source := Label{
                             width: Fill height: Fit
+                            max_lines: 1 text_overflow: Ellipsis
                             text: ""
                             draw_text.color: theme.color_label_inner_inactive
                             draw_text.text_style.font_size: 10.5
@@ -364,42 +392,55 @@ script_mod! {
 
                     vocab_review_actions := View{
                         width: Fill height: Fit{min: 42}
-                        flow: Flow.Right{wrap: true row_align: RowAlign.Center}
+                        flow: Right
                         spacing: 9
-                        wrap_spacing: 8
                         padding: Inset{top: 4}
                         align: Align{y: 0.5}
                         vocab_review_reveal := Button{
-                            height: 38
+                            width: Fit height: 38
                             padding: Inset{left: 20 right: 20 top: 0 bottom: 0}
+                            margin: 0
+                            align: Align{x: 0.5 y: 0.5}
                             draw_bg.border_radius: 7.0
                             text: "显示释义"
                         }
                         vocab_review_again := ButtonFlat{
                             visible: false
-                            height: 38
-                            padding: Inset{left: 14 right: 14 top: 0 bottom: 0}
+                            width: Fill height: 38
+                            padding: Inset{left: 8 right: 8 top: 0 bottom: 0}
+                            margin: 0 spacing: 0
+                            icon_walk: Walk{width: 0 height: 0}
+                            align: Align{x: 0.5 y: 0.5}
                             draw_bg.border_radius: 7.0
                             text: "忘了"
                         }
                         vocab_review_hard := ButtonFlat{
                             visible: false
-                            height: 38
-                            padding: Inset{left: 14 right: 14 top: 0 bottom: 0}
+                            width: Fill height: 38
+                            padding: Inset{left: 8 right: 8 top: 0 bottom: 0}
+                            margin: 0 spacing: 0
+                            icon_walk: Walk{width: 0 height: 0}
+                            align: Align{x: 0.5 y: 0.5}
                             draw_bg.border_radius: 7.0
                             text: "模糊"
                         }
                         vocab_review_good := Button{
                             visible: false
-                            height: 38
-                            padding: Inset{left: 16 right: 16 top: 0 bottom: 0}
+                            width: Fill height: 38
+                            padding: Inset{left: 8 right: 8 top: 0 bottom: 0}
+                            margin: 0 spacing: 0
+                            icon_walk: Walk{width: 0 height: 0}
+                            align: Align{x: 0.5 y: 0.5}
                             draw_bg.border_radius: 7.0
                             text: "记得"
                         }
                         vocab_review_easy := ButtonFlat{
                             visible: false
-                            height: 38
-                            padding: Inset{left: 14 right: 14 top: 0 bottom: 0}
+                            width: Fill height: 38
+                            padding: Inset{left: 8 right: 8 top: 0 bottom: 0}
+                            margin: 0 spacing: 0
+                            icon_walk: Walk{width: 0 height: 0}
+                            align: Align{x: 0.5 y: 0.5}
                             draw_bg.border_radius: 7.0
                             text: "熟练"
                         }

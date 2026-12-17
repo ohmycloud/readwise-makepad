@@ -758,6 +758,48 @@ mod tests {
             "rating buttons must remain visible while saving so card height never collapses"
         );
         app.vocab.review_pending = false;
+        // Mobile responsive layout regression: dedicated full-width progress row and
+        // single-row 4-column FSRS rating buttons with compact two-line labels.
+        cx.with_vm(|vm| vm.bx.captured_errors = Some(Vec::new()));
+        app.nav.compact_layout = true;
+        app.sync_vocab_review_stage_layout(&mut cx);
+        let compact_errors = cx.with_vm(|vm| vm.take_errors());
+        assert!(
+            compact_errors.is_empty(),
+            "sync_vocab_review_stage_layout(compact=true) emitted Splash VM errors:\n{}",
+            compact_errors.join("\n")
+        );
+        assert!(
+            app.ui.widget(&cx, ids!(vocab_review_progress_mobile)).visible()
+                && !app.ui.widget(&cx, ids!(vocab_review_progress_col)).visible(),
+            "compact mobile layout must place progress bar on its own full-width row"
+        );
+        assert!(
+            matches!(
+                app.ui
+                    .view(&cx, ids!(vocab_review_actions))
+                    .borrow()
+                    .unwrap()
+                    .layout
+                    .flow,
+                Flow::Right { wrap: false, .. }
+            ),
+            "FSRS rating buttons must stay on a single non-wrapping row"
+        );
+        for rating_btn in [
+            id!(vocab_review_again),
+            id!(vocab_review_hard),
+            id!(vocab_review_good),
+            id!(vocab_review_easy),
+        ] {
+            let text = app.ui.button(&cx, &[rating_btn]).text();
+            assert!(
+                !text.contains('\n') && text.contains('·'),
+                "compact mobile rating button `{rating_btn}` must stay single-line with interval, got `{text}`"
+            );
+        }
+        app.nav.compact_layout = false;
+        app.sync_vocab_review_stage_layout(&mut cx);
         app.show_vocab_review_round_complete(&mut cx);
         assert!(
             app.ui.widget(&cx, ids!(vocab_review_stage)).visible()

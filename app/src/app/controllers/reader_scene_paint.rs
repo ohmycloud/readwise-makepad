@@ -310,6 +310,7 @@ impl ReaderControls<'_> {
             id!(profile_status),
             id!(theme_editor_status),
             id!(vocab_review_progress),
+            id!(vocab_review_progress_m),
             id!(vocab_review_phonetic),
             id!(vocab_review_book_source),
             id!(vocab_review_done_summary),
