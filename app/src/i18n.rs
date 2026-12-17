@@ -335,8 +335,11 @@ pub fn text(language: AppLanguage, key: &'static str) -> &'static str {
         "theme_target_text" => choose(english, "正文墨色", "Ink"),
         "theme_target_accent" => choose(english, "强调主色", "Accent"),
         "theme_target_gloss" => choose(english, "注音字色", "Gloss"),
+        "theme_target_gloss_bg" => choose(english, "注音底色", "Gloss Bg"),
+        "theme_target_word_color" => choose(english, "词字色", "Word Ink"),
         "theme_target_hl" => choose(english, "高亮底色", "Highlight"),
         "theme_target_sel" => choose(english, "选中底色", "Selection"),
+        "theme_clear_color_btn" => choose(english, "默认", "Default"),
         "theme_palette_label" => choose(
             english,
             "中国传统色快选（点选即填入当前部位）",

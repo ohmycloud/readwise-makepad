@@ -21,17 +21,25 @@ pub(in crate::app) enum ThemeColorTarget {
     Text,
     Accent,
     Gloss,
+    GlossBg,
+    WordColor,
     Highlight,
     Selection,
 }
 
 impl ThemeColorTarget {
+    fn is_optional(self) -> bool {
+        matches!(self, Self::GlossBg | Self::WordColor)
+    }
+
     fn get<'a>(self, theme: &'a ColorTheme) -> &'a str {
         match self {
             Self::Surface => &theme.surface,
             Self::Text => &theme.text,
             Self::Accent => &theme.accent,
             Self::Gloss => &theme.gloss,
+            Self::GlossBg => &theme.gloss_bg,
+            Self::WordColor => &theme.word_color,
             Self::Highlight => &theme.highlight,
             Self::Selection => &theme.selection,
         }
@@ -53,6 +61,8 @@ impl ThemeColorTarget {
             }
             Self::Accent => theme.accent = hex,
             Self::Gloss => theme.gloss = hex,
+            Self::GlossBg => theme.gloss_bg = hex,
+            Self::WordColor => theme.word_color = hex,
             Self::Highlight => theme.highlight = hex,
             Self::Selection => theme.selection = hex,
         }
@@ -146,6 +156,12 @@ fn vec4_from_hex(hex: &str, alpha: u8, fallback: u32) -> Vec4f {
     Vec4f::from_u32(rgba)
 }
 
+fn optional_vec4_from_hex(hex: &str, alpha: u8) -> Vec4f {
+    ColorTheme::normalize_hex(hex)
+        .map(|h| Vec4f::from_u32(ColorTheme::hex_to_rgba_u32(&h, alpha)))
+        .unwrap_or_default()
+}
+
 fn contrast_fg(hex: &str) -> Vec4f {
     if ColorTheme::is_dark_hex(hex) {
         Vec4f::from_u32(0xf5f2_ebff)
@@ -204,6 +220,8 @@ impl App {
         };
         *crate::ruby_word::GLOSS_COLOR.write().unwrap() =
             ColorTheme::hex_to_rgb_f32(&theme.gloss);
+        *crate::ruby_word::GLOSS_BG.write().unwrap() = theme.gloss_bg_rgba();
+        *crate::ruby_word::WORD_COLOR.write().unwrap() = theme.word_color_rgb();
         *crate::mark_span::CUSTOM_HL_HEX.write().unwrap() = Some(theme.highlight.clone());
         *crate::settings_swatch::CUSTOM_SELECTION_RGBA.write().unwrap() =
             ColorTheme::normalize_hex(&theme.selection)
@@ -310,6 +328,8 @@ impl App {
             id!(theme_target_text),
             id!(theme_target_accent),
             id!(theme_target_gloss),
+            id!(theme_target_gloss_bg),
+            id!(theme_target_word_color),
             id!(theme_target_hl),
             id!(theme_target_sel),
         ] {
@@ -357,7 +377,11 @@ impl App {
             top: 0.0,
             bottom: 0.0,
         };
-        for btn_id in [id!(theme_hex_apply), id!(theme_live_preview_btn)] {
+        for btn_id in [
+            id!(theme_hex_apply),
+            id!(theme_clear_color_btn),
+            id!(theme_live_preview_btn),
+        ] {
             let mut btn = self.ui.widget(cx, &[btn_id]);
             script_apply_eval!(cx, btn, {padding: #(hex_btn_pad)});
         }
@@ -393,6 +417,8 @@ impl App {
             (id!(theme_target_text), ThemeColorTarget::Text),
             (id!(theme_target_accent), ThemeColorTarget::Accent),
             (id!(theme_target_gloss), ThemeColorTarget::Gloss),
+            (id!(theme_target_gloss_bg), ThemeColorTarget::GlossBg),
+            (id!(theme_target_word_color), ThemeColorTarget::WordColor),
             (id!(theme_target_hl), ThemeColorTarget::Highlight),
             (id!(theme_target_sel), ThemeColorTarget::Selection),
         ] {
@@ -469,17 +495,31 @@ impl App {
 
             // Specimen preview (1-to-1 aligned ruby above each word)
             let gloss_color = vec4_from_hex(&theme.gloss, 0xff, 0x3b7a_68ff);
+            let gloss_bg_alpha = if theme.dark { 0x58 } else { 0x4d };
+            let gloss_bg_wash = optional_vec4_from_hex(&theme.gloss_bg, gloss_bg_alpha);
+            let word_ink = ColorTheme::normalize_hex(&theme.word_color)
+                .map(|h| Vec4f::from_u32(ColorTheme::hex_to_rgba_u32(&h, 0xff)))
+                .unwrap_or(card_palette.text);
             let hl_alpha = if theme.dark { 0x66 } else { 0x6b };
             let hl_wash = vec4_from_hex(&theme.highlight, hl_alpha, 0xf3e4_b26b);
             for id in [id!(card_ruby_0), id!(card_ruby_1)] {
                 apply_reader_label_palette(cx, card.widget(cx, &[id]), gloss_color);
             }
-            for id in [
-                id!(card_sample_article),
-                id!(card_sample_word_0),
-                id!(card_sample_hl_text),
-            ] {
-                apply_reader_label_palette(cx, card.widget(cx, &[id]), card_palette.text);
+            for id in [id!(card_ruby_0_bg), id!(card_ruby_1_bg)] {
+                apply_reader_surface_palette(
+                    cx,
+                    card.widget(cx, &[id]),
+                    gloss_bg_wash,
+                    gloss_bg_wash,
+                );
+            }
+            apply_reader_label_palette(
+                cx,
+                card.widget(cx, ids!(card_sample_article)),
+                card_palette.text,
+            );
+            for id in [id!(card_sample_word_0), id!(card_sample_hl_text)] {
+                apply_reader_label_palette(cx, card.widget(cx, &[id]), word_ink);
             }
             apply_reader_surface_palette(
                 cx,
@@ -573,6 +613,11 @@ impl App {
         let draft = &self.themes.draft;
         let draft_palette = scene_palette_for_theme(draft);
         let gloss_color = vec4_from_hex(&draft.gloss, 0xff, 0x3b7a_68ff);
+        let gloss_bg_alpha = if draft.dark { 0x58 } else { 0x4d };
+        let gloss_bg_wash = optional_vec4_from_hex(&draft.gloss_bg, gloss_bg_alpha);
+        let word_ink = ColorTheme::normalize_hex(&draft.word_color)
+            .map(|h| Vec4f::from_u32(ColorTheme::hex_to_rgba_u32(&h, 0xff)))
+            .unwrap_or(draft_palette.text);
         let hl_alpha = if draft.dark { 0x66 } else { 0x70 };
         let hl_wash = vec4_from_hex(&draft.highlight, hl_alpha, 0xf3e4_b270);
         let sel_wash = vec4_from_hex(&draft.selection, 0x88, 0x7fb2_a688);
@@ -597,18 +642,40 @@ impl App {
             apply_reader_label_palette(cx, self.ui.widget(cx, &[id]), gloss_color);
         }
         for id in [
+            id!(theme_preview_gloss_0_bg),
+            id!(theme_preview_gloss_1_bg),
+            id!(theme_preview_gloss_2_bg),
+        ] {
+            apply_reader_surface_palette(
+                cx,
+                self.ui.widget(cx, &[id]),
+                gloss_bg_wash,
+                gloss_bg_wash,
+            );
+        }
+        for id in [
+            id!(theme_preview_word_0),
+            id!(theme_preview_word_1),
+            id!(theme_preview_word_2),
+        ] {
+            apply_reader_label_palette(cx, self.ui.widget(cx, &[id]), word_ink);
+        }
+        for id in [
+            id!(theme_preview_hl_text),
             id!(theme_preview_text_a),
-            id!(theme_preview_hl_text_0),
-            id!(theme_preview_hl_text_1),
             id!(theme_preview_text_b),
+            id!(theme_preview_text_mid),
             id!(theme_preview_sel_text),
             id!(theme_preview_text_c),
         ] {
             apply_reader_label_palette(cx, self.ui.widget(cx, &[id]), draft_palette.text);
         }
-        for id in [id!(theme_preview_hl_pill_0), id!(theme_preview_hl_pill_1)] {
-            apply_reader_surface_palette(cx, self.ui.widget(cx, &[id]), hl_wash, hl_wash);
-        }
+        apply_reader_surface_palette(
+            cx,
+            self.ui.widget(cx, ids!(theme_preview_hl_pill)),
+            hl_wash,
+            hl_wash,
+        );
         apply_reader_surface_palette(
             cx,
             self.ui.widget(cx, ids!(theme_preview_sel_pill)),
@@ -639,21 +706,38 @@ impl App {
             draft_palette.muted,
         );
 
-        // Current target color, hex input, and RGB sliders
+        // Current target color, optional clear button, hex input, and RGB sliders
         let target_hex = self.themes.target.get(draft);
-        let target_vec = vec4_from_hex(target_hex, 0xff, 0xf7f4_eaff);
+        let has_target_hex = ColorTheme::normalize_hex(target_hex).is_some();
+        let target_vec = if has_target_hex {
+            vec4_from_hex(target_hex, 0xff, 0xf7f4_eaff)
+        } else if self.themes.target == ThemeColorTarget::WordColor {
+            draft_palette.text
+        } else {
+            draft_palette.surface
+        };
         apply_reader_surface_palette(
             cx,
             self.ui.widget(cx, ids!(theme_active_swatch)),
             target_vec,
             scene.border,
         );
+        self.ui
+            .widget(cx, ids!(theme_clear_color_btn))
+            .set_visible(cx, self.themes.target.is_optional());
         if sync_inputs {
             self.ui
                 .text_input(cx, ids!(theme_hex_input))
                 .set_text(cx, target_hex);
         }
-        let (r, g, b) = ColorTheme::parse_rgb(target_hex);
+        let rgb_source = if has_target_hex {
+            target_hex
+        } else if self.themes.target == ThemeColorTarget::WordColor {
+            &draft.text
+        } else {
+            &draft.surface
+        };
+        let (r, g, b) = ColorTheme::parse_rgb(rgb_source);
         self.ui.slider(cx, ids!(theme_rgb_r)).set_value(cx, r as f64);
         self.ui.slider(cx, ids!(theme_rgb_g)).set_value(cx, g as f64);
         self.ui.slider(cx, ids!(theme_rgb_b)).set_value(cx, b as f64);
@@ -676,7 +760,7 @@ impl App {
             chip.set_text(cx, if english { en_name } else { zh_name });
             let bg = vec4_from_hex(swatch_hex, 0xff, 0xf7f4_eaff);
             let fg = contrast_fg(swatch_hex);
-            let selected = swatch_hex.eq_ignore_ascii_case(target_hex);
+            let selected = has_target_hex && swatch_hex.eq_ignore_ascii_case(target_hex);
             let border = if selected { scene.accent } else { scene.border };
             let border_size = if selected { 2.0 } else { 1.0 };
             apply_widget_paint(
@@ -756,6 +840,8 @@ impl App {
                     theme_target_text,
                     theme_target_accent,
                     theme_target_gloss,
+                    theme_target_gloss_bg,
+                    theme_target_word_color,
                     theme_target_hl,
                     theme_target_sel
                 ),
@@ -766,8 +852,10 @@ impl App {
                 1 => ThemeColorTarget::Text,
                 2 => ThemeColorTarget::Accent,
                 3 => ThemeColorTarget::Gloss,
-                4 => ThemeColorTarget::Highlight,
-                5 => ThemeColorTarget::Selection,
+                4 => ThemeColorTarget::GlossBg,
+                5 => ThemeColorTarget::WordColor,
+                6 => ThemeColorTarget::Highlight,
+                7 => ThemeColorTarget::Selection,
                 _ => ThemeColorTarget::Surface,
             };
             self.refresh_themes_page(cx, true);
@@ -875,8 +963,15 @@ impl App {
 
         // 5. RGB sliders
         let mut rgb_changed = None;
-        let current_rgb = ColorTheme::parse_rgb(self.themes.target.get(&self.themes.draft));
-        let mut next_rgb = current_rgb;
+        let current_hex = self.themes.target.get(&self.themes.draft);
+        let rgb_source = if ColorTheme::normalize_hex(current_hex).is_some() {
+            current_hex
+        } else if self.themes.target == ThemeColorTarget::WordColor {
+            &self.themes.draft.text
+        } else {
+            &self.themes.draft.surface
+        };
+        let mut next_rgb = ColorTheme::parse_rgb(rgb_source);
         for (slider_id, channel) in [
             (id!(theme_rgb_r), 0usize),
             (id!(theme_rgb_g), 1usize),
@@ -900,6 +995,24 @@ impl App {
             return;
         }
 
+        // 5b. Clear optional color slot (GlossBg -> transparent, WordColor -> follow body text)
+        if self.themes.target.is_optional()
+            && controls
+                .button(cx, ids!(theme_clear_color_btn))
+                .clicked(actions)
+        {
+            self.themes
+                .target
+                .set(&mut self.themes.draft, String::new());
+            self.themes.status = if english {
+                "Reset to default / transparent.".to_string()
+            } else {
+                "已恢复默认 / 无底色。".to_string()
+            };
+            self.refresh_themes_page(cx, true);
+            return;
+        }
+
         // 6. Hex input apply / return
         let hex_apply = controls.button(cx, ids!(theme_hex_apply)).clicked(actions)
             || controls
@@ -908,7 +1021,17 @@ impl App {
                 .is_some();
         if hex_apply {
             let raw = controls.text_input(cx, ids!(theme_hex_input)).text();
-            if let Some(hex) = ColorTheme::normalize_hex(&raw) {
+            if raw.trim().is_empty() && self.themes.target.is_optional() {
+                self.themes
+                    .target
+                    .set(&mut self.themes.draft, String::new());
+                self.themes.status = if english {
+                    "Reset to default / transparent.".to_string()
+                } else {
+                    "已恢复默认 / 无底色。".to_string()
+                };
+                self.refresh_themes_page(cx, true);
+            } else if let Some(hex) = ColorTheme::normalize_hex(&raw) {
                 self.themes.target.set(&mut self.themes.draft, hex.clone());
                 self.themes.status = if english {
                     format!("Applied {hex}")

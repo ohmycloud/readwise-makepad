@@ -74,11 +74,17 @@ script_mod! {
                         width: Fit height: Fit
                         flow: Down spacing: 2
                         align: Align{x: 0.5}
-                        card_ruby_0 := Label{
+                        card_ruby_0_bg := RoundedView{
                             width: Fit height: Fit
-                            padding: 0
-                            text: "静谧"
-                            draw_text.text_style.font_size: 9
+                            padding: Inset{left: 3 right: 3 top: 0 bottom: 0}
+                            draw_bg.border_radius: 2.5
+                            draw_bg.color: #0000
+                            card_ruby_0 := Label{
+                                width: Fit height: Fit
+                                padding: 0
+                                text: "静谧"
+                                draw_text.text_style.font_size: 9
+                            }
                         }
                         card_sample_word_0 := Label{
                             width: Fit height: Fit
@@ -91,11 +97,17 @@ script_mod! {
                         width: Fit height: Fit
                         flow: Down spacing: 2
                         align: Align{x: 0.5}
-                        card_ruby_1 := Label{
+                        card_ruby_1_bg := RoundedView{
                             width: Fit height: Fit
-                            padding: 0
-                            text: "独处"
-                            draw_text.text_style.font_size: 9
+                            padding: Inset{left: 3 right: 3 top: 0 bottom: 0}
+                            draw_bg.border_radius: 2.5
+                            draw_bg.color: #0000
+                            card_ruby_1 := Label{
+                                width: Fit height: Fit
+                                padding: 0
+                                text: "独处"
+                                draw_text.text_style.font_size: 9
+                            }
                         }
                         card_sample_hl := RoundedView{
                             width: Fit height: Fit
@@ -239,53 +251,64 @@ script_mod! {
                         flow: Flow.Right{wrap: true row_align: RowAlign.Bottom}
                         spacing: 5
                         wrap_spacing: 6
+                        theme_preview_hl_pill := RoundedView{
+                            width: Fit height: Fit
+                            padding: Inset{left: 5 right: 5 top: 2 bottom: 2}
+                            draw_bg.border_radius: 4.0
+                            draw_bg.color: #f3e4b2
+                            theme_preview_hl_text := Label{
+                                padding: 0
+                                text: "In the hush"
+                                draw_text.text_style.font_size: 13
+                            }
+                        }
                         theme_preview_text_a := Label{
                             padding: Inset{top: 2 bottom: 2}
-                            text: "In the hush of"
+                            text: "of"
                             draw_text.text_style.font_size: 13
                         }
                         theme_preview_ruby_0 := View{
                             width: Fit height: Fit
                             flow: Down spacing: 2
                             align: Align{x: 0.5}
-                            theme_preview_gloss_0 := Label{
+                            theme_preview_gloss_0_bg := RoundedView{
                                 width: Fit height: Fit
-                                padding: 0
-                                text: "宁静的"
-                                draw_text.text_style.font_size: 9.5
-                            }
-                            theme_preview_hl_pill_0 := RoundedView{
-                                width: Fit height: Fit
-                                padding: Inset{left: 5 right: 5 top: 2 bottom: 2}
-                                draw_bg.border_radius: 4.0
-                                draw_bg.color: #f3e4b2
-                                theme_preview_hl_text_0 := Label{
+                                padding: Inset{left: 3 right: 3 top: 0 bottom: 0}
+                                draw_bg.border_radius: 2.5
+                                draw_bg.color: #0000
+                                theme_preview_gloss_0 := Label{
+                                    width: Fit height: Fit
                                     padding: 0
-                                    text: "serene"
-                                    draw_text.text_style.font_size: 13
+                                    text: "宁静的"
+                                    draw_text.text_style.font_size: 9.5
                                 }
+                            }
+                            theme_preview_word_0 := Label{
+                                padding: Inset{top: 2 bottom: 2}
+                                text: "serene"
+                                draw_text.text_style.font_size: 13
                             }
                         }
                         theme_preview_ruby_1 := View{
                             width: Fit height: Fit
                             flow: Down spacing: 2
                             align: Align{x: 0.5}
-                            theme_preview_gloss_1 := Label{
+                            theme_preview_gloss_1_bg := RoundedView{
                                 width: Fit height: Fit
-                                padding: 0
-                                text: "独处"
-                                draw_text.text_style.font_size: 9.5
-                            }
-                            theme_preview_hl_pill_1 := RoundedView{
-                                width: Fit height: Fit
-                                padding: Inset{left: 5 right: 5 top: 2 bottom: 2}
-                                draw_bg.border_radius: 4.0
-                                draw_bg.color: #f3e4b2
-                                theme_preview_hl_text_1 := Label{
+                                padding: Inset{left: 3 right: 3 top: 0 bottom: 0}
+                                draw_bg.border_radius: 2.5
+                                draw_bg.color: #0000
+                                theme_preview_gloss_1 := Label{
+                                    width: Fit height: Fit
                                     padding: 0
-                                    text: "solitude"
-                                    draw_text.text_style.font_size: 13
+                                    text: "独处"
+                                    draw_text.text_style.font_size: 9.5
                                 }
+                            }
+                            theme_preview_word_1 := Label{
+                                padding: Inset{top: 2 bottom: 2}
+                                text: "solitude"
+                                draw_text.text_style.font_size: 13
                             }
                         }
                         theme_preview_text_b := Label{
@@ -297,27 +320,43 @@ script_mod! {
                             width: Fit height: Fit
                             flow: Down spacing: 2
                             align: Align{x: 0.5}
-                            theme_preview_gloss_2 := Label{
+                            theme_preview_gloss_2_bg := RoundedView{
                                 width: Fit height: Fit
-                                padding: 0
-                                text: "批注的"
-                                draw_text.text_style.font_size: 9.5
-                            }
-                            theme_preview_sel_pill := RoundedView{
-                                width: Fit height: Fit
-                                padding: Inset{left: 5 right: 5 top: 2 bottom: 2}
-                                draw_bg.border_radius: 4.0
-                                draw_bg.color: #d6ddd8
-                                theme_preview_sel_text := Label{
+                                padding: Inset{left: 3 right: 3 top: 0 bottom: 0}
+                                draw_bg.border_radius: 2.5
+                                draw_bg.color: #0000
+                                theme_preview_gloss_2 := Label{
+                                    width: Fit height: Fit
                                     padding: 0
-                                    text: "annotated word"
-                                    draw_text.text_style.font_size: 13
+                                    text: "批注的"
+                                    draw_text.text_style.font_size: 9.5
                                 }
+                            }
+                            theme_preview_word_2 := Label{
+                                padding: Inset{top: 2 bottom: 2}
+                                text: "annotated"
+                                draw_text.text_style.font_size: 13
+                            }
+                        }
+                        theme_preview_text_mid := Label{
+                            padding: Inset{top: 2 bottom: 2}
+                            text: "word"
+                            draw_text.text_style.font_size: 13
+                        }
+                        theme_preview_sel_pill := RoundedView{
+                            width: Fit height: Fit
+                            padding: Inset{left: 5 right: 5 top: 2 bottom: 2}
+                            draw_bg.border_radius: 4.0
+                            draw_bg.color: #d6ddd8
+                            theme_preview_sel_text := Label{
+                                padding: 0
+                                text: "rests softly"
+                                draw_text.text_style.font_size: 13
                             }
                         }
                         theme_preview_text_c := Label{
                             padding: Inset{top: 2 bottom: 2}
-                            text: "rests softly on paper."
+                            text: "on paper."
                             draw_text.text_style.font_size: 13
                         }
                     }
@@ -366,6 +405,8 @@ script_mod! {
                         theme_target_text := ThemeOptionTab{ text: "正文墨色" }
                         theme_target_accent := ThemeOptionTab{ text: "强调主色" }
                         theme_target_gloss := ThemeOptionTab{ text: "注音字色" }
+                        theme_target_gloss_bg := ThemeOptionTab{ text: "注音底色" }
+                        theme_target_word_color := ThemeOptionTab{ text: "词字色" }
                         theme_target_hl := ThemeOptionTab{ text: "高亮底色" }
                         theme_target_sel := ThemeOptionTab{ text: "选中底色" }
                     }
@@ -432,6 +473,13 @@ script_mod! {
                         padding: Inset{left: 12 right: 12 top: 0 bottom: 0}
                         enable_long_press: true
                         text: "应用色值"
+                    }
+                    theme_clear_color_btn := ButtonFlat{
+                        visible: false
+                        width: Fit height: 32
+                        padding: Inset{left: 12 right: 12 top: 0 bottom: 0}
+                        enable_long_press: true
+                        text: "默认"
                     }
                     theme_live_preview_btn := ButtonFlat{
                         width: Fit height: 32

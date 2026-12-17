@@ -24,8 +24,8 @@ struct DefaultSkill {
     is_active: bool,
 }
 
-/// 1 = 老 Tauri 版基线；2 = app_settings + book_notes 高亮位置；3 = C3 词库；4 = 自定义主题与收藏表。
-const CURRENT_SCHEMA_VERSION: i64 = 4;
+/// 1 = 老 Tauri 版基线；2 = app_settings + book_notes 高亮位置；3 = C3 词库；4 = 自定义主题与收藏表；5 = 自定义主题注音底色与词字色列。
+const CURRENT_SCHEMA_VERSION: i64 = 5;
 
 const REQUIRED_SCHEMA: &[(&str, &[&str])] = &[
     (
@@ -171,6 +171,8 @@ const REQUIRED_SCHEMA: &[(&str, &[&str])] = &[
             "text_color",
             "accent",
             "gloss",
+            "gloss_bg",
+            "word_color",
             "highlight",
             "selection",
             "favorite",
@@ -719,7 +721,7 @@ impl Db {
             }
 
             let custom_rows = sqlx::query(
-                "SELECT id, name, surface, text_color, accent, gloss, highlight, selection, favorite \
+                "SELECT id, name, surface, text_color, accent, gloss, gloss_bg, word_color, highlight, selection, favorite \
                  FROM custom_themes ORDER BY updated_at DESC",
             )
             .fetch_all(&self.pool)
@@ -734,6 +736,8 @@ impl Db {
                 let text: String = row.get("text_color");
                 let accent: String = row.get("accent");
                 let gloss: String = row.get("gloss");
+                let gloss_bg: String = row.get("gloss_bg");
+                let word_color: String = row.get("word_color");
                 let highlight: String = row.get("highlight");
                 let selection: String = row.get("selection");
                 let favorite: i64 = row.get("favorite");
@@ -751,6 +755,8 @@ impl Db {
                         text,
                         accent,
                         gloss,
+                        gloss_bg,
+                        word_color,
                         highlight,
                         selection,
                         card: None,
@@ -784,14 +790,16 @@ impl Db {
             let now = chrono::Utc::now().timestamp_millis();
             sqlx::query(
                 "INSERT INTO custom_themes \
-                 (id, name, surface, text_color, accent, gloss, highlight, selection, favorite, created_at, updated_at) \
-                 VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?) \
+                 (id, name, surface, text_color, accent, gloss, gloss_bg, word_color, highlight, selection, favorite, created_at, updated_at) \
+                 VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?) \
                  ON CONFLICT(id) DO UPDATE SET \
                     name = excluded.name, \
                     surface = excluded.surface, \
                     text_color = excluded.text_color, \
                     accent = excluded.accent, \
                     gloss = excluded.gloss, \
+                    gloss_bg = excluded.gloss_bg, \
+                    word_color = excluded.word_color, \
                     highlight = excluded.highlight, \
                     selection = excluded.selection, \
                     favorite = excluded.favorite, \
@@ -803,6 +811,8 @@ impl Db {
             .bind(&normalized.text)
             .bind(&normalized.accent)
             .bind(&normalized.gloss)
+            .bind(&normalized.gloss_bg)
+            .bind(&normalized.word_color)
             .bind(&normalized.highlight)
             .bind(&normalized.selection)
             .bind(if normalized.favorite { 1i64 } else { 0i64 })
@@ -1366,6 +1376,14 @@ async fn migrate_schema(pool: &SqlitePool) -> Result<(), String> {
     ensure_column(pool, "book_notes", "section_id", "TEXT").await?;
     ensure_column(pool, "book_notes", "norm_start", "INTEGER").await?;
     ensure_column(pool, "book_notes", "norm_end", "INTEGER").await?;
+    ensure_column(pool, "custom_themes", "gloss_bg", "TEXT NOT NULL DEFAULT ''").await?;
+    ensure_column(
+        pool,
+        "custom_themes",
+        "word_color",
+        "TEXT NOT NULL DEFAULT ''",
+    )
+    .await?;
 
     sqlx::query(&format!("PRAGMA user_version = {CURRENT_SCHEMA_VERSION}"))
         .execute(pool)
@@ -1843,6 +1861,8 @@ mod migration_tests {
         custom.name = "雨后书斋".into();
         custom.surface = "#edf2f0".into();
         custom.accent = "#2d6f72".into();
+        custom.gloss_bg = "#e8f0e4".into();
+        custom.word_color = "#2f5e8e".into();
         custom.builtin = false;
         custom.favorite = true;
 
@@ -1851,6 +1871,8 @@ mod migration_tests {
         assert_eq!(after_save[0].id, "custom-rainy");
         assert_eq!(after_save[0].name, "雨后书斋");
         assert_eq!(after_save[0].surface, "#EDF2F0");
+        assert_eq!(after_save[0].gloss_bg, "#E8F0E4");
+        assert_eq!(after_save[0].word_color, "#2F5E8E");
         assert!(after_save[0].favorite);
 
         db.save_active_theme_id("custom-rainy").unwrap();

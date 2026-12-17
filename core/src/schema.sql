@@ -235,6 +235,8 @@ CREATE TABLE IF NOT EXISTS custom_themes (
     text_color TEXT NOT NULL,
     accent TEXT NOT NULL,
     gloss TEXT NOT NULL,
+    gloss_bg TEXT NOT NULL DEFAULT '',
+    word_color TEXT NOT NULL DEFAULT '',
     highlight TEXT NOT NULL,
     selection TEXT NOT NULL,
     favorite INTEGER NOT NULL DEFAULT 1,

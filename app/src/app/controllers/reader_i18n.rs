@@ -317,11 +317,14 @@ impl ReaderControls<'_> {
         set_text!(theme_target_text, "theme_target_text");
         set_text!(theme_target_accent, "theme_target_accent");
         set_text!(theme_target_gloss, "theme_target_gloss");
+        set_text!(theme_target_gloss_bg, "theme_target_gloss_bg");
+        set_text!(theme_target_word_color, "theme_target_word_color");
         set_text!(theme_target_hl, "theme_target_hl");
         set_text!(theme_target_sel, "theme_target_sel");
         set_text!(theme_palette_label, "theme_palette_label");
         set_text!(theme_hex_label, "theme_hex_label");
         set_text!(theme_hex_apply, "theme_hex_apply");
+        set_text!(theme_clear_color_btn, "theme_clear_color_btn");
         set_text!(theme_live_preview_btn, "theme_live_preview_btn");
         set_text!(theme_name_label, "theme_name_label");
         set_empty_text!(theme_name_input, "theme_name_placeholder");

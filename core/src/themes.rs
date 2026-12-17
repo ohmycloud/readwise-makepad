@@ -22,6 +22,12 @@ pub struct ColorTheme {
     pub accent: String,
     /// Vocabulary gloss text ink (`#RRGGBB`).
     pub gloss: String,
+    /// Optional vocabulary gloss background wash (`#RRGGBB`, empty = transparent/none).
+    #[serde(default)]
+    pub gloss_bg: String,
+    /// Optional annotated word ink override (`#RRGGBB`, empty = follow body `text`).
+    #[serde(default)]
+    pub word_color: String,
     /// Highlight marker fill color (`#RRGGBB`, rendered translucent).
     pub highlight: String,
     /// Selection tint color (`#RRGGBB`, rendered translucent).
@@ -87,6 +93,8 @@ impl ColorTheme {
                 gloss: "#4E7E74".into(),
                 highlight: "#E8C96A".into(),
                 selection: "#457252".into(),
+                gloss_bg: String::new(),
+                word_color: String::new(),
                 card: Some("#FFFDF8".into()),
                 field: Some("#EEE8DA".into()),
                 border: Some("#D8D0C0".into()),
@@ -106,6 +114,8 @@ impl ColorTheme {
                 gloss: "#4B7A6B".into(),
                 highlight: "#E3B962".into(),
                 selection: "#9A482E".into(),
+                gloss_bg: String::new(),
+                word_color: String::new(),
                 card: Some("#F8F0DF".into()),
                 field: Some("#E4D5B7".into()),
                 border: Some("#CDBEA3".into()),
@@ -125,6 +135,8 @@ impl ColorTheme {
                 gloss: "#3B6E5C".into(),
                 highlight: "#97C68E".into(),
                 selection: "#386C52".into(),
+                gloss_bg: String::new(),
+                word_color: String::new(),
                 card: Some("#F2F7EF".into()),
                 field: Some("#D5E1D0".into()),
                 border: Some("#BECDB8".into()),
@@ -144,6 +156,8 @@ impl ColorTheme {
                 gloss: "#4E7A72".into(),
                 highlight: "#E6A79C".into(),
                 selection: "#A34B54".into(),
+                gloss_bg: String::new(),
+                word_color: String::new(),
                 card: Some("#FDF9F6".into()),
                 field: Some("#EFE3DC".into()),
                 border: Some("#E0D0C8".into()),
@@ -163,6 +177,8 @@ impl ColorTheme {
                 gloss: "#3D7588".into(),
                 highlight: "#8BBCE0".into(),
                 selection: "#2F5E8E".into(),
+                gloss_bg: String::new(),
+                word_color: String::new(),
                 card: Some("#F7FAFC".into()),
                 field: Some("#DEE7EF".into()),
                 border: Some("#CBD6E0".into()),
@@ -182,6 +198,8 @@ impl ColorTheme {
                 gloss: "#4C6E6A".into(),
                 highlight: "#DDD084".into(),
                 selection: "#455566".into(),
+                gloss_bg: String::new(),
+                word_color: String::new(),
                 card: Some("#F8F8F7".into()),
                 field: Some("#E4E5E3".into()),
                 border: Some("#D4D5D2".into()),
@@ -201,6 +219,8 @@ impl ColorTheme {
                 gloss: "#4E7878".into(),
                 highlight: "#C5AED9".into(),
                 selection: "#6D4E85".into(),
+                gloss_bg: String::new(),
+                word_color: String::new(),
                 card: Some("#FAF8FC".into()),
                 field: Some("#E5E0EC".into()),
                 border: Some("#D6CEE0".into()),
@@ -220,6 +240,8 @@ impl ColorTheme {
                 gloss: "#9A5F40".into(),
                 highlight: "#8EC6BA".into(),
                 selection: "#2D6F72".into(),
+                gloss_bg: String::new(),
+                word_color: String::new(),
                 card: Some("#F4FAF8".into()),
                 field: Some("#D9E7E4".into()),
                 border: Some("#C2D6D2".into()),
@@ -239,6 +261,8 @@ impl ColorTheme {
                 gloss: "#4B7566".into(),
                 highlight: "#E5CB73".into(),
                 selection: "#8E6828".into(),
+                gloss_bg: String::new(),
+                word_color: String::new(),
                 card: Some("#FAF7EC".into()),
                 field: Some("#E6E0CB".into()),
                 border: Some("#D8D0B6".into()),
@@ -258,6 +282,8 @@ impl ColorTheme {
                 gloss: "#3E6F8E".into(),
                 highlight: "#EED479".into(),
                 selection: "#3E6F8E".into(),
+                gloss_bg: String::new(),
+                word_color: String::new(),
                 card: Some("#FFFFFF".into()),
                 field: Some("#F0EEE8".into()),
                 border: Some("#DFDDD6".into()),
@@ -277,6 +303,8 @@ impl ColorTheme {
                 gloss: "#7EC4B2".into(),
                 highlight: "#4D8599".into(),
                 selection: "#6DA8B8".into(),
+                gloss_bg: String::new(),
+                word_color: String::new(),
                 card: Some("#25313E".into()),
                 field: Some("#2D3B4A".into()),
                 border: Some("#3B4D60".into()),
@@ -296,6 +324,8 @@ impl ColorTheme {
                 gloss: "#83B8A8".into(),
                 highlight: "#9E824D".into(),
                 selection: "#D6B17D".into(),
+                gloss_bg: String::new(),
+                word_color: String::new(),
                 card: Some("#2C2B28".into()),
                 field: Some("#353430".into()),
                 border: Some("#45433E".into()),
@@ -390,6 +420,17 @@ impl ColorTheme {
         (r as f32 / 255.0, g as f32 / 255.0, b as f32 / 255.0)
     }
 
+    pub fn gloss_bg_rgba(&self) -> Option<(f32, f32, f32, f32)> {
+        let hex = Self::normalize_hex(&self.gloss_bg)?;
+        let (r, g, b) = Self::hex_to_rgb_f32(&hex);
+        Some((r, g, b, if self.dark { 0.34 } else { 0.30 }))
+    }
+
+    pub fn word_color_rgb(&self) -> Option<(f32, f32, f32)> {
+        let hex = Self::normalize_hex(&self.word_color)?;
+        Some(Self::hex_to_rgb_f32(&hex))
+    }
+
     pub fn is_dark_hex(hex: &str) -> bool {
         let (r, g, b) = Self::parse_rgb(hex);
         (0.299 * r as f32 + 0.587 * g as f32 + 0.114 * b as f32) < 128.0
@@ -454,6 +495,8 @@ impl ColorTheme {
         self.text = Self::normalize_hex(&self.text).unwrap_or(fallback.text);
         self.accent = Self::normalize_hex(&self.accent).unwrap_or(fallback.accent);
         self.gloss = Self::normalize_hex(&self.gloss).unwrap_or(fallback.gloss);
+        self.gloss_bg = Self::normalize_hex(&self.gloss_bg).unwrap_or_default();
+        self.word_color = Self::normalize_hex(&self.word_color).unwrap_or_default();
         self.highlight = Self::normalize_hex(&self.highlight).unwrap_or(fallback.highlight);
         self.selection = Self::normalize_hex(&self.selection).unwrap_or(fallback.selection);
         self.dark = Self::is_dark_hex(&self.surface);
