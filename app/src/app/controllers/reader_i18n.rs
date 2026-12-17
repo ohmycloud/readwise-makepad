@@ -391,5 +391,6 @@ impl ReaderControls<'_> {
 
         self.refresh_swatch_names(cx, language);
         self.sync_settings_page_layout(cx);
+        self.sync_themes_page_layout(cx);
     }
 }

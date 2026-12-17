@@ -743,8 +743,7 @@ impl App {
         };
         let mut statistics_page = self.ui.widget(cx, ids!(page_statistics));
         script_apply_eval!(cx, statistics_page, {padding: #(scroll_padding)});
-        let mut themes_page = self.ui.widget(cx, ids!(page_themes));
-        script_apply_eval!(cx, themes_page, {padding: #(scroll_padding)});
+        self.sync_themes_page_layout(cx);
         let vocab_padding = if compact {
             Inset {
                 left: safe_area_insets.left + 16.0,

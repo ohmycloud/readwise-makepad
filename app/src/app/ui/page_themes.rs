@@ -160,12 +160,13 @@ script_mod! {
 
         themes_content := View{
             width: Fill{max: 860} height: Fit
-            flow: Down spacing: 18
+            flow: Down spacing: 14
 
             themes_header := View{
                 width: Fill height: Fit
                 flow: Flow.Right{wrap: true row_align: RowAlign.Center}
                 spacing: 14
+                wrap_spacing: 8
                 align: Align{y: 0.5}
                 themes_title := Label{
                     padding: 0
@@ -180,10 +181,10 @@ script_mod! {
                 }
             }
 
-            themes_gallery_section := mod.widgets.QuietSection{
+            themes_gallery_section := View{
                 width: Fill height: Fit
                 flow: Down spacing: 12
-                padding: Inset{left: 0 right: 0 top: 14 bottom: 4}
+                padding: Inset{left: 0 right: 0 top: 4 bottom: 4}
 
                 theme_cards_grid := View{
                     width: Fill height: Fit
@@ -213,16 +214,16 @@ script_mod! {
                 }
             }
 
-            themes_customizer_section := mod.widgets.QuietSection{
+            themes_customizer_section := View{
                 visible: false
                 width: Fill height: Fit
                 flow: Down spacing: 14
-                padding: Inset{left: 0 right: 0 top: 14 bottom: 16}
+                padding: Inset{left: 0 right: 0 top: 4 bottom: 16}
 
                 theme_preview_box := RoundedView{
                     width: Fill height: Fit
                     flow: Down spacing: 10
-                    padding: Inset{left: 18 right: 18 top: 14 bottom: 14}
+                    padding: Inset{left: 16 right: 16 top: 14 bottom: 14}
                     draw_bg.border_radius: 10.0
                     draw_bg.border_size: 1.0
                     draw_bg.color: theme.color_bg_container
@@ -237,6 +238,7 @@ script_mod! {
                         width: Fill height: Fit
                         flow: Flow.Right{wrap: true row_align: RowAlign.Bottom}
                         spacing: 5
+                        wrap_spacing: 6
                         theme_preview_text_a := Label{
                             padding: Inset{top: 2 bottom: 2}
                             text: "In the hush of"
@@ -321,7 +323,9 @@ script_mod! {
                     }
                     theme_preview_footer := View{
                         width: Fill height: Fit
-                        flow: Right spacing: 8
+                        flow: Flow.Right{wrap: true row_align: RowAlign.Center}
+                        spacing: 8
+                        wrap_spacing: 6
                         align: Align{y: 0.5}
                         theme_preview_accent_pill := RoundedView{
                             width: Fit height: Fit
@@ -347,12 +351,17 @@ script_mod! {
                     width: Fill height: Fit
                     flow: Flow.Right{wrap: true row_align: RowAlign.Center}
                     spacing: 10
+                    wrap_spacing: 6
                     align: Align{y: 0.5}
                     theme_target_label := Label{
                         padding: 0
                         text: "调整部位"
                     }
-                    theme_target_tabs := mod.widgets.QuietTabStrip{
+                    theme_target_tabs := View{
+                        width: Fill height: Fit
+                        flow: Flow.Right{wrap: true row_align: RowAlign.Center}
+                        spacing: 4
+                        wrap_spacing: 6
                         theme_target_surface := ThemeOptionTab{ text: "纸面底色" }
                         theme_target_text := ThemeOptionTab{ text: "正文墨色" }
                         theme_target_accent := ThemeOptionTab{ text: "强调主色" }
@@ -404,9 +413,10 @@ script_mod! {
                     width: Fill height: Fit
                     flow: Flow.Right{wrap: true row_align: RowAlign.Center}
                     spacing: 10
+                    wrap_spacing: 8
                     align: Align{y: 0.5}
                     theme_active_swatch := RoundedView{
-                        width: 28 height: 28
+                        width: 26 height: 26
                         draw_bg.border_radius: 6.0
                         draw_bg.border_size: 1.0
                         draw_bg.color: theme.color_bg_container
@@ -464,6 +474,7 @@ script_mod! {
                     width: Fill height: Fit
                     flow: Flow.Right{wrap: true row_align: RowAlign.Center}
                     spacing: 10
+                    wrap_spacing: 8
                     align: Align{y: 0.5}
                     theme_name_label := Label{ padding: 0 text: "主题名称" }
                     theme_name_input := TextInput{

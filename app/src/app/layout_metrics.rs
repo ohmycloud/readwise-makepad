@@ -962,6 +962,98 @@ mod reader_icon_tests {
     }
 }
 
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub(in crate::app) struct ThemesPageLayout {
+    pub(in crate::app) page_pad_x: f64,
+    pub(in crate::app) page_pad_top: f64,
+    pub(in crate::app) card_cols: usize,
+    pub(in crate::app) card_width: f64,
+    pub(in crate::app) card_gap: f64,
+    pub(in crate::app) swatch_cols: usize,
+    pub(in crate::app) swatch_width: f64,
+    pub(in crate::app) swatch_gap: f64,
+    pub(in crate::app) hex_input_width: f64,
+    pub(in crate::app) hex_row_spacing: f64,
+    pub(in crate::app) hex_btn_pad_x: f64,
+    pub(in crate::app) tab_pad_x: f64,
+    pub(in crate::app) tab_pad_y: f64,
+    pub(in crate::app) tab_font_size: f64,
+    pub(in crate::app) hide_duplicate_title: bool,
+}
+
+/// Computes responsive card, swatch, and control geometry for `PageThemes`
+/// across desktop, tablet, and narrow Android/iOS viewports.
+pub(in crate::app) fn themes_page_layout(usable_width: f64, compact: bool) -> ThemesPageLayout {
+    let page_pad_x = if !compact {
+        24.0
+    } else if usable_width < 360.0 {
+        12.0
+    } else if usable_width < 380.0 {
+        14.0
+    } else {
+        16.0
+    };
+    let page_pad_top = if compact { 10.0 } else { 24.0 };
+    let sidebar_width = if compact { 0.0 } else { 173.0 };
+    let content_width = ((usable_width - sidebar_width) - page_pad_x * 2.0).clamp(220.0, 860.0);
+
+    let (card_cols, card_gap): (usize, f64) = if content_width >= 760.0 {
+        (4, 14.0)
+    } else if content_width >= 540.0 {
+        (3, 12.0)
+    } else if content_width >= 312.0 {
+        (2, if content_width < 350.0 { 10.0 } else { 12.0 })
+    } else {
+        (1, 10.0)
+    };
+    let card_width =
+        ((content_width - card_gap * (card_cols.saturating_sub(1) as f64)) / card_cols as f64)
+            .floor()
+            .max(140.0);
+
+    // 24 Chinese traditional swatches divide evenly into 12x2, 8x3, or 6x4 rows.
+    let (swatch_cols, swatch_gap) = if content_width >= 720.0 {
+        (12, 7.0)
+    } else if content_width >= 480.0 {
+        (8, 7.0)
+    } else {
+        (6, 6.0)
+    };
+    let swatch_width = ((content_width - swatch_gap * (swatch_cols - 1) as f64)
+        / swatch_cols as f64)
+        .floor()
+        .max(42.0);
+
+    let (hex_input_width, hex_row_spacing, hex_btn_pad_x) = if compact {
+        (88.0, 6.0, 9.0)
+    } else {
+        (112.0, 10.0, 12.0)
+    };
+    let (tab_pad_x, tab_pad_y, tab_font_size) = if compact {
+        (if content_width < 340.0 { 7.0 } else { 8.5 }, 5.0, 11.5)
+    } else {
+        (10.0, 6.0, 12.0)
+    };
+
+    ThemesPageLayout {
+        page_pad_x,
+        page_pad_top,
+        card_cols,
+        card_width,
+        card_gap,
+        swatch_cols,
+        swatch_width,
+        swatch_gap,
+        hex_input_width,
+        hex_row_spacing,
+        hex_btn_pad_x,
+        tab_pad_x,
+        tab_pad_y,
+        tab_font_size,
+        hide_duplicate_title: compact,
+    }
+}
+
 #[cfg(test)]
 mod responsive_layout_tests {
     use super::*;
@@ -1762,5 +1854,43 @@ mod selection_popup_tests {
         assert!(!library_card_release_opens_reader(false, false, true));
         assert!(!library_card_release_opens_reader(false, true, false));
         assert!(library_card_release_opens_reader(false, true, true));
+    }
+
+    #[test]
+    fn themes_page_layout_fills_mobile_two_up_and_even_swatch_rows() {
+        for (usable_width, compact, expected_cards, expected_swatches) in [
+            (320.0, true, 1, 6),
+            (360.0, true, 2, 6),
+            (390.0, true, 2, 6),
+            (430.0, true, 2, 6),
+            (756.0, true, 3, 12),
+            (1100.0, false, 4, 12),
+        ] {
+            let layout = themes_page_layout(usable_width, compact);
+            assert_eq!(
+                layout.card_cols, expected_cards,
+                "width={usable_width} compact={compact}"
+            );
+            assert_eq!(
+                layout.swatch_cols, expected_swatches,
+                "width={usable_width} compact={compact}"
+            );
+            assert_eq!(24 % layout.swatch_cols, 0);
+            let sidebar = if compact { 0.0 } else { 173.0 };
+            let content = ((usable_width - sidebar) - layout.page_pad_x * 2.0).clamp(220.0, 860.0);
+            let total_cards = layout.card_width * layout.card_cols as f64
+                + layout.card_gap * (layout.card_cols - 1) as f64;
+            assert!(
+                total_cards <= content + 0.5,
+                "cards overflow width={usable_width}: {total_cards} > {content}"
+            );
+            let total_swatches = layout.swatch_width * layout.swatch_cols as f64
+                + layout.swatch_gap * (layout.swatch_cols - 1) as f64;
+            assert!(
+                total_swatches <= content + 0.5,
+                "swatches overflow width={usable_width}: {total_swatches} > {content}"
+            );
+            assert_eq!(layout.hide_duplicate_title, compact);
+        }
     }
 }

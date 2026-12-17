@@ -240,7 +240,131 @@ impl App {
             .set_text(cx, &name);
     }
 
+    pub(in crate::app) fn sync_themes_page_layout(&self, cx: &mut Cx) {
+        let size = if self.nav.responsive_window_size.x > 0.0 {
+            self.nav.responsive_window_size
+        } else {
+            cx.display_context.screen_size
+        };
+        if size.x <= 0.0 {
+            return;
+        }
+        let safe = self.nav.safe_area_insets;
+        let usable_width = (size.x - safe.left - safe.right).max(240.0);
+        let layout = themes_page_layout(usable_width, self.nav.compact_layout);
+
+        let page_padding = Inset {
+            left: safe.left + layout.page_pad_x,
+            right: safe.right + layout.page_pad_x,
+            top: layout.page_pad_top,
+            bottom: 24.0,
+        };
+        let mut themes_page = self.ui.widget(cx, ids!(page_themes));
+        script_apply_eval!(cx, themes_page, {padding: #(page_padding)});
+
+        // Mobile profile_back_bar already renders "主题"; hide duplicate heading so
+        // the 4 filter tabs get the full row width cleanly.
+        self.ui
+            .widget(cx, ids!(themes_title))
+            .set_visible(cx, !layout.hide_duplicate_title);
+
+        if let Some(mut grid) = self
+            .ui
+            .widget(cx, ids!(theme_cards_grid))
+            .borrow_mut::<View>()
+        {
+            grid.layout.spacing = layout.card_gap;
+            grid.layout.wrap_spacing = layout.card_gap;
+        }
+        for card_id in theme_card_ids() {
+            if let Some(mut card) = self.ui.widget(cx, &[card_id]).borrow_mut::<View>() {
+                card.walk.width = Size::Fixed(layout.card_width);
+            }
+        }
+
+        if let Some(mut palette_grid) = self
+            .ui
+            .widget(cx, ids!(theme_palette_grid))
+            .borrow_mut::<View>()
+        {
+            palette_grid.layout.spacing = layout.swatch_gap;
+            palette_grid.layout.wrap_spacing = 8.0;
+        }
+        for swatch_id in theme_swatch_ids() {
+            let mut chip = self.ui.widget(cx, &[swatch_id]);
+            script_apply_eval!(cx, chip, {width: #(layout.swatch_width)});
+        }
+
+        let tab_padding = Inset {
+            left: layout.tab_pad_x,
+            right: layout.tab_pad_x,
+            top: layout.tab_pad_y,
+            bottom: layout.tab_pad_y,
+        };
+        for tab_id in [
+            id!(theme_filter_all),
+            id!(theme_filter_builtin),
+            id!(theme_filter_fav),
+            id!(theme_filter_custom),
+            id!(theme_target_surface),
+            id!(theme_target_text),
+            id!(theme_target_accent),
+            id!(theme_target_gloss),
+            id!(theme_target_hl),
+            id!(theme_target_sel),
+        ] {
+            let mut tab = self.ui.widget(cx, &[tab_id]);
+            script_apply_eval!(cx, tab, {
+                padding: #(tab_padding)
+                draw_text +: { text_style +: { font_size: #(layout.tab_font_size) } }
+            });
+        }
+
+        if let Some(mut target_row) = self
+            .ui
+            .widget(cx, ids!(theme_target_row))
+            .borrow_mut::<View>()
+        {
+            target_row.layout.flow = if self.nav.compact_layout {
+                Flow::Down
+            } else {
+                Flow::right()
+            };
+            target_row.layout.spacing = if self.nav.compact_layout { 6.0 } else { 10.0 };
+            target_row.layout.align = if self.nav.compact_layout {
+                Align { x: 0.0, y: 0.0 }
+            } else {
+                Align { x: 0.0, y: 0.5 }
+            };
+        }
+
+        if let Some(mut hex_row) = self.ui.widget(cx, ids!(theme_hex_row)).borrow_mut::<View>() {
+            hex_row.layout.spacing = layout.hex_row_spacing;
+        }
+        let hex_label = if self.nav.compact_layout {
+            "Hex"
+        } else {
+            crate::i18n::text(app_language(), "theme_hex_label")
+        };
+        self.ui
+            .label(cx, ids!(theme_hex_label))
+            .set_text(cx, hex_label);
+        let mut hex_input = self.ui.widget(cx, ids!(theme_hex_input));
+        script_apply_eval!(cx, hex_input, {width: #(layout.hex_input_width)});
+        let hex_btn_pad = Inset {
+            left: layout.hex_btn_pad_x,
+            right: layout.hex_btn_pad_x,
+            top: 0.0,
+            bottom: 0.0,
+        };
+        for btn_id in [id!(theme_hex_apply), id!(theme_live_preview_btn)] {
+            let mut btn = self.ui.widget(cx, &[btn_id]);
+            script_apply_eval!(cx, btn, {padding: #(hex_btn_pad)});
+        }
+    }
+
     pub(in crate::app) fn refresh_themes_page(&mut self, cx: &mut Cx, sync_inputs: bool) {
+        self.sync_themes_page_layout(cx);
         let english = app_language() == AppLanguage::English;
         let scene = current_scene_palette();
         let active_id = ACTIVE_THEME
