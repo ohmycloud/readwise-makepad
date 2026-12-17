@@ -39,10 +39,15 @@ public class MakepadApp extends MakepadActivity {
     private TextToSpeech ttsEngine;
     private boolean ttsReady;
     private String pendingTtsText;
+    private String pendingTtsLocale;
 
     private static native void nativeOnLanTransferServiceStopped(String session);
 
     public void speakText(String text) {
+        speakTextWithLocale(text, "en-US");
+    }
+
+    public void speakTextWithLocale(String text, String localeTag) {
         if (text == null) {
             return;
         }
@@ -50,40 +55,57 @@ public class MakepadApp extends MakepadActivity {
         if (trimmed.isEmpty()) {
             return;
         }
+        String chosenLocale = (localeTag == null || localeTag.isEmpty()) ? "en-US" : localeTag;
         runOnUiThread(() -> {
             if (ttsEngine == null) {
                 pendingTtsText = trimmed;
+                pendingTtsLocale = chosenLocale;
                 ttsEngine = new TextToSpeech(getApplicationContext(), status -> {
                     if (status == TextToSpeech.SUCCESS) {
                         ttsReady = true;
                         String queued = pendingTtsText;
+                        String queuedLocale = pendingTtsLocale;
                         pendingTtsText = null;
+                        pendingTtsLocale = null;
                         if (queued != null && !queued.isEmpty()) {
-                            speakWithEngine(queued);
+                            speakWithEngine(queued, queuedLocale);
                         }
                     } else {
                         ttsReady = false;
                         pendingTtsText = null;
+                        pendingTtsLocale = null;
                     }
                 });
                 return;
             }
             if (!ttsReady) {
                 pendingTtsText = trimmed;
+                pendingTtsLocale = chosenLocale;
                 return;
             }
-            speakWithEngine(trimmed);
+            speakWithEngine(trimmed, chosenLocale);
         });
     }
 
-    private void speakWithEngine(String text) {
+    private void speakWithEngine(String text, String localeTag) {
         if (ttsEngine == null || !ttsReady) {
             return;
         }
-        Locale locale = containsCjk(text) ? Locale.SIMPLIFIED_CHINESE : Locale.US;
+        boolean isCjk = containsCjk(text);
+        Locale locale = isCjk
+                ? Locale.SIMPLIFIED_CHINESE
+                : ("en-GB".equalsIgnoreCase(localeTag) ? Locale.UK : Locale.US);
         int avail = ttsEngine.isLanguageAvailable(locale);
         if (avail >= TextToSpeech.LANG_AVAILABLE) {
             ttsEngine.setLanguage(locale);
+        } else if (!isCjk && ttsEngine.isLanguageAvailable(Locale.US) >= TextToSpeech.LANG_AVAILABLE) {
+            ttsEngine.setLanguage(Locale.US);
+        }
+        if (!isCjk) {
+            boolean singleWord = !text.contains(" ");
+            ttsEngine.setSpeechRate(singleWord ? 0.92f : 0.98f);
+        } else {
+            ttsEngine.setSpeechRate(1.0f);
         }
         ttsEngine.speak(text, TextToSpeech.QUEUE_FLUSH, null, "readwise-tts");
     }

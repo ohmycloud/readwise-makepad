@@ -60,6 +60,41 @@ impl App {
     /// Intercepts pointer/escape/back events belonging to active floating overlays.
     /// Returns `None` if the event was consumed, or `Some(card_captures_pointer)` to continue.
     fn handle_overlay_pointer_interception(&mut self, cx: &mut Cx, event: &Event) -> Option<bool> {
+        // The Zen paper vocabulary review stage owns keyboard & back input while open.
+        // Intercepting before `self.ui.handle_event` ensures Space/Enter/1-4 never
+        // trigger a previously focused button underneath (such as `vocab_start_review`).
+        if self.vocab.is_review_stage_open() {
+            if event.back_pressed() {
+                self.finish_vocab_review(cx, "");
+                return None;
+            }
+            match event {
+                Event::KeyDown(ke) if self.handle_vocab_review_key_down(cx, ke) => {
+                    return None;
+                }
+                Event::KeyUp(ke)
+                    if !ke.modifiers.logo
+                        && !ke.modifiers.control
+                        && !ke.modifiers.alt
+                        && matches!(
+                            ke.key_code,
+                            KeyCode::Space
+                                | KeyCode::ReturnKey
+                                | KeyCode::Escape
+                                | KeyCode::Key1
+                                | KeyCode::Key2
+                                | KeyCode::Key3
+                                | KeyCode::Key4
+                                | KeyCode::KeyP
+                                | KeyCode::KeyS
+                                | KeyCode::KeyE
+                        ) =>
+                {
+                    return None;
+                }
+                _ => {}
+            }
+        }
         // The word card owns pointer input while open. A press outside closes
         // it immediately; a press inside must not start selection underneath.
         let word_card_press = match event {

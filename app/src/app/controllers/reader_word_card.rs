@@ -143,9 +143,14 @@ impl App {
         self.ui
             .label(cx, ids!(card_context))
             .set_text(cx, &self.overlays.word_card_context);
+        let has_context = !self.overlays.word_card_context.is_empty();
         self.ui
             .widget(cx, ids!(card_context_group))
-            .set_visible(cx, !self.overlays.word_card_context.is_empty());
+            .set_visible(cx, has_context);
+        self.ui
+            .widget(cx, ids!(card_speak_context_btn))
+            .set_visible(cx, has_context);
+        self.sync_pronunciation_accent_labels(cx);
         self.ui
             .widget(cx, ids!(card_copy_btn))
             .set_visible(cx, !self.overlays.word_card_copied);
@@ -691,6 +696,20 @@ impl App {
                     );
                     controls.widget(cx, ids!(card_hint)).set_visible(cx, true);
                 }
+            }
+        }
+        if controls.button(cx, ids!(card_accent_btn)).clicked(actions) {
+            self.toggle_pronunciation_accent(cx);
+            if let Some((word, _, _)) = &self.overlays.card {
+                speak_text(word.clone());
+            }
+        }
+        if controls
+            .button(cx, ids!(card_speak_context_btn))
+            .clicked(actions)
+        {
+            if !self.overlays.word_card_context.trim().is_empty() {
+                speak_text(self.overlays.word_card_context.clone());
             }
         }
         if controls

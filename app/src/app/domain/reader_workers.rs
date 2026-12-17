@@ -595,16 +595,80 @@ pub(in crate::app) fn percent_encode_query(text: &str) -> String {
 pub(in crate::app) static ACTIVE_TTS_CHILD: LazyLock<Mutex<Option<std::process::Child>>> =
     LazyLock::new(|| Mutex::new(None));
 
+#[cfg(target_os = "macos")]
+static MACOS_INSTALLED_VOICES: OnceLock<std::collections::HashSet<String>> = OnceLock::new();
+
+#[cfg(target_os = "macos")]
+fn macos_installed_voices() -> &'static std::collections::HashSet<String> {
+    MACOS_INSTALLED_VOICES.get_or_init(|| {
+        let mut voices = std::collections::HashSet::new();
+        if let Ok(output) = std::process::Command::new("say").args(["-v", "?"]).output() {
+            let stdout = String::from_utf8_lossy(&output.stdout);
+            for line in stdout.lines() {
+                if let Some(name) = line.split_whitespace().next() {
+                    voices.insert(name.to_string());
+                }
+            }
+        }
+        voices
+    })
+}
+
+#[cfg(target_os = "macos")]
+fn pick_macos_voice(text: &str, accent: PronunciationAccent) -> Option<&'static str> {
+    let installed = macos_installed_voices();
+    let candidates: &[&str] = if text_contains_cjk(text) {
+        &["Tingting", "Meijia", "Sinji"]
+    } else {
+        match accent {
+            PronunciationAccent::Us => {
+                &["Samantha", "Ava", "Allison", "Alex", "Nicky", "Aaron", "Victoria", "Fred"]
+            }
+            PronunciationAccent::Uk => {
+                &["Daniel", "Serena", "Kate", "Martha", "Arthur", "Oliver", "Karen"]
+            }
+        }
+    };
+    candidates
+        .iter()
+        .copied()
+        .find(|voice| installed.contains(*voice))
+}
+
+#[cfg(any(target_os = "macos", target_os = "windows", target_os = "linux"))]
+fn text_contains_cjk(text: &str) -> bool {
+    text.chars().any(|ch| {
+        matches!(
+            ch as u32,
+            0x3400..=0x4DBF | 0x4E00..=0x9FFF | 0xF900..=0xFAFF | 0x20000..=0x2A6DF
+        )
+    })
+}
+
+fn sanitize_tts_text(text: &str) -> String {
+    text.replace(['【', '】'], "").trim().to_string()
+}
+
 pub(in crate::app) fn speak_text(text: String) {
+    let accent = *PRONUNCIATION_ACCENT.read().unwrap();
+    speak_text_with_accent(text, accent);
+}
+
+pub(in crate::app) fn speak_text_with_accent(text: String, accent: PronunciationAccent) {
+    let cleaned = sanitize_tts_text(&text);
+    if cleaned.is_empty() {
+        return;
+    }
     #[cfg(target_os = "ios")]
     {
-        crate::ios_tts::speak_text(text);
+        crate::ios_tts::speak_text_with_locale(cleaned, accent.as_str());
         return;
     }
     #[cfg(target_os = "android")]
     {
+        let locale = accent.as_str();
         std::thread::spawn(move || {
-            crate::android_tts::speak_text(&text);
+            crate::android_tts::speak_text_with_locale(&cleaned, locale);
         });
         return;
     }
@@ -616,20 +680,59 @@ pub(in crate::app) fn speak_text(text: String) {
                 let _ = prev.wait();
             }
         }
+        let is_cjk = text_contains_cjk(&cleaned);
+        let single_word = !cleaned.contains(char::is_whitespace);
         #[cfg(target_os = "macos")]
-        let spawned = std::process::Command::new("say").arg(&text).spawn();
+        let spawned = {
+            let mut cmd = std::process::Command::new("say");
+            if let Some(voice) = pick_macos_voice(&cleaned, accent) {
+                cmd.args(["-v", voice]);
+            }
+            if !is_cjk {
+                cmd.args(["-r", if single_word { "165" } else { "178" }]);
+            }
+            cmd.arg("--").arg(&cleaned).spawn()
+        };
         #[cfg(target_os = "windows")]
-        let spawned = std::process::Command::new("PowerShell")
-            .args([
-                "-NoProfile",
-                "-Command",
-                "Add-Type -AssemblyName System.Speech; $s=New-Object System.Speech.Synthesis.SpeechSynthesizer; $s.Speak($args[0])",
-                "--",
-                &text,
-            ])
-            .spawn();
+        let spawned = {
+            let locale = if is_cjk { "zh-CN" } else { accent.as_str() };
+            let rate = if !is_cjk && single_word { "-1" } else { "0" };
+            std::process::Command::new("PowerShell")
+                .args([
+                    "-NoProfile",
+                    "-Command",
+                    "Add-Type -AssemblyName System.Speech; $s=New-Object System.Speech.Synthesis.SpeechSynthesizer; try { $s.SelectVoiceByHints([System.Speech.Synthesis.VoiceGender]::NotSet, [System.Speech.Synthesis.VoiceAge]::NotSet, 0, [System.Globalization.CultureInfo]::new($args[1])) } catch {}; $s.Rate=[int]$args[2]; $s.Speak($args[0])",
+                    "--",
+                    &cleaned,
+                    locale,
+                    rate,
+                ])
+                .spawn()
+        };
         #[cfg(target_os = "linux")]
-        let spawned = std::process::Command::new("spd-say").arg(&text).spawn();
+        let spawned = {
+            let spd_lang = if is_cjk { "zh" } else { accent.as_str() };
+            let espeak_voice = if is_cjk {
+                "zh"
+            } else if accent == PronunciationAccent::Uk {
+                "en-gb"
+            } else {
+                "en-us"
+            };
+            std::process::Command::new("spd-say")
+                .args(["-l", spd_lang, "--", &cleaned])
+                .spawn()
+                .or_else(|_| {
+                    std::process::Command::new("espeak-ng")
+                        .args(["-v", espeak_voice, "--", &cleaned])
+                        .spawn()
+                })
+                .or_else(|_| {
+                    std::process::Command::new("espeak")
+                        .args(["-v", espeak_voice, "--", &cleaned])
+                        .spawn()
+                })
+        };
         match spawned {
             Ok(child) => {
                 if let Ok(mut guard) = ACTIVE_TTS_CHILD.lock() {
@@ -647,7 +750,7 @@ pub(in crate::app) fn speak_text(text: String) {
         target_os = "android"
     )))]
     {
-        let _ = &text;
+        let _ = (&cleaned, accent);
         ::log::info!("当前平台暂不支持系统发音");
     }
 }

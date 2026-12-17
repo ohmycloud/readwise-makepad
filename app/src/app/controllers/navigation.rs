@@ -11,6 +11,7 @@ impl App {
 
     pub(in crate::app) fn format_vocab_summary(
         total: usize,
+        due: usize,
         learning: usize,
         mastered: usize,
         known_count: usize,
@@ -19,11 +20,11 @@ impl App {
     ) -> String {
         if english {
             format!(
-                "{total} words · Learning {learning} · Mastered {mastered} · Known {known_count} · Showing {visible_count}"
+                "{total} words · Due {due} · Learning {learning} · Mastered {mastered} · Known {known_count} · Showing {visible_count}"
             )
         } else {
             format!(
-                "共 {total} 词 · 学习中 {learning} · 已掌握 {mastered} · 已认识 {known_count} · 当前显示 {visible_count}"
+                "共 {total} 词 · 待复习 {due} · 学习中 {learning} · 已掌握 {mastered} · 已认识 {known_count} · 当前显示 {visible_count}"
             )
         }
     }
@@ -41,7 +42,14 @@ impl App {
         if let Some((vocab_count, known_count)) = counts {
             self.hide_db_status(cx);
             if !self.vocab.entries.is_empty() || vocab_count == 0 {
+                let now_ms = readwise_core::vocab::fsrs::now_epoch_ms();
                 let total = self.vocab.entries.len();
+                let due = self
+                    .vocab
+                    .entries
+                    .iter()
+                    .filter(|entry| readwise_core::vocab::fsrs::is_due(entry, now_ms))
+                    .count();
                 let learning = self
                     .vocab
                     .entries
@@ -52,6 +60,7 @@ impl App {
                 let visible_count = VOCAB_VISIBLE.read().unwrap().entries.len();
                 let summary = Self::format_vocab_summary(
                     total,
+                    due,
                     learning,
                     mastered,
                     known_count,
@@ -744,6 +753,7 @@ impl App {
         let mut statistics_page = self.ui.widget(cx, ids!(page_statistics));
         script_apply_eval!(cx, statistics_page, {padding: #(scroll_padding)});
         self.sync_themes_page_layout(cx);
+        self.sync_vocab_review_stage_layout(cx);
         let vocab_padding = if compact {
             Inset {
                 left: safe_area_insets.left + 16.0,

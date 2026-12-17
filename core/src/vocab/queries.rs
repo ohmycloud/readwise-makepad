@@ -1,3 +1,4 @@
+use super::fsrs::{self, FsrsCard, FsrsRating};
 use super::models::*;
 use sqlx::{Row, SqlitePool};
 
@@ -186,30 +187,45 @@ pub async fn vocab_book_add(pool: &SqlitePool, entry: &VocabBookAddInput) -> Res
     Ok(result.rows_affected() > 0)
 }
 
+fn row_to_vocab_entry(row: &sqlx::sqlite::SqliteRow) -> VocabBookEntry {
+    VocabBookEntry {
+        lemma: row.get("lemma"),
+        word: row.get("word"),
+        gloss: row.get("gloss"),
+        level: row.get("level"),
+        context_sentence: row.get("context_sentence"),
+        book_id: row.get("book_id"),
+        book_title: row.try_get("book_title").ok().flatten(),
+        status: row.get("status"),
+        review_count: row.get("review_count"),
+        fsrs_state: row.try_get("fsrs_state").unwrap_or(0),
+        fsrs_stability: row.try_get("fsrs_stability").unwrap_or(0.0),
+        fsrs_difficulty: row.try_get("fsrs_difficulty").unwrap_or(0.0),
+        fsrs_due_at: row.try_get("fsrs_due_at").unwrap_or(0),
+        fsrs_last_review_at: row.try_get("fsrs_last_review_at").ok().flatten(),
+        fsrs_lapses: row.try_get("fsrs_lapses").unwrap_or(0),
+        created_at: row.get("created_at"),
+        updated_at: row.get("updated_at"),
+    }
+}
+
 pub async fn vocab_book_list(pool: &SqlitePool) -> Result<Vec<VocabBookEntry>, String> {
     let rows = sqlx::query(
-        "SELECT lemma, word, gloss, level, context_sentence, book_id, status, review_count, created_at, updated_at
-         FROM vocab_book ORDER BY created_at DESC",
+        "SELECT v.lemma, v.word, v.gloss, v.level, v.context_sentence, v.book_id,
+                b.title AS book_title,
+                v.status, v.review_count,
+                v.fsrs_state, v.fsrs_stability, v.fsrs_difficulty,
+                v.fsrs_due_at, v.fsrs_last_review_at, v.fsrs_lapses,
+                v.created_at, v.updated_at
+         FROM vocab_book v
+         LEFT JOIN books b ON b.id = v.book_id
+         ORDER BY v.created_at DESC",
     )
     .fetch_all(pool)
     .await
     .map_err(|e| format!("获取生词本失败: {}", e))?;
 
-    Ok(rows
-        .iter()
-        .map(|row| VocabBookEntry {
-            lemma: row.get("lemma"),
-            word: row.get("word"),
-            gloss: row.get("gloss"),
-            level: row.get("level"),
-            context_sentence: row.get("context_sentence"),
-            book_id: row.get("book_id"),
-            status: row.get("status"),
-            review_count: row.get("review_count"),
-            created_at: row.get("created_at"),
-            updated_at: row.get("updated_at"),
-        })
-        .collect())
+    Ok(rows.iter().map(row_to_vocab_entry).collect())
 }
 
 pub async fn vocab_book_remove(pool: &SqlitePool, lemma: &str) -> Result<(), String> {
@@ -239,13 +255,24 @@ pub async fn vocab_book_set_status(
 ) -> Result<(), String> {
     validate_vocab_status(status)?;
     let now = chrono::Utc::now().timestamp_millis();
-    let result = sqlx::query("UPDATE vocab_book SET status = ?, updated_at = ? WHERE lemma = ?")
+    let result = if status == "learning" {
+        sqlx::query(
+            "UPDATE vocab_book SET status = ?, fsrs_due_at = 0, updated_at = ? WHERE lemma = ?",
+        )
         .bind(status)
         .bind(now)
         .bind(lemma)
         .execute(pool)
         .await
-        .map_err(|e| format!("更新生词状态失败: {}", e))?;
+    } else {
+        sqlx::query("UPDATE vocab_book SET status = ?, updated_at = ? WHERE lemma = ?")
+            .bind(status)
+            .bind(now)
+            .bind(lemma)
+            .execute(pool)
+            .await
+    }
+    .map_err(|e| format!("更新生词状态失败: {}", e))?;
     if result.rows_affected() == 0 {
         return Err("生词不存在，可能已被移除".to_string());
     }
@@ -266,6 +293,86 @@ pub async fn vocab_book_review(pool: &SqlitePool, lemma: &str) -> Result<(), Str
         return Err("生词不存在，可能已被移除".to_string());
     }
     Ok(())
+}
+
+/// 原子执行一次 FSRS-5 复习评分并持久化下次复习计划与掌握状态。
+pub async fn vocab_book_review_fsrs(
+    pool: &SqlitePool,
+    lemma: &str,
+    rating: FsrsRating,
+    now_ms: i64,
+) -> Result<FsrsReviewOutcome, String> {
+    let row = sqlx::query(
+        "SELECT v.lemma, v.word, v.gloss, v.level, v.context_sentence, v.book_id,
+                b.title AS book_title,
+                v.status, v.review_count,
+                v.fsrs_state, v.fsrs_stability, v.fsrs_difficulty,
+                v.fsrs_due_at, v.fsrs_last_review_at, v.fsrs_lapses,
+                v.created_at, v.updated_at
+         FROM vocab_book v
+         LEFT JOIN books b ON b.id = v.book_id
+         WHERE v.lemma = ?",
+    )
+    .bind(lemma)
+    .fetch_optional(pool)
+    .await
+    .map_err(|e| format!("读取待复习生词失败: {}", e))?
+    .ok_or_else(|| "生词不存在，可能已被移除".to_string())?;
+
+    let mut entry = row_to_vocab_entry(&row);
+    let card = FsrsCard::from_entry(&entry);
+    let outcome = fsrs::schedule(&card, &entry.status, rating, now_ms);
+    let next_status = if outcome.graduated_to_mastered {
+        "mastered"
+    } else if outcome.demoted_to_learning {
+        "learning"
+    } else {
+        entry.status.as_str()
+    };
+
+    sqlx::query(
+        "UPDATE vocab_book
+         SET status = ?,
+             review_count = ?,
+             fsrs_state = ?,
+             fsrs_stability = ?,
+             fsrs_difficulty = ?,
+             fsrs_due_at = ?,
+             fsrs_last_review_at = ?,
+             fsrs_lapses = ?,
+             updated_at = ?
+         WHERE lemma = ?",
+    )
+    .bind(next_status)
+    .bind(outcome.card.reps)
+    .bind(outcome.card.state.as_i64())
+    .bind(outcome.card.stability)
+    .bind(outcome.card.difficulty)
+    .bind(outcome.card.due_at)
+    .bind(outcome.card.last_review_at)
+    .bind(outcome.card.lapses)
+    .bind(now_ms)
+    .bind(lemma)
+    .execute(pool)
+    .await
+    .map_err(|e| format!("保存 FSRS 复习结果失败: {}", e))?;
+
+    entry.status = next_status.to_string();
+    entry.review_count = outcome.card.reps;
+    entry.fsrs_state = outcome.card.state.as_i64();
+    entry.fsrs_stability = outcome.card.stability;
+    entry.fsrs_difficulty = outcome.card.difficulty;
+    entry.fsrs_due_at = outcome.card.due_at;
+    entry.fsrs_last_review_at = outcome.card.last_review_at;
+    entry.fsrs_lapses = outcome.card.lapses;
+    entry.updated_at = now_ms;
+
+    Ok(FsrsReviewOutcome {
+        entry,
+        interval_ms: outcome.interval_ms,
+        graduated_to_mastered: outcome.graduated_to_mastered,
+        demoted_to_learning: outcome.demoted_to_learning,
+    })
 }
 
 /// 原子记录一次复习结果，同时更新学习状态。
@@ -307,11 +414,23 @@ mod tests {
             .unwrap();
         runtime
             .block_on(
+                sqlx::query("CREATE TABLE books (id TEXT PRIMARY KEY NOT NULL, title TEXT NOT NULL)")
+                    .execute(&pool),
+            )
+            .unwrap();
+        runtime
+            .block_on(
                 sqlx::query(
                     "CREATE TABLE vocab_book (\
                         lemma TEXT PRIMARY KEY NOT NULL, word TEXT NOT NULL, gloss TEXT, \
                         level INTEGER, context_sentence TEXT, book_id TEXT, \
                         status TEXT NOT NULL DEFAULT 'learning', review_count INTEGER NOT NULL DEFAULT 0, \
+                        fsrs_state INTEGER NOT NULL DEFAULT 0, \
+                        fsrs_stability REAL NOT NULL DEFAULT 0.0, \
+                        fsrs_difficulty REAL NOT NULL DEFAULT 0.0, \
+                        fsrs_due_at INTEGER NOT NULL DEFAULT 0, \
+                        fsrs_last_review_at INTEGER, \
+                        fsrs_lapses INTEGER NOT NULL DEFAULT 0, \
                         created_at INTEGER NOT NULL, updated_at INTEGER NOT NULL\
                     )",
                 )

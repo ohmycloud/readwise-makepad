@@ -24,8 +24,8 @@ struct DefaultSkill {
     is_active: bool,
 }
 
-/// 1 = 老 Tauri 版基线；2 = app_settings + book_notes 高亮位置；3 = C3 词库；4 = 自定义主题与收藏表；5 = 自定义主题注音底色与词字色列。
-const CURRENT_SCHEMA_VERSION: i64 = 5;
+/// 1 = 老 Tauri 版基线；2 = app_settings + book_notes 高亮位置；3 = C3 词库；4 = 自定义主题与收藏表；5 = 自定义主题注音底色与词字色列；6 = 生词本 FSRS-5 复习调度列。
+const CURRENT_SCHEMA_VERSION: i64 = 6;
 
 const REQUIRED_SCHEMA: &[(&str, &[&str])] = &[
     (
@@ -158,6 +158,12 @@ const REQUIRED_SCHEMA: &[(&str, &[&str])] = &[
             "book_id",
             "status",
             "review_count",
+            "fsrs_state",
+            "fsrs_stability",
+            "fsrs_difficulty",
+            "fsrs_due_at",
+            "fsrs_last_review_at",
+            "fsrs_lapses",
             "created_at",
             "updated_at",
         ],
@@ -1151,6 +1157,82 @@ impl Db {
         })
     }
 
+    pub fn vocab_book_review_fsrs(
+        &self,
+        lemma: &str,
+        rating: vocab::fsrs::FsrsRating,
+        now_ms: i64,
+    ) -> Result<FsrsReviewOutcome, String> {
+        self.reader_changed({
+            self.rt.block_on(vocab::vocab_book_review_fsrs(
+                &self.pool, lemma, rating, now_ms,
+            ))
+        })
+    }
+
+    pub fn get_pronunciation_accent(&self) -> Result<crate::settings::PronunciationAccent, String> {
+        self.rt.block_on(async {
+            let value: Option<String> =
+                sqlx::query_scalar("SELECT value FROM app_settings WHERE key = 'vocab.pronunciation_accent'")
+                    .fetch_optional(&self.pool)
+                    .await
+                    .map_err(|e| format!("读取发音口音设置失败: {e}"))?;
+            Ok(value
+                .as_deref()
+                .map(crate::settings::PronunciationAccent::from_str)
+                .unwrap_or_default())
+        })
+    }
+
+    pub fn set_pronunciation_accent(
+        &self,
+        accent: crate::settings::PronunciationAccent,
+    ) -> Result<(), String> {
+        self.rt.block_on(async {
+            let now = chrono::Utc::now().timestamp_millis();
+            sqlx::query(
+                "INSERT INTO app_settings (key, value, updated_at) VALUES ('vocab.pronunciation_accent', ?, ?)
+                 ON CONFLICT(key) DO UPDATE SET value = excluded.value, updated_at = excluded.updated_at",
+            )
+            .bind(accent.as_str())
+            .bind(now)
+            .execute(&self.pool)
+            .await
+            .map_err(|e| format!("保存发音口音设置失败: {e}"))?;
+            Ok(())
+        })
+    }
+
+    pub fn get_vocab_auto_speak(&self) -> Result<bool, String> {
+        self.rt.block_on(async {
+            let value: Option<String> =
+                sqlx::query_scalar("SELECT value FROM app_settings WHERE key = 'vocab.auto_speak'")
+                    .fetch_optional(&self.pool)
+                    .await
+                    .map_err(|e| format!("读取复习自动发音设置失败: {e}"))?;
+            Ok(match value.as_deref() {
+                Some("0") | Some("false") => false,
+                _ => true,
+            })
+        })
+    }
+
+    pub fn set_vocab_auto_speak(&self, enabled: bool) -> Result<(), String> {
+        self.rt.block_on(async {
+            let now = chrono::Utc::now().timestamp_millis();
+            sqlx::query(
+                "INSERT INTO app_settings (key, value, updated_at) VALUES ('vocab.auto_speak', ?, ?)
+                 ON CONFLICT(key) DO UPDATE SET value = excluded.value, updated_at = excluded.updated_at",
+            )
+            .bind(if enabled { "1" } else { "0" })
+            .bind(now)
+            .execute(&self.pool)
+            .await
+            .map_err(|e| format!("保存复习自动发音设置失败: {e}"))?;
+            Ok(())
+        })
+    }
+
     /// 注音上下文：常规词库与 C3 导入词库分开；已认识词在两种模式下均排除。
     pub fn gloss_context(
         &self,
@@ -1384,6 +1466,46 @@ async fn migrate_schema(pool: &SqlitePool) -> Result<(), String> {
         "TEXT NOT NULL DEFAULT ''",
     )
     .await?;
+    ensure_column(
+        pool,
+        "vocab_book",
+        "fsrs_state",
+        "INTEGER NOT NULL DEFAULT 0",
+    )
+    .await?;
+    ensure_column(
+        pool,
+        "vocab_book",
+        "fsrs_stability",
+        "REAL NOT NULL DEFAULT 0.0",
+    )
+    .await?;
+    ensure_column(
+        pool,
+        "vocab_book",
+        "fsrs_difficulty",
+        "REAL NOT NULL DEFAULT 0.0",
+    )
+    .await?;
+    ensure_column(
+        pool,
+        "vocab_book",
+        "fsrs_due_at",
+        "INTEGER NOT NULL DEFAULT 0",
+    )
+    .await?;
+    ensure_column(pool, "vocab_book", "fsrs_last_review_at", "INTEGER").await?;
+    ensure_column(
+        pool,
+        "vocab_book",
+        "fsrs_lapses",
+        "INTEGER NOT NULL DEFAULT 0",
+    )
+    .await?;
+    sqlx::query("CREATE INDEX IF NOT EXISTS idx_vocab_book_due ON vocab_book(status, fsrs_due_at)")
+        .execute(pool)
+        .await
+        .map_err(|e| format!("创建生词本复习索引失败: {e}"))?;
 
     sqlx::query(&format!("PRAGMA user_version = {CURRENT_SCHEMA_VERSION}"))
         .execute(pool)
@@ -1920,5 +2042,95 @@ mod migration_tests {
         };
         let updated = db.set_theme_favorite("taoyao", false).unwrap();
         assert!(!updated.iter().find(|t| t.id == "taoyao").unwrap().favorite);
+    }
+
+    #[test]
+    fn fsrs_vocab_review_and_pronunciation_settings_round_trip_in_sqlite() {
+        let (rt, pool) = runtime_and_pool();
+        rt.block_on(initialize_schema(&pool)).unwrap();
+        // Simulate a v5 database whose vocab_book lacks the v6 FSRS columns.
+        rt.block_on(async {
+            sqlx::query("DROP TABLE vocab_book")
+                .execute(&pool)
+                .await
+                .unwrap();
+            sqlx::query(
+                "CREATE TABLE vocab_book (
+                    lemma TEXT PRIMARY KEY NOT NULL,
+                    word TEXT NOT NULL,
+                    gloss TEXT,
+                    level INTEGER,
+                    context_sentence TEXT,
+                    book_id TEXT,
+                    status TEXT NOT NULL DEFAULT 'learning',
+                    review_count INTEGER NOT NULL DEFAULT 0,
+                    created_at INTEGER NOT NULL,
+                    updated_at INTEGER NOT NULL
+                )",
+            )
+            .execute(&pool)
+            .await
+            .unwrap();
+            sqlx::query(
+                "INSERT INTO vocab_book (lemma, word, gloss, level, context_sentence, book_id, status, review_count, created_at, updated_at)
+                 VALUES ('solitude', 'solitude', '独处', 3, 'In the hush of serene solitude.', NULL, 'learning', 0, 1000, 1000)",
+            )
+            .execute(&pool)
+            .await
+            .unwrap();
+            sqlx::query("PRAGMA user_version = 5")
+                .execute(&pool)
+                .await
+                .unwrap();
+        });
+
+        rt.block_on(initialize_schema(&pool)).unwrap();
+        assert_eq!(
+            rt.block_on(schema_version(&pool)).unwrap(),
+            CURRENT_SCHEMA_VERSION
+        );
+        let db = Db {
+            reader_epoch: Default::default(),
+            rt,
+            pool,
+            data_dir: std::path::PathBuf::new(),
+        };
+
+        let listed = db.vocab_book_list().unwrap();
+        assert_eq!(listed.len(), 1);
+        assert_eq!(listed[0].lemma, "solitude");
+        assert_eq!(listed[0].fsrs_state, 0);
+        assert_eq!(listed[0].fsrs_due_at, 0);
+
+        let mut now = 1_700_000_000_000i64;
+        let mut graduated = false;
+        for _ in 0..5 {
+            let outcome = db
+                .vocab_book_review_fsrs("solitude", crate::vocab::fsrs::FsrsRating::Good, now)
+                .unwrap();
+            assert!(outcome.entry.fsrs_stability > 0.0);
+            assert!(outcome.entry.fsrs_due_at > now);
+            now = outcome.entry.fsrs_due_at;
+            if outcome.graduated_to_mastered {
+                graduated = true;
+                assert_eq!(outcome.entry.status, "mastered");
+                break;
+            }
+        }
+        assert!(graduated, "repeated Good reviews must graduate to mastered");
+
+        assert_eq!(
+            db.get_pronunciation_accent().unwrap(),
+            crate::settings::PronunciationAccent::Us
+        );
+        db.set_pronunciation_accent(crate::settings::PronunciationAccent::Uk)
+            .unwrap();
+        assert_eq!(
+            db.get_pronunciation_accent().unwrap(),
+            crate::settings::PronunciationAccent::Uk
+        );
+        assert!(db.get_vocab_auto_speak().unwrap());
+        db.set_vocab_auto_speak(false).unwrap();
+        assert!(!db.get_vocab_auto_speak().unwrap());
     }
 }

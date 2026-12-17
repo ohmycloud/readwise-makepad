@@ -1,5 +1,6 @@
 pub mod annotate;
 pub mod dictionary;
+pub mod fsrs;
 pub mod lemma;
 pub mod models;
 mod queries;

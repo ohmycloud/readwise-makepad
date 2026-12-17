@@ -55,6 +55,7 @@ impl ReaderControls<'_> {
 
         for id in [
             id!(main_column),
+            id!(vocab_review_stage),
             id!(page_reader),
             id!(reader_body),
             id!(reader_surface),
@@ -81,12 +82,28 @@ impl ReaderControls<'_> {
         // remain after navigation or a background change.
         for id in [
             id!(vocab_review_panel),
+            id!(vocab_review_answer_box),
             id!(profile_tools),
             id!(reading_continue_card),
             id!(skills_left),
             id!(skill_editor),
         ] {
             apply_reader_card_palette(cx, self.ui.widget(cx, &[id]), palette);
+        }
+        apply_reader_surface_palette(
+            cx,
+            self.ui.widget(cx, ids!(vocab_review_context_box)),
+            palette.surface,
+            palette.border,
+        );
+        for id in [id!(vocab_review_scroll), id!(vocab_review_gloss_scroll)] {
+            crate::reader_paint::apply_scroll_view_bar_palette(
+                cx,
+                self.ui.widget(cx, &[id]),
+                palette.border,
+                palette.muted,
+                palette.text,
+            );
         }
         for id in [
             id!(stat_today_card),
@@ -131,11 +148,17 @@ impl ReaderControls<'_> {
             ..palette
         };
         for id in [
+            id!(vocab_accent_toggle),
+            id!(vocab_review_accent_toggle),
+            id!(vocab_review_auto_speak),
             id!(vocab_review_close),
             id!(vocab_review_speak),
-            id!(vocab_review_reveal),
+            id!(vocab_review_open_book),
+            id!(vocab_review_speak_sentence),
             id!(vocab_review_again),
-            id!(vocab_review_known),
+            id!(vocab_review_hard),
+            id!(vocab_review_easy),
+            id!(vocab_review_done_back),
             id!(skill_new),
             id!(skill_active_edit),
             id!(skill_cancel),
@@ -151,9 +174,18 @@ impl ReaderControls<'_> {
             apply_reader_button_palette(cx, self.ui.widget(cx, &[id]), page_button_palette);
         }
         for id in [
+            id!(vocab_review_speak),
+            id!(vocab_review_speak_sentence),
+        ] {
+            apply_reader_icon_palette(cx, self.ui.widget(cx, &[id]), palette.muted);
+        }
+        for id in [
             id!(import_epub_btn),
             id!(reading_continue),
             id!(vocab_start_review),
+            id!(vocab_review_reveal),
+            id!(vocab_review_good),
+            id!(vocab_review_next_group),
             id!(skill_save),
             id!(chat_send),
             id!(ai_save),
@@ -167,6 +199,7 @@ impl ReaderControls<'_> {
         apply_destructive_button_palette(cx, self.ui.widget(cx, ids!(library_delete_confirm)));
         for id in [
             id!(vocab_filter_all),
+            id!(vocab_filter_due),
             id!(vocab_filter_learning),
             id!(vocab_filter_mastered),
             id!(language_chinese),
@@ -263,6 +296,10 @@ impl ReaderControls<'_> {
             id!(theme_rgb_g_val),
             id!(theme_rgb_b_val),
             id!(settings_active_theme_name),
+            id!(vocab_review_word),
+            id!(vocab_review_context),
+            id!(vocab_review_gloss),
+            id!(vocab_review_done_title),
         ] {
             apply_reader_label_palette(cx, self.ui.widget(cx, &[id]), palette.text);
         }
@@ -272,6 +309,11 @@ impl ReaderControls<'_> {
             id!(reading_continue_hint),
             id!(profile_status),
             id!(theme_editor_status),
+            id!(vocab_review_progress),
+            id!(vocab_review_phonetic),
+            id!(vocab_review_book_source),
+            id!(vocab_review_done_summary),
+            id!(vocab_review_shortcut_hint),
         ] {
             apply_reader_label_palette(cx, self.ui.widget(cx, &[id]), palette.muted);
         }
@@ -503,9 +545,17 @@ impl ReaderControls<'_> {
                 palette.border,
             );
         }
-        for id in [id!(card_speak_btn), id!(close_card_btn)] {
+        for id in [
+            id!(card_speak_btn),
+            id!(card_accent_btn),
+            id!(card_speak_context_btn),
+            id!(close_card_btn),
+        ] {
             apply_flat_entry_background(cx, self.ui.widget(cx, &[id]), palette);
             apply_reader_icon_palette(cx, self.ui.widget(cx, &[id]), palette.muted);
+        }
+        for id in [id!(card_accent_btn), id!(card_speak_context_btn)] {
+            apply_reader_button_palette(cx, self.ui.widget(cx, &[id]), page_button_palette);
         }
         for id in [
             id!(add_vocab_btn),

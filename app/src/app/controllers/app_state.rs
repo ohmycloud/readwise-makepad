@@ -115,7 +115,7 @@ pub(in crate::app) struct CustomiseState {
     pub(in crate::app) pending_preview_after_draw: bool,
 }
 
-/// Vocabulary book filter, search query, and flashcard review queue.
+/// Vocabulary book filter, search query, and FSRS flashcard review queue.
 #[derive(Default)]
 pub(in crate::app) struct VocabState {
     pub(in crate::app) entries: Vec<VocabEntry>,
@@ -123,7 +123,18 @@ pub(in crate::app) struct VocabState {
     pub(in crate::app) search: String,
     pub(in crate::app) review_queue: Vec<String>,
     pub(in crate::app) review_index: usize,
+    pub(in crate::app) review_round_size: usize,
+    pub(in crate::app) review_round_completed: usize,
+    pub(in crate::app) review_round_mastered: usize,
+    pub(in crate::app) review_round_done: bool,
+    pub(in crate::app) review_revealed: bool,
     pub(in crate::app) review_pending: bool,
+}
+
+impl VocabState {
+    pub(in crate::app) fn is_review_stage_open(&self) -> bool {
+        !self.review_queue.is_empty() || self.review_round_done
+    }
 }
 
 /// Remote AI chat streaming, local AI server session, and custom skill editing state.

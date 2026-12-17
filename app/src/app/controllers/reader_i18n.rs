@@ -231,6 +231,7 @@ impl ReaderControls<'_> {
         set_text!(card_copy_btn, "copy_word");
         set_text!(card_copied_btn, "copy_word");
         set_text!(card_context_title, "book_context");
+        set_text!(card_speak_context_btn, "speak_sentence");
         self.sync_reader_mode_controls(cx, *READER_BACKGROUND.read().unwrap());
         set_text!(reader_quick_pen_label, "reader_pen");
         set_text!(reader_preview_heading, "reader_preview");
@@ -261,13 +262,22 @@ impl ReaderControls<'_> {
         set_text!(vocab_title, "vocabulary");
         set_text!(vocab_start_review, "start_review");
         set_text!(vocab_filter_all, "all");
+        set_text!(vocab_filter_due, "due_for_review");
         set_text!(vocab_filter_learning, "learning");
         set_text!(vocab_filter_mastered, "mastered");
-        set_text!(vocab_review_close, "end_review");
+        set_text!(vocab_review_close, "back_to_vocab_arrow");
+        set_text!(vocab_review_done_back, "back_to_vocab");
+        set_text!(vocab_review_shortcut_hint, "review_shortcut_hint");
         set_text!(vocab_review_speak, "speak");
+        set_text!(vocab_review_speak_sentence, "speak_sentence");
+        set_text!(vocab_review_open_book, "open_source_book");
         set_text!(vocab_review_reveal, "show_definition");
-        set_text!(vocab_review_again, "keep_learning");
-        set_text!(vocab_review_known, "known");
+        set_text!(vocab_review_again, "fsrs_again");
+        set_text!(vocab_review_hard, "fsrs_hard");
+        set_text!(vocab_review_good, "fsrs_good");
+        set_text!(vocab_review_easy, "fsrs_easy");
+        self.sync_pronunciation_accent_labels(cx);
+        self.sync_vocab_auto_speak_button(cx);
 
         set_text!(statistics_title, "reading_statistics");
         set_text!(statistics_refresh, "refresh");
@@ -394,5 +404,6 @@ impl ReaderControls<'_> {
         self.refresh_swatch_names(cx, language);
         self.sync_settings_page_layout(cx);
         self.sync_themes_page_layout(cx);
+        self.sync_vocab_review_stage_layout(cx);
     }
 }

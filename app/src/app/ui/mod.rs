@@ -264,6 +264,7 @@ script_mod! {
                         }
                     }
                     }
+                    vocab_review_stage := mod.widgets.VocabReviewStage{}
                     reader_image_modal := ReaderImageModal{}
                     library_import_modal := LibraryImportModal{}
                     reader_customise_modal := ReaderCustomiseModal{}
@@ -520,6 +521,265 @@ mod tests {
             crate::app::state::READER_CONTENT_VERSION.load(std::sync::atomic::Ordering::Relaxed),
             content_version_before,
             "switching ColorTheme must be paint-only and never invalidate reader content"
+        );
+
+        // Verify FSRS contextual review UI & US/UK pronunciation controls mount cleanly and work.
+        crate::app::state::VOCAB_AUTO_SPEAK.store(false, std::sync::atomic::Ordering::Relaxed);
+        app.activate_page(&mut cx, crate::app::AppPage::Vocab);
+        app.replace_vocab_entries(
+            &mut cx,
+            vec![readwise_core::vocab::models::VocabBookEntry {
+                lemma: "solitude".to_string(),
+                word: "solitude".to_string(),
+                gloss: Some("独处；静谧".to_string()),
+                level: Some(3),
+                context_sentence: Some("In the hush of serene solitude.".to_string()),
+                book_id: None,
+                book_title: Some("Sample Book".to_string()),
+                status: "learning".to_string(),
+                review_count: 0,
+                fsrs_state: 0,
+                fsrs_stability: 0.0,
+                fsrs_difficulty: 0.0,
+                fsrs_due_at: 0,
+                fsrs_last_review_at: None,
+                fsrs_lapses: 0,
+                created_at: 1_700_000_000_000,
+                updated_at: 1_700_000_000_000,
+            }],
+        );
+        app.start_vocab_review(&mut cx, vec!["solitude".to_string()]);
+        assert!(
+            app.ui.widget(&cx, ids!(vocab_review_stage)).visible()
+                && app.ui.widget(&cx, ids!(vocab_review_card_body)).visible()
+                && !app.ui.widget(&cx, ids!(vocab_review_done_box)).visible(),
+            "Zen paper review stage must open cleanly with active card body"
+        );
+        assert!(
+            app.ui.widget(&cx, ids!(vocab_review_context_box)).visible(),
+            "context box must be visible when the word has an original book sentence"
+        );
+        assert!(
+            app.ui
+                .label(&cx, ids!(vocab_review_context))
+                .text()
+                .contains("【solitude】"),
+            "FSRS review context sentence must highlight target word"
+        );
+        assert!(
+            app.ui
+                .widget(&cx, ids!(vocab_review_answer_box))
+                .borrow::<crate::app::widgets::VocabGlossVeil>()
+                .expect("vocab_review_answer_box should borrow as VocabGlossVeil")
+                .reveal
+                == 0.0,
+            "diagonal-hatch veil must start opaque (reveal = 0.0) before revealing"
+        );
+        assert!(
+            app.ui.widget(&cx, ids!(vocab_review_reveal)).visible()
+                && !app.ui.widget(&cx, ids!(vocab_review_good)).visible(),
+            "FSRS rating buttons must stay hidden until definition is revealed"
+        );
+        app.reveal_vocab_review(&mut cx);
+        let pump_veil = |cx: &mut Cx, app: &mut App, time: f64| {
+            let mut set = std::collections::HashSet::new();
+            set.insert(NextFrame(cx.next_frame_id()));
+            let event = Event::NextFrame(NextFrameEvent {
+                set,
+                time,
+                frame: 1,
+            });
+            app.ui.handle_event(cx, &event, &mut Scope::empty());
+        };
+        pump_veil(&mut cx, &mut app, 1.0);
+        pump_veil(&mut cx, &mut app, 1.34);
+        let mid_reveal = app
+            .ui
+            .widget(&cx, ids!(vocab_review_answer_box))
+            .borrow::<crate::app::widgets::VocabGlossVeil>()
+            .unwrap()
+            .reveal;
+        assert!(
+            mid_reveal > 0.35 && mid_reveal < 0.70,
+            "particle dissolve must advance smoothly mid-animation, got reveal={mid_reveal}"
+        );
+        pump_veil(&mut cx, &mut app, 1.80);
+        let answer_box = app.ui.widget(&cx, ids!(vocab_review_answer_box));
+        let end_veil = answer_box
+            .borrow::<crate::app::widgets::VocabGlossVeil>()
+            .unwrap();
+        assert!(
+            (end_veil.reveal - 1.0).abs() < 0.001 && !end_veil.dissolving,
+            "particle dissolve must finish cleanly at reveal=1.0"
+        );
+        drop(end_veil);
+        for rating_btn in [
+            id!(vocab_review_again),
+            id!(vocab_review_hard),
+            id!(vocab_review_good),
+            id!(vocab_review_easy),
+        ] {
+            assert!(
+                app.ui.widget(&cx, &[rating_btn]).visible(),
+                "FSRS rating button `{rating_btn}` must show after reveal"
+            );
+            assert!(
+                app.ui.button(&cx, &[rating_btn]).text().contains('·'),
+                "FSRS rating button `{rating_btn}` must include scheduled interval preview"
+            );
+        }
+        // When a word has no context sentence, hide the context box so the diagonal-hatch
+        // veil sits directly below the word without placeholder prose.
+        app.replace_vocab_entries(
+            &mut cx,
+            vec![readwise_core::vocab::models::VocabBookEntry {
+                lemma: "criticism".to_string(),
+                word: "criticism".to_string(),
+                gloss: Some("批评".to_string()),
+                level: Some(2),
+                context_sentence: None,
+                book_id: None,
+                book_title: None,
+                status: "learning".to_string(),
+                review_count: 0,
+                fsrs_state: 0,
+                fsrs_stability: 0.0,
+                fsrs_difficulty: 0.0,
+                fsrs_due_at: 0,
+                fsrs_last_review_at: None,
+                fsrs_lapses: 0,
+                created_at: 1_700_000_000_000,
+                updated_at: 1_700_000_000_000,
+            }],
+        );
+        app.start_vocab_review(&mut cx, vec!["criticism".to_string()]);
+        assert!(
+            !app.ui.widget(&cx, ids!(vocab_review_context_box)).visible(),
+            "words without a context sentence must hide vocab_review_context_box"
+        );
+        assert!(
+            app.ui
+                .widget(&cx, ids!(vocab_review_answer_box))
+                .borrow::<crate::app::widgets::VocabGlossVeil>()
+                .unwrap()
+                .reveal
+                == 0.0,
+            "starting a new review card must immediately reset veil reveal back to 0.0"
+        );
+        // Verify 20-word lightweight grouping caps large due backlogs and shows group completion.
+        let many_entries: Vec<_> = (0..25)
+            .map(|i| readwise_core::vocab::models::VocabBookEntry {
+                lemma: format!("word{i}"),
+                word: format!("word{i}"),
+                gloss: Some("释义".to_string()),
+                level: Some(3),
+                context_sentence: None,
+                book_id: None,
+                book_title: None,
+                status: "learning".to_string(),
+                review_count: 0,
+                fsrs_state: 0,
+                fsrs_stability: 0.0,
+                fsrs_difficulty: 0.0,
+                fsrs_due_at: 0,
+                fsrs_last_review_at: None,
+                fsrs_lapses: 0,
+                created_at: 1_700_000_000_000 + i,
+                updated_at: 1_700_000_000_000 + i,
+            })
+            .collect();
+        app.replace_vocab_entries(&mut cx, many_entries);
+        assert!(
+            app.ui.button(&cx, ids!(vocab_start_review)).text().contains("20 / 25"),
+            "start review button must show 20-word group cap out of total due"
+        );
+        app.start_next_vocab_review_group(&mut cx);
+        assert_eq!(
+            app.vocab.review_round_size, 20,
+            "start_next_vocab_review_group must cap each group to 20 words"
+        );
+        // Bug 1 regression: quick Space KeyDown + KeyUp on the first card must reveal
+        // and stay revealed even if `vocab_start_review` held focus beforehand.
+        let space_event = KeyEvent {
+            key_code: KeyCode::Space,
+            is_repeat: false,
+            modifiers: KeyModifiers::default(),
+            time: 2.0,
+        };
+        <App as AppMain>::handle_event(&mut app, &mut cx, &Event::KeyDown(space_event));
+        <App as AppMain>::handle_event(&mut app, &mut cx, &Event::KeyUp(space_event));
+        assert!(
+            app.vocab.review_revealed,
+            "quick Space press+release must keep first review card revealed"
+        );
+        assert!(
+            app.ui
+                .widget(&cx, ids!(vocab_review_answer_box))
+                .borrow::<crate::app::widgets::VocabGlossVeil>()
+                .unwrap()
+                .dissolving,
+            "KeyUp(Space) must not reset the veil back to hidden"
+        );
+        // Bug 2 regression: fixed-height scrollable gloss box + top-anchored stage prevent
+        // vertical card jitter between short and multi-line definitions.
+        assert!(
+            !app.ui.widget(&cx, ids!(vocab_review_gloss_scroll)).is_empty(),
+            "vocab_review_gloss_scroll must be mounted inside vocab_review_answer_box"
+        );
+        assert!(
+            matches!(
+                app.ui
+                    .widget(&cx, ids!(vocab_review_answer_box))
+                    .borrow::<crate::app::widgets::VocabGlossVeil>()
+                    .unwrap()
+                    .view
+                    .walk
+                    .height,
+                Size::Fixed(h) if h >= 90.0
+            ),
+            "vocab_review_answer_box must use a fixed height to prevent vertical jitter"
+        );
+        assert!(
+            app.ui
+                .view(&cx, ids!(vocab_review_scroll))
+                .borrow()
+                .unwrap()
+                .layout
+                .align
+                .y
+                == 0.0,
+            "vocab_review_scroll must be top-anchored so switching cards never bounces vertically"
+        );
+        // Submitting a rating must not hide the action row while saving, or the card
+        // bottom collapses upward for a frame before the next card appears.
+        app.submit_vocab_review_fsrs(&mut cx, readwise_core::vocab::fsrs::FsrsRating::Hard);
+        assert!(
+            app.vocab.review_pending && app.ui.widget(&cx, ids!(vocab_review_hard)).visible(),
+            "rating buttons must remain visible while saving so card height never collapses"
+        );
+        app.vocab.review_pending = false;
+        app.show_vocab_review_round_complete(&mut cx);
+        assert!(
+            app.ui.widget(&cx, ids!(vocab_review_stage)).visible()
+                && app.ui.widget(&cx, ids!(vocab_review_done_box)).visible()
+                && !app.ui.widget(&cx, ids!(vocab_review_card_body)).visible(),
+            "completing a 20-word group must show the in-stage completion view"
+        );
+        let next_accent = app.toggle_pronunciation_accent(&mut cx);
+        assert_eq!(
+            next_accent,
+            readwise_core::settings::PronunciationAccent::Uk,
+            "toggling default US accent must switch to UK"
+        );
+        assert!(
+            !app.ui.widget(&cx, ids!(card_accent_btn)).is_empty()
+                && !app.ui.widget(&cx, ids!(card_speak_context_btn)).is_empty(),
+            "word card must mount accent toggle and sentence speak buttons"
+        );
+        app.finish_vocab_review(&mut cx, "");
+        assert!(
+            !app.ui.widget(&cx, ids!(vocab_review_stage)).visible(),
+            "finishing review must hide vocab_review_stage"
         );
 
         // Verify SettingsColorSwatch watercolor loop actually advances `draw_bg.anim_time`

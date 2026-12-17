@@ -12,6 +12,7 @@ pub(in crate::app) type EnglishLevel = readwise_core::settings::EnglishLevel;
 pub(in crate::app) type LibraryViewMode = readwise_core::settings::LibraryViewMode;
 pub(in crate::app) type LocalAiSettings = readwise_core::local_ai::LocalAiSettings;
 pub(in crate::app) type LocalAiSession = readwise_core::local_ai::LocalAiSession;
+pub(in crate::app) type PronunciationAccent = readwise_core::settings::PronunciationAccent;
 pub(in crate::app) type ReaderBackground = readwise_core::settings::ReaderBackground;
 pub(in crate::app) type ReaderColumns = readwise_core::settings::ReaderColumns;
 pub(in crate::app) type ReaderTurnMode = readwise_core::settings::ReaderTurnMode;
@@ -125,6 +126,9 @@ pub(in crate::app) static ACTIVE_THEME: LazyLock<RwLock<Option<ColorTheme>>> =
 pub(in crate::app) static ALL_THEMES: LazyLock<RwLock<Vec<ColorTheme>>> =
     LazyLock::new(|| RwLock::new(ColorTheme::builtin_themes()));
 pub(in crate::app) static ACTIVE_THEME_VERSION: AtomicU64 = AtomicU64::new(0);
+pub(in crate::app) static PRONUNCIATION_ACCENT: LazyLock<RwLock<PronunciationAccent>> =
+    LazyLock::new(|| RwLock::new(PronunciationAccent::Us));
+pub(in crate::app) static VOCAB_AUTO_SPEAK: AtomicBool = AtomicBool::new(true);
 
 pub(in crate::app) fn startup_elapsed_ms() -> Option<u128> {
     APP_STARTED_AT

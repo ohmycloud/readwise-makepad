@@ -30,10 +30,32 @@ pub struct VocabBookEntry {
     pub level: Option<i64>,
     pub context_sentence: Option<String>,
     pub book_id: Option<String>,
+    #[serde(default)]
+    pub book_title: Option<String>,
     pub status: String,
     pub review_count: i64,
+    #[serde(default)]
+    pub fsrs_state: i64,
+    #[serde(default)]
+    pub fsrs_stability: f64,
+    #[serde(default)]
+    pub fsrs_difficulty: f64,
+    #[serde(default)]
+    pub fsrs_due_at: i64,
+    #[serde(default)]
+    pub fsrs_last_review_at: Option<i64>,
+    #[serde(default)]
+    pub fsrs_lapses: i64,
     pub created_at: i64,
     pub updated_at: i64,
+}
+
+#[derive(Debug, Clone)]
+pub struct FsrsReviewOutcome {
+    pub entry: VocabBookEntry,
+    pub interval_ms: i64,
+    pub graduated_to_mastered: bool,
+    pub demoted_to_learning: bool,
 }
 
 #[derive(Deserialize, Debug)]

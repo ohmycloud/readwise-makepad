@@ -15,6 +15,7 @@ pub use book_shelf::*;
 pub use chapter_list::*;
 pub use indicators::*;
 pub use reader_panels::*;
+pub use vocab_list::*;
 
 /// Registers all app-owned custom widget templates into `mod.widgets.*`.
 pub fn script_mod(vm: &mut makepad_widgets::ScriptVm) {

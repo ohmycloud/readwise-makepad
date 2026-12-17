@@ -21,6 +21,46 @@ impl AppLanguage {
     }
 }
 
+/// Preferred English pronunciation accent for word and sentence TTS.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub enum PronunciationAccent {
+    #[default]
+    Us,
+    Uk,
+}
+
+impl PronunciationAccent {
+    pub fn as_str(self) -> &'static str {
+        match self {
+            Self::Us => "en-US",
+            Self::Uk => "en-GB",
+        }
+    }
+
+    pub fn from_str(value: &str) -> Self {
+        match value {
+            "en-GB" | "uk" | "UK" | "gb" | "GB" => Self::Uk,
+            _ => Self::Us,
+        }
+    }
+
+    pub fn toggle(self) -> Self {
+        match self {
+            Self::Us => Self::Uk,
+            Self::Uk => Self::Us,
+        }
+    }
+
+    pub fn short_label(self, english: bool) -> &'static str {
+        match (self, english) {
+            (Self::Us, false) => "美音",
+            (Self::Uk, false) => "英音",
+            (Self::Us, true) => "US",
+            (Self::Uk, true) => "UK",
+        }
+    }
+}
+
 /// Reader's self-assessed CEFR proficiency, independent of the UI language.
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
 pub enum EnglishLevel {

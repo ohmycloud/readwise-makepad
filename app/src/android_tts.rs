@@ -7,6 +7,11 @@ use std::ffi::CString;
 
 /// Speaks `text` using Android's system `TextToSpeech` engine via `MakepadApp.speakText`.
 pub fn speak_text(text: &str) {
+    speak_text_with_locale(text, "en-US");
+}
+
+/// Speaks `text` with a preferred English locale tag (`en-US` or `en-GB`), falling back to `speakText`.
+pub fn speak_text_with_locale(text: &str, locale: &str) {
     let trimmed = text.trim();
     if trimmed.is_empty() {
         return;
@@ -30,26 +35,45 @@ pub fn speak_text(text: &str) {
         if class.is_null() {
             return;
         }
-        let name = CString::new("speakText").unwrap();
-        let sig = CString::new("(Ljava/lang/String;)V").unwrap();
-        let method = ((**env).GetMethodID.unwrap())(env, class, name.as_ptr(), sig.as_ptr());
-        if method.is_null() {
-            ((**env).ExceptionClear.unwrap())(env);
+        let utf16: Vec<u16> = trimmed.encode_utf16().collect();
+        let jtext = ((**env).NewString.unwrap())(env, utf16.as_ptr(), utf16.len() as jni::jsize);
+        if jtext.is_null() {
             ((**env).DeleteLocalRef.unwrap())(env, class);
-            ::log::warn!("MakepadApp.speakText method not found");
             return;
         }
 
-        let utf16: Vec<u16> = trimmed.encode_utf16().collect();
-        let jtext = ((**env).NewString.unwrap())(env, utf16.as_ptr(), utf16.len() as jni::jsize);
-        if !jtext.is_null() {
-            ((**env).CallVoidMethod.unwrap())(env, activity, method, jtext);
-            if ((**env).ExceptionCheck.unwrap())(env) != 0 {
-                ((**env).ExceptionDescribe.unwrap())(env);
-                ((**env).ExceptionClear.unwrap())(env);
+        let name2 = CString::new("speakTextWithLocale").unwrap();
+        let sig2 = CString::new("(Ljava/lang/String;Ljava/lang/String;)V").unwrap();
+        let method2 = ((**env).GetMethodID.unwrap())(env, class, name2.as_ptr(), sig2.as_ptr());
+        if !method2.is_null() {
+            let loc_u16: Vec<u16> = locale.encode_utf16().collect();
+            let jloc =
+                ((**env).NewString.unwrap())(env, loc_u16.as_ptr(), loc_u16.len() as jni::jsize);
+            if !jloc.is_null() {
+                ((**env).CallVoidMethod.unwrap())(env, activity, method2, jtext, jloc);
+                if ((**env).ExceptionCheck.unwrap())(env) != 0 {
+                    ((**env).ExceptionDescribe.unwrap())(env);
+                    ((**env).ExceptionClear.unwrap())(env);
+                }
+                ((**env).DeleteLocalRef.unwrap())(env, jloc);
             }
-            ((**env).DeleteLocalRef.unwrap())(env, jtext);
+        } else {
+            ((**env).ExceptionClear.unwrap())(env);
+            let name = CString::new("speakText").unwrap();
+            let sig = CString::new("(Ljava/lang/String;)V").unwrap();
+            let method = ((**env).GetMethodID.unwrap())(env, class, name.as_ptr(), sig.as_ptr());
+            if !method.is_null() {
+                ((**env).CallVoidMethod.unwrap())(env, activity, method, jtext);
+                if ((**env).ExceptionCheck.unwrap())(env) != 0 {
+                    ((**env).ExceptionDescribe.unwrap())(env);
+                    ((**env).ExceptionClear.unwrap())(env);
+                }
+            } else {
+                ((**env).ExceptionClear.unwrap())(env);
+                ::log::warn!("MakepadApp.speakText method not found");
+            }
         }
+        ((**env).DeleteLocalRef.unwrap())(env, jtext);
         ((**env).DeleteLocalRef.unwrap())(env, class);
     }
 }

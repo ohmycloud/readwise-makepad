@@ -202,7 +202,7 @@ CREATE TABLE IF NOT EXISTS known_words (
 CREATE INDEX IF NOT EXISTS idx_book_words_book ON book_words(book_id);
 CREATE INDEX IF NOT EXISTS idx_book_glosses_book ON book_glosses(book_id);
 
--- 生词本：用户在阅读中选中收藏的单词
+-- 生词本：用户在阅读中选中收藏的单词（含 FSRS-5 间隔重复调度状态）
 CREATE TABLE IF NOT EXISTS vocab_book (
     lemma TEXT PRIMARY KEY NOT NULL,       -- 单词原形
     word TEXT NOT NULL,                    -- 添加时的表面形
@@ -212,6 +212,12 @@ CREATE TABLE IF NOT EXISTS vocab_book (
     book_id TEXT,                          -- 来源书籍
     status TEXT NOT NULL DEFAULT 'learning', -- 'learning' | 'mastered'
     review_count INTEGER NOT NULL DEFAULT 0,
+    fsrs_state INTEGER NOT NULL DEFAULT 0,   -- 0=New, 1=Learning, 2=Review, 3=Relearning
+    fsrs_stability REAL NOT NULL DEFAULT 0.0,
+    fsrs_difficulty REAL NOT NULL DEFAULT 0.0,
+    fsrs_due_at INTEGER NOT NULL DEFAULT 0,  -- 下次复习时间戳 (epoch ms, 0=立即可复习)
+    fsrs_last_review_at INTEGER,             -- 上次复习时间戳 (epoch ms)
+    fsrs_lapses INTEGER NOT NULL DEFAULT 0,
     created_at INTEGER NOT NULL,
     updated_at INTEGER NOT NULL
 );

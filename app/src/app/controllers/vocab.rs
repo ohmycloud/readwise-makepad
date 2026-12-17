@@ -181,13 +181,14 @@ impl App {
         if search.text() != self.vocab.search {
             search.set_text(cx, &self.vocab.search);
         }
+        let now_ms = readwise_core::vocab::fsrs::now_epoch_ms();
         let english = app_language() == AppLanguage::English;
         let query = self.vocab.search.trim().to_lowercase();
         let visible = self
             .vocab
             .entries
             .iter()
-            .filter(|entry| self.vocab.filter.accepts(entry))
+            .filter(|entry| self.vocab.filter.accepts(entry, now_ms))
             .filter(|entry| {
                 query.is_empty()
                     || entry.word.to_lowercase().contains(&query)
@@ -204,6 +205,12 @@ impl App {
             .cloned()
             .collect::<Vec<_>>();
         let total = self.vocab.entries.len();
+        let due = self
+            .vocab
+            .entries
+            .iter()
+            .filter(|entry| readwise_core::vocab::fsrs::is_due(entry, now_ms))
+            .count();
         let learning = self
             .vocab
             .entries
@@ -220,6 +227,7 @@ impl App {
         VOCAB_VISIBLE.write().unwrap().replace(visible);
         let summary = Self::format_vocab_summary(
             total,
+            due,
             learning,
             mastered,
             known_count,
@@ -235,6 +243,10 @@ impl App {
                 VocabFilter::All,
             ),
             (
+                self.ui.radio_button(cx, ids!(vocab_filter_due)),
+                VocabFilter::Due,
+            ),
+            (
                 self.ui.radio_button(cx, ids!(vocab_filter_learning)),
                 VocabFilter::Learning,
             ),
@@ -245,6 +257,34 @@ impl App {
         ] {
             button.set_active(cx, self.vocab.filter == filter, Animate::No);
         }
+        let accent = *PRONUNCIATION_ACCENT.read().unwrap();
+        self.ui
+            .button(cx, ids!(vocab_accent_toggle))
+            .set_text(cx, accent.short_label(english));
+        let group_cap = readwise_core::vocab::fsrs::DEFAULT_REVIEW_GROUP_SIZE;
+        let start_label = if due > group_cap {
+            if english {
+                format!("Review ({group_cap} / {due})")
+            } else {
+                format!("开始复习 ({group_cap} / {due})")
+            }
+        } else if due > 0 {
+            if english {
+                format!("Review ({due})")
+            } else {
+                format!("开始复习 ({due})")
+            }
+        } else {
+            let early = learning.min(group_cap);
+            if english {
+                format!("Practice Early ({early})")
+            } else {
+                format!("提前复习 ({early})")
+            }
+        };
+        self.ui
+            .button(cx, ids!(vocab_start_review))
+            .set_text(cx, &start_label);
         self.ui
             .widget(cx, ids!(vocab_start_review))
             .set_visible(cx, learning > 0);
@@ -326,6 +366,16 @@ impl App {
             .cloned()
     }
 
+    pub(in crate::app) fn start_next_vocab_review_group(&mut self, cx: &mut Cx) {
+        let now_ms = readwise_core::vocab::fsrs::now_epoch_ms();
+        let mut queue = readwise_core::vocab::fsrs::build_due_queue(&self.vocab.entries, now_ms);
+        if queue.is_empty() {
+            queue = readwise_core::vocab::fsrs::build_early_review_queue(&self.vocab.entries);
+        }
+        queue.truncate(readwise_core::vocab::fsrs::DEFAULT_REVIEW_GROUP_SIZE);
+        self.start_vocab_review(cx, queue);
+    }
+
     pub(in crate::app) fn start_vocab_review(&mut self, cx: &mut Cx, queue: Vec<String>) {
         let english = app_language() == AppLanguage::English;
         if self.vocab.review_pending {
@@ -351,119 +401,450 @@ impl App {
             return;
         }
         self.set_vocab_status_hint(cx, "");
+        // Release keyboard focus from underlying PageVocab buttons (e.g. vocab_start_review)
+        // so Space/Enter on the review stage never re-activates them on KeyUp.
+        cx.set_key_focus(Area::Empty);
+        self.vocab.review_round_size = queue.len();
+        self.vocab.review_round_completed = 0;
+        self.vocab.review_round_mastered = 0;
+        self.vocab.review_round_done = false;
         self.vocab.review_queue = queue;
         self.vocab.review_index = 0;
+        self.vocab.review_revealed = false;
         self.vocab.review_pending = false;
+        self.sync_vocab_review_stage_layout(cx);
         self.show_vocab_review_card(cx);
+    }
+
+    pub(in crate::app) fn sync_vocab_review_stage_layout(&self, cx: &mut Cx) {
+        let compact = self.nav.compact_layout;
+        let insets = self.nav.safe_area_insets;
+        let side_pad = if compact { 14.0 } else { 24.0 };
+        if let Some(mut topbar) = self.ui.view(cx, ids!(vocab_review_topbar)).borrow_mut() {
+            topbar.layout.padding = Inset {
+                left: side_pad + insets.left,
+                right: side_pad + insets.right,
+                top: if compact {
+                    insets.top.max(12.0) + 6.0
+                } else {
+                    18.0
+                },
+                bottom: 10.0,
+            };
+        }
+        if let Some(mut scroll) = self.ui.view(cx, ids!(vocab_review_scroll)).borrow_mut() {
+            scroll.layout.padding = Inset {
+                left: side_pad + insets.left,
+                right: side_pad + insets.right,
+                top: if compact { 16.0 } else { 44.0 },
+                bottom: if compact {
+                    insets.bottom.max(16.0)
+                } else {
+                    24.0
+                },
+            };
+        }
+        if let Some(mut veil) = self
+            .ui
+            .widget(cx, ids!(vocab_review_answer_box))
+            .borrow_mut::<VocabGlossVeil>()
+        {
+            veil.view.walk.height = Size::Fixed(if compact { 96.0 } else { 112.0 });
+        }
+        if let Some(mut card) = self.ui.view(cx, ids!(vocab_review_panel)).borrow_mut() {
+            card.layout.padding = if compact {
+                Inset {
+                    left: 18.0,
+                    right: 18.0,
+                    top: 20.0,
+                    bottom: 20.0,
+                }
+            } else {
+                Inset {
+                    left: 28.0,
+                    right: 28.0,
+                    top: 26.0,
+                    bottom: 24.0,
+                }
+            };
+        }
+        self.ui
+            .widget(cx, ids!(vocab_review_shortcut_hint))
+            .set_visible(cx, !compact);
+    }
+
+    pub(in crate::app) fn sync_vocab_auto_speak_button(&self, cx: &mut Cx) {
+        let english = app_language() == AppLanguage::English;
+        let enabled = VOCAB_AUTO_SPEAK.load(Ordering::Relaxed);
+        let label = match (enabled, english) {
+            (true, false) => "自动发音：开",
+            (false, false) => "自动发音：关",
+            (true, true) => "Auto-Speak: On",
+            (false, true) => "Auto-Speak: Off",
+        };
+        self.ui
+            .button(cx, ids!(vocab_review_auto_speak))
+            .set_text(cx, label);
+    }
+
+    pub(in crate::app) fn sync_pronunciation_accent_labels(&self, cx: &mut Cx) {
+        let english = app_language() == AppLanguage::English;
+        let label = PRONUNCIATION_ACCENT
+            .read()
+            .unwrap()
+            .short_label(english);
+        self.ui
+            .button(cx, ids!(vocab_accent_toggle))
+            .set_text(cx, label);
+        self.ui
+            .button(cx, ids!(vocab_review_accent_toggle))
+            .set_text(cx, label);
+        self.ui
+            .button(cx, ids!(card_accent_btn))
+            .set_text(cx, label);
+    }
+
+    pub(in crate::app) fn toggle_pronunciation_accent(&self, cx: &mut Cx) -> PronunciationAccent {
+        let next = {
+            let mut guard = PRONUNCIATION_ACCENT.write().unwrap();
+            *guard = guard.toggle();
+            *guard
+        };
+        self.sync_pronunciation_accent_labels(cx);
+        spawn_save_pronunciation_accent(next);
+        next
+    }
+
+    pub(in crate::app) fn show_vocab_review_round_complete(&mut self, cx: &mut Cx) {
+        let english = app_language() == AppLanguage::English;
+        let total = self.vocab.review_round_size.max(1);
+        let mastered = self.vocab.review_round_mastered;
+        let now_ms = readwise_core::vocab::fsrs::now_epoch_ms();
+        let remaining_due = self
+            .vocab
+            .entries
+            .iter()
+            .filter(|entry| readwise_core::vocab::fsrs::is_due(entry, now_ms))
+            .count();
+        let remaining_learning = self
+            .vocab
+            .entries
+            .iter()
+            .filter(|entry| entry.status == "learning")
+            .count();
+        let next_group_size = if remaining_due > 0 {
+            remaining_due.min(readwise_core::vocab::fsrs::DEFAULT_REVIEW_GROUP_SIZE)
+        } else {
+            remaining_learning.min(readwise_core::vocab::fsrs::DEFAULT_REVIEW_GROUP_SIZE)
+        };
+
+        self.vocab.review_queue.clear();
+        self.vocab.review_index = 0;
+        self.vocab.review_revealed = false;
+        self.vocab.review_pending = false;
+        self.vocab.review_round_done = true;
+
+        let top_progress = if english {
+            format!("Group Complete · {total} / {total}")
+        } else {
+            format!("本组完成 · {total} / {total}")
+        };
+        self.ui
+            .label(cx, ids!(vocab_review_progress))
+            .set_text(cx, &top_progress);
+        if let Some(mut bar) = self
+            .ui
+            .widget(cx, ids!(vocab_review_progress_bar))
+            .borrow_mut::<VocabReviewProgressBar>()
+        {
+            bar.set_progress(cx, 1.0);
+        }
+
+        let title = if english {
+            format!("Completed {total} words ✓")
+        } else {
+            format!("本组 {total} 词复习完成 ✓")
+        };
+        let summary = if remaining_due > 0 {
+            if english {
+                format!("Mastered {mastered} in this group · {remaining_due} due remaining")
+            } else {
+                format!("本组新掌握 {mastered} 词 · 还有 {remaining_due} 词待复习")
+            }
+        } else if english {
+            format!("Mastered {mastered} in this group · All due words cleared!")
+        } else {
+            format!("本组新掌握 {mastered} 词 · 今日待复习词已全部清零")
+        };
+        self.ui
+            .label(cx, ids!(vocab_review_done_title))
+            .set_text(cx, &title);
+        self.ui
+            .label(cx, ids!(vocab_review_done_summary))
+            .set_text(cx, &summary);
+        let next_label = if remaining_due > 0 {
+            if english {
+                format!("Next Group ({next_group_size})")
+            } else {
+                format!("继续下一组 ({next_group_size})")
+            }
+        } else if english {
+            format!("Practice More ({next_group_size})")
+        } else {
+            format!("再练一组 ({next_group_size})")
+        };
+        self.ui
+            .button(cx, ids!(vocab_review_next_group))
+            .set_text(cx, &next_label);
+        self.ui
+            .widget(cx, ids!(vocab_review_next_group))
+            .set_visible(cx, next_group_size > 0);
+        self.ui
+            .widget(cx, ids!(vocab_review_card_body))
+            .set_visible(cx, false);
+        self.ui
+            .widget(cx, ids!(vocab_review_done_box))
+            .set_visible(cx, true);
+        self.ui
+            .widget(cx, ids!(vocab_review_stage))
+            .set_visible(cx, true);
+        self.ui.redraw(cx);
     }
 
     pub(in crate::app) fn show_vocab_review_card(&mut self, cx: &mut Cx) {
         let english = app_language() == AppLanguage::English;
         let Some(entry) = self.current_review_entry() else {
-            self.finish_vocab_review(
-                cx,
-                if english {
-                    "Review complete ✓"
-                } else {
-                    "本轮复习完成 ✓"
-                },
-            );
+            self.show_vocab_review_round_complete(cx);
             return;
         };
-        let progress = if english {
-            format!(
-                "Review {}/{} · Reviewed {} times",
-                self.vocab.review_index + 1,
-                self.vocab.review_queue.len(),
-                entry.review_count
-            )
+        let now_ms = readwise_core::vocab::fsrs::now_epoch_ms();
+        let card = readwise_core::vocab::fsrs::FsrsCard::from_entry(&entry);
+        let total = self.vocab.review_round_size.max(1);
+        let current_step = (self.vocab.review_round_completed + 1).min(total);
+        let top_progress = if english {
+            format!("Group {current_step} / {total}")
         } else {
-            format!(
-                "复习 {}/{} · 此前复习 {} 次",
-                self.vocab.review_index + 1,
-                self.vocab.review_queue.len(),
-                entry.review_count
-            )
+            format!("本组复习 {current_step} / {total}")
         };
         self.ui
             .label(cx, ids!(vocab_review_progress))
-            .set_text(cx, &progress);
+            .set_text(cx, &top_progress);
+        if let Some(mut bar) = self
+            .ui
+            .widget(cx, ids!(vocab_review_progress_bar))
+            .borrow_mut::<VocabReviewProgressBar>()
+        {
+            bar.set_progress(cx, (self.vocab.review_round_completed as f32) / (total as f32));
+        }
+        self.sync_vocab_auto_speak_button(cx);
+        self.sync_pronunciation_accent_labels(cx);
         self.ui
             .label(cx, ids!(vocab_review_word))
             .set_text(cx, &entry.word);
-        self.ui.label(cx, ids!(vocab_review_context)).set_text(
-            cx,
-            entry.context_sentence.as_deref().unwrap_or(if english {
-                "Recall the meaning before revealing the definition."
+
+        let dict_content = crate::reader_word_card::content(
+            &entry.word,
+            &entry.lemma,
+            entry.gloss.as_deref().unwrap_or(""),
+        );
+        self.ui
+            .label(cx, ids!(vocab_review_phonetic))
+            .set_text(cx, &dict_content.phonetic);
+        self.ui
+            .widget(cx, ids!(vocab_review_phonetic))
+            .set_visible(cx, !dict_content.phonetic.is_empty());
+
+        let has_source = entry
+            .book_title
+            .as_deref()
+            .is_some_and(|title| !title.trim().is_empty());
+        self.ui
+            .widget(cx, ids!(vocab_review_source_row))
+            .set_visible(cx, has_source);
+        if let Some(title) = entry.book_title.as_deref().filter(|t| !t.trim().is_empty()) {
+            let source_text = if english {
+                format!("From: {title}")
             } else {
-                "先回忆含义，再显示释义。"
-            }),
-        );
-        self.ui.label(cx, ids!(vocab_review_gloss)).set_text(
-            cx,
-            entry
-                .gloss
-                .as_deref()
-                .filter(|gloss| !gloss.trim().is_empty())
-                .unwrap_or(if english {
-                    "No definition yet"
-                } else {
-                    "暂无释义"
-                }),
-        );
+                format!("出自：{title}")
+            };
+            self.ui
+                .label(cx, ids!(vocab_review_book_source))
+                .set_text(cx, &source_text);
+            let can_open = entry.book_id.as_deref().is_some_and(|book_id| {
+                SHELF.read().unwrap().iter().any(|item| item.id == book_id)
+            });
+            self.ui
+                .widget(cx, ids!(vocab_review_open_book))
+                .set_visible(cx, can_open);
+        }
+
+        let context_raw = entry
+            .context_sentence
+            .as_deref()
+            .map(str::trim)
+            .filter(|s| !s.is_empty());
         self.ui
-            .widget(cx, ids!(vocab_review_panel))
+            .widget(cx, ids!(vocab_review_context_box))
+            .set_visible(cx, context_raw.is_some());
+        if let Some(sentence) = context_raw {
+            let context_display = readwise_core::vocab::fsrs::highlight_word_in_sentence(
+                sentence,
+                &entry.word,
+                &entry.lemma,
+            );
+            self.ui
+                .label(cx, ids!(vocab_review_context))
+                .set_text(cx, &context_display);
+            self.ui
+                .widget(cx, ids!(vocab_review_speak_sentence))
+                .set_visible(cx, true);
+        } else {
+            self.ui.label(cx, ids!(vocab_review_context)).set_text(cx, "");
+            self.ui
+                .widget(cx, ids!(vocab_review_speak_sentence))
+                .set_visible(cx, false);
+        }
+
+        // Snap the diagonal-hatch veil back to opaque BEFORE updating the gloss text
+        // so the next card's answer never flashes for a frame.
+        self.ui
+            .view(cx, ids!(vocab_review_gloss_scroll))
+            .set_scroll_pos(cx, DVec2::default());
+        if let Some(mut veil) = self
+            .ui
+            .widget(cx, ids!(vocab_review_answer_box))
+            .borrow_mut::<VocabGlossVeil>()
+        {
+            veil.reset_hidden(cx);
+        }
+
+        let saved_gloss = entry
+            .gloss
+            .as_deref()
+            .map(str::trim)
+            .filter(|gloss| !gloss.is_empty());
+        let gloss_display = if let Some(gloss) = saved_gloss {
+            gloss.to_string()
+        } else if !dict_content.senses.is_empty() {
+            dict_content
+                .senses
+                .iter()
+                .take(3)
+                .cloned()
+                .collect::<Vec<_>>()
+                .join("；")
+        } else if english {
+            "No definition yet".to_string()
+        } else {
+            "暂无释义".to_string()
+        };
+        self.ui
+            .label(cx, ids!(vocab_review_gloss))
+            .set_text(cx, &gloss_display);
+
+        let previews = readwise_core::vocab::fsrs::preview_intervals(&card, now_ms, english);
+        for (button_id, (rating, interval)) in [
+            (id!(vocab_review_again), &previews[0]),
+            (id!(vocab_review_hard), &previews[1]),
+            (id!(vocab_review_good), &previews[2]),
+            (id!(vocab_review_easy), &previews[3]),
+        ] {
+            let label = format!("{} · {}", rating.label(english), interval);
+            self.ui.button(cx, &[button_id]).set_text(cx, &label);
+        }
+
+        self.vocab.review_revealed = false;
+        self.vocab.review_round_done = false;
+        self.ui
+            .widget(cx, ids!(vocab_review_card_body))
+            .set_visible(cx, true);
+        self.ui
+            .widget(cx, ids!(vocab_review_done_box))
+            .set_visible(cx, false);
+        self.ui
+            .widget(cx, ids!(vocab_review_stage))
             .set_visible(cx, true);
         self.ui
             .widget(cx, ids!(vocab_review_gloss))
-            .set_visible(cx, false);
+            .set_visible(cx, true);
         self.ui
             .widget(cx, ids!(vocab_review_reveal))
             .set_visible(cx, true);
-        self.ui
-            .widget(cx, ids!(vocab_review_again))
-            .set_visible(cx, false);
-        self.ui
-            .widget(cx, ids!(vocab_review_known))
-            .set_visible(cx, false);
+        for id in [
+            id!(vocab_review_again),
+            id!(vocab_review_hard),
+            id!(vocab_review_good),
+            id!(vocab_review_easy),
+        ] {
+            self.ui.widget(cx, &[id]).set_visible(cx, false);
+        }
+        if VOCAB_AUTO_SPEAK.load(Ordering::Relaxed) {
+            speak_text(entry.word);
+        }
         self.ui.redraw(cx);
     }
 
-    pub(in crate::app) fn reveal_vocab_review(&self, cx: &mut Cx) {
+    pub(in crate::app) fn reveal_vocab_review(&mut self, cx: &mut Cx) {
+        self.vocab.review_revealed = true;
         self.ui
             .widget(cx, ids!(vocab_review_gloss))
             .set_visible(cx, true);
+        if let Some(mut veil) = self
+            .ui
+            .widget(cx, ids!(vocab_review_answer_box))
+            .borrow_mut::<VocabGlossVeil>()
+        {
+            veil.start_dissolve(cx);
+        }
         self.ui
             .widget(cx, ids!(vocab_review_reveal))
             .set_visible(cx, false);
-        self.ui
-            .widget(cx, ids!(vocab_review_again))
-            .set_visible(cx, true);
-        self.ui
-            .widget(cx, ids!(vocab_review_known))
-            .set_visible(cx, true);
+        for id in [
+            id!(vocab_review_again),
+            id!(vocab_review_hard),
+            id!(vocab_review_good),
+            id!(vocab_review_easy),
+        ] {
+            self.ui.widget(cx, &[id]).set_visible(cx, true);
+        }
         self.ui.redraw(cx);
     }
 
-    pub(in crate::app) fn submit_vocab_review(&mut self, cx: &mut Cx, status: &'static str) {
+    pub(in crate::app) fn submit_vocab_review_fsrs(
+        &mut self,
+        cx: &mut Cx,
+        rating: readwise_core::vocab::fsrs::FsrsRating,
+    ) {
         if self.vocab.review_pending {
             return;
         }
         let Some(entry) = self.current_review_entry() else {
             return;
         };
+        // Keep the rating buttons visible while the background DB write finishes
+        // (`review_pending` already ignores duplicate clicks) so `vocab_review_actions`
+        // never collapses to 0 height and causes the card bottom to jump upward.
         self.vocab.review_pending = true;
-        self.ui
-            .widget(cx, ids!(vocab_review_again))
-            .set_visible(cx, false);
-        self.ui
-            .widget(cx, ids!(vocab_review_known))
-            .set_visible(cx, false);
-        spawn_review_vocab(entry.lemma, status);
+        let _ = cx;
+        spawn_review_vocab_fsrs(entry.lemma, rating);
     }
 
-    pub(in crate::app) fn advance_vocab_review(&mut self, cx: &mut Cx) {
+    pub(in crate::app) fn advance_vocab_review(&mut self, cx: &mut Cx, requeue_again: bool) {
         self.vocab.review_pending = false;
+        self.vocab.review_revealed = false;
+        if requeue_again {
+            if let Some(lemma) = self.vocab.review_queue.get(self.vocab.review_index).cloned() {
+                let tail = &self.vocab.review_queue[(self.vocab.review_index + 1)..];
+                if !tail.iter().any(|item| item == &lemma) {
+                    let insert_at =
+                        (self.vocab.review_index + 3).min(self.vocab.review_queue.len());
+                    self.vocab.review_queue.insert(insert_at, lemma);
+                }
+            }
+        } else {
+            self.vocab.review_round_completed =
+                (self.vocab.review_round_completed + 1).min(self.vocab.review_round_size);
+        }
         self.vocab.review_index += 1;
         self.show_vocab_review_card(cx);
     }
@@ -471,12 +852,92 @@ impl App {
     pub(in crate::app) fn finish_vocab_review(&mut self, cx: &mut Cx, message: &str) {
         self.vocab.review_queue.clear();
         self.vocab.review_index = 0;
+        self.vocab.review_round_size = 0;
+        self.vocab.review_round_completed = 0;
+        self.vocab.review_round_mastered = 0;
+        self.vocab.review_round_done = false;
+        self.vocab.review_revealed = false;
         self.vocab.review_pending = false;
         self.ui
-            .widget(cx, ids!(vocab_review_panel))
+            .widget(cx, ids!(vocab_review_stage))
             .set_visible(cx, false);
         self.set_vocab_status_hint(cx, message);
         self.ui.redraw(cx);
+    }
+
+    pub(in crate::app) fn handle_vocab_review_key_down(
+        &mut self,
+        cx: &mut Cx,
+        ke: &KeyEvent,
+    ) -> bool {
+        if !self.vocab.is_review_stage_open() {
+            return false;
+        }
+        if self.vocab.review_pending || ke.modifiers.logo || ke.modifiers.control || ke.modifiers.alt
+        {
+            return false;
+        }
+        if self.vocab.review_round_done {
+            return match ke.key_code {
+                KeyCode::Escape => {
+                    self.finish_vocab_review(cx, "");
+                    true
+                }
+                KeyCode::ReturnKey | KeyCode::Space => {
+                    if self.ui.widget(cx, ids!(vocab_review_next_group)).visible() {
+                        self.start_next_vocab_review_group(cx);
+                    } else {
+                        self.finish_vocab_review(cx, "");
+                    }
+                    true
+                }
+                _ => false,
+            };
+        }
+        use readwise_core::vocab::fsrs::FsrsRating;
+        match ke.key_code {
+            KeyCode::Escape => {
+                self.finish_vocab_review(cx, "");
+                true
+            }
+            KeyCode::Space | KeyCode::ReturnKey if !self.vocab.review_revealed => {
+                self.reveal_vocab_review(cx);
+                true
+            }
+            KeyCode::Key1 if self.vocab.review_revealed => {
+                self.submit_vocab_review_fsrs(cx, FsrsRating::Again);
+                true
+            }
+            KeyCode::Key2 if self.vocab.review_revealed => {
+                self.submit_vocab_review_fsrs(cx, FsrsRating::Hard);
+                true
+            }
+            KeyCode::Key3 if self.vocab.review_revealed => {
+                self.submit_vocab_review_fsrs(cx, FsrsRating::Good);
+                true
+            }
+            KeyCode::Key4 if self.vocab.review_revealed => {
+                self.submit_vocab_review_fsrs(cx, FsrsRating::Easy);
+                true
+            }
+            KeyCode::KeyP | KeyCode::KeyS => {
+                if let Some(entry) = self.current_review_entry() {
+                    speak_text(entry.word);
+                }
+                true
+            }
+            KeyCode::KeyE => {
+                if let Some(sentence) = self
+                    .current_review_entry()
+                    .and_then(|entry| entry.context_sentence)
+                    .filter(|s| !s.trim().is_empty())
+                {
+                    speak_text(sentence);
+                }
+                true
+            }
+            _ => false,
+        }
     }
 
     pub(in crate::app) fn handle_statistics_action(
@@ -513,17 +974,44 @@ impl App {
                 entries,
                 reviewed_lemma,
                 mastered_lemma,
+                requeue_again,
+                next_interval_ms,
             } => {
                 self.replace_vocab_entries(cx, entries.clone());
+                let english = app_language() == AppLanguage::English;
                 if let Some(lemma) = mastered_lemma {
+                    if reviewed_lemma.is_some() {
+                        self.vocab.review_round_mastered += 1;
+                    }
                     let updated_book = CURRENT_BOOK.write().unwrap().as_mut().map(|book| {
                         book.mark_word_known(lemma);
                     });
                     if updated_book.is_some() {
                         self.hide_current_word_gloss(cx, lemma);
                     }
+                    let msg = if english {
+                        format!("“{lemma}” mastered — inline glosses will now stay hidden ✓")
+                    } else {
+                        format!("「{lemma}」已达到掌握标准，阅读时将自动隐藏注音 ✓")
+                    };
+                    self.set_vocab_status_hint(cx, &msg);
+                } else if let Some(interval_ms) = next_interval_ms {
+                    let span = readwise_core::vocab::fsrs::format_interval(*interval_ms, english);
+                    let msg = if *requeue_again {
+                        if english {
+                            format!("Re-queued in this session · Next review in {span}")
+                        } else {
+                            format!("已加入本轮稍后重测 · 下次计划 {span}后")
+                        }
+                    } else if english {
+                        format!("Scheduled next review in {span}")
+                    } else {
+                        format!("已安排下次复习：{span}后")
+                    };
+                    self.set_vocab_status_hint(cx, &msg);
+                } else {
+                    self.set_vocab_status_hint(cx, "");
                 }
-                self.set_vocab_status_hint(cx, "");
                 let is_current_review = reviewed_lemma.as_ref().is_some_and(|lemma| {
                     self.vocab
                         .review_queue
@@ -531,7 +1019,7 @@ impl App {
                         .is_some_and(|current| current == lemma)
                 });
                 if is_current_review {
-                    self.advance_vocab_review(cx);
+                    self.advance_vocab_review(cx, *requeue_again);
                 }
             }
             VocabAction::Removed { entries } => {
@@ -636,6 +1124,7 @@ impl App {
                 cx,
                 ids_array!(
                     vocab_filter_all,
+                    vocab_filter_due,
                     vocab_filter_learning,
                     vocab_filter_mastered
                 ),
@@ -645,17 +1134,52 @@ impl App {
             self.set_vocab_filter(cx, VocabFilter::from_index(index));
         }
         if controls
-            .button(cx, ids!(vocab_start_review))
+            .button(cx, ids!(vocab_accent_toggle))
+            .clicked(actions)
+            || controls
+                .button(cx, ids!(vocab_review_accent_toggle))
+                .clicked(actions)
+        {
+            self.toggle_pronunciation_accent(cx);
+            if let Some(entry) = self.current_review_entry() {
+                speak_text(entry.word);
+            }
+        }
+        if !self.vocab.is_review_stage_open()
+            && controls
+                .button(cx, ids!(vocab_start_review))
+                .clicked(actions)
+        {
+            self.start_next_vocab_review_group(cx);
+        }
+        if controls
+            .button(cx, ids!(vocab_review_next_group))
             .clicked(actions)
         {
-            let queue = self
-                .vocab
-                .entries
-                .iter()
-                .filter(|entry| entry.status == "learning")
-                .map(|entry| entry.lemma.clone())
-                .collect();
-            self.start_vocab_review(cx, queue);
+            self.start_next_vocab_review_group(cx);
+        }
+        if controls
+            .button(cx, ids!(vocab_review_done_back))
+            .clicked(actions)
+        {
+            self.finish_vocab_review(cx, "");
+        }
+        if controls
+            .button(cx, ids!(vocab_review_auto_speak))
+            .clicked(actions)
+        {
+            let next = !VOCAB_AUTO_SPEAK.load(Ordering::Relaxed);
+            VOCAB_AUTO_SPEAK.store(next, Ordering::Relaxed);
+            self.sync_vocab_auto_speak_button(cx);
+            spawn_save_vocab_auto_speak(next);
+        }
+        let answer_box_uid = controls.widget(cx, ids!(vocab_review_answer_box)).widget_uid();
+        if matches!(
+            actions.find_widget_action(answer_box_uid).cast(),
+            VocabVeilAction::RevealRequested
+        ) && !self.vocab.review_revealed
+        {
+            self.reveal_vocab_review(cx);
         }
         if controls
             .button(cx, ids!(vocab_review_reveal))
@@ -667,13 +1191,25 @@ impl App {
             .button(cx, ids!(vocab_review_again))
             .clicked(actions)
         {
-            self.submit_vocab_review(cx, "learning");
+            self.submit_vocab_review_fsrs(cx, readwise_core::vocab::fsrs::FsrsRating::Again);
         }
         if controls
-            .button(cx, ids!(vocab_review_known))
+            .button(cx, ids!(vocab_review_hard))
             .clicked(actions)
         {
-            self.submit_vocab_review(cx, "mastered");
+            self.submit_vocab_review_fsrs(cx, readwise_core::vocab::fsrs::FsrsRating::Hard);
+        }
+        if controls
+            .button(cx, ids!(vocab_review_good))
+            .clicked(actions)
+        {
+            self.submit_vocab_review_fsrs(cx, readwise_core::vocab::fsrs::FsrsRating::Good);
+        }
+        if controls
+            .button(cx, ids!(vocab_review_easy))
+            .clicked(actions)
+        {
+            self.submit_vocab_review_fsrs(cx, readwise_core::vocab::fsrs::FsrsRating::Easy);
         }
         if controls
             .button(cx, ids!(vocab_review_speak))
@@ -681,6 +1217,38 @@ impl App {
         {
             if let Some(entry) = self.current_review_entry() {
                 speak_text(entry.word);
+            }
+        }
+        if controls
+            .button(cx, ids!(vocab_review_speak_sentence))
+            .clicked(actions)
+        {
+            if let Some(sentence) = self
+                .current_review_entry()
+                .and_then(|entry| entry.context_sentence)
+                .filter(|s| !s.trim().is_empty())
+            {
+                speak_text(sentence);
+            }
+        }
+        if controls
+            .button(cx, ids!(vocab_review_open_book))
+            .clicked(actions)
+        {
+            if let Some(book_id) = self
+                .current_review_entry()
+                .and_then(|entry| entry.book_id)
+            {
+                let target = SHELF
+                    .read()
+                    .unwrap()
+                    .iter()
+                    .find(|item| item.id == book_id)
+                    .cloned();
+                if let Some(book) = target {
+                    self.finish_vocab_review(cx, "");
+                    self.open_book_for_reading(cx, book);
+                }
             }
         }
         if controls

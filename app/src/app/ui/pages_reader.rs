@@ -606,6 +606,14 @@ script_mod! {
                                 icon_walk: Walk{width: 17 height: 17}
                                 draw_icon.svg: crate_resource("self:resources/icons/word_speak.svg")
                             }
+                            card_accent_btn := ButtonFlatter{
+                                width: Fit height: 24
+                                padding: Inset{left: 6 right: 6 top: 0 bottom: 0}
+                                margin: 0
+                                align: Align{x: 0.5 y: 0.5}
+                                draw_text.text_style.font_size: 10
+                                text: "美音"
+                            }
                             card_pos_badge := RoundedView{
                                 visible: false
                                 width: Fit height: Fit
@@ -704,10 +712,26 @@ script_mod! {
                             visible: false
                             width: Fill height: Fit
                             flow: Down spacing: 3
-                            card_context_title := Label{
-                                text: "书中原句"
-                                draw_text.color: theme.color_label_inner_inactive
-                                draw_text.text_style.font_size: 9
+                            card_context_header := View{
+                                width: Fill height: Fit
+                                flow: Right spacing: 6
+                                align: Align{y: 0.5}
+                                card_context_title := Label{
+                                    width: Fill height: Fit
+                                    text: "书中原句"
+                                    draw_text.color: theme.color_label_inner_inactive
+                                    draw_text.text_style.font_size: 9
+                                }
+                                card_speak_context_btn := ButtonFlatter{
+                                    width: Fit height: 22
+                                    padding: Inset{left: 6 right: 6 top: 0 bottom: 0}
+                                    margin: 0
+                                    spacing: 3
+                                    icon_walk: Walk{width: 12 height: 12}
+                                    draw_icon.svg: crate_resource("self:resources/icons/word_speak.svg")
+                                    draw_text.text_style.font_size: 9.5
+                                    text: "朗读原句"
+                                }
                             }
                             card_context := Label{
                                 width: Fill text: ""

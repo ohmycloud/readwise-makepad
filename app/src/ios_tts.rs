@@ -55,7 +55,7 @@ unsafe fn configure_audio_session() {
     let _: BOOL = msg_send![session, setActive: YES error: &mut active_err];
 }
 
-unsafe fn speak_on_main_thread(text: &str) {
+unsafe fn speak_on_main_thread(text: &str, english_locale: &str) {
     ensure_avfoundation_loaded();
 
     let synth_cls = objc_getClass(b"AVSpeechSynthesizer\0".as_ptr() as *const _) as ObjcId;
@@ -86,12 +86,18 @@ unsafe fn speak_on_main_thread(text: &str) {
         return;
     }
 
+    let is_cjk = contains_cjk(text);
     if !voice_cls.is_null() {
-        let lang = if contains_cjk(text) { "zh-CN" } else { "en-US" };
+        let lang = if is_cjk { "zh-CN" } else { english_locale };
         let voice: ObjcId = msg_send![voice_cls, voiceWithLanguage: str_to_nsstring(lang)];
         if voice != nil {
             let () = msg_send![utterance, setVoice: voice];
         }
+    }
+    if !is_cjk {
+        let single_word = !text.contains(char::is_whitespace);
+        let rate: f32 = if single_word { 0.45 } else { 0.49 };
+        let () = msg_send![utterance, setRate: rate];
     }
 
     let () = msg_send![synth, speakUtterance: utterance];
@@ -99,13 +105,18 @@ unsafe fn speak_on_main_thread(text: &str) {
 
 /// Speaks `text` asynchronously on the main queue using iOS `AVSpeechSynthesizer`.
 pub fn speak_text(text: String) {
+    speak_text_with_locale(text, "en-US");
+}
+
+/// Speaks `text` asynchronously with the preferred English BCP-47 locale (`en-US` or `en-GB`).
+pub fn speak_text_with_locale(text: String, english_locale: &'static str) {
     let trimmed = text.trim().to_string();
     if trimmed.is_empty() {
         return;
     }
     unsafe {
         let block = makepad_widgets::makepad_platform::makepad_objc_sys::objc_block!(move || {
-            speak_on_main_thread(&trimmed);
+            speak_on_main_thread(&trimmed, english_locale);
         });
         let main_queue: ObjcId = msg_send![class!(NSOperationQueue), mainQueue];
         if main_queue != nil {

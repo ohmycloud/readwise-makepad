@@ -440,6 +440,12 @@ pub(in crate::app) fn db_ready_action(db: &readwise_core::Db) -> DbAction {
         .load_all_themes()
         .unwrap_or_else(|_| ColorTheme::builtin_themes());
     let active_theme_id = db.load_active_theme_id().unwrap_or(None);
+    if let Ok(accent) = db.get_pronunciation_accent() {
+        *PRONUNCIATION_ACCENT.write().unwrap() = accent;
+    }
+    if let Ok(auto_speak) = db.get_vocab_auto_speak() {
+        VOCAB_AUTO_SPEAK.store(auto_speak, Ordering::Relaxed);
+    }
     *DB_READY_COUNTS.write().unwrap() = Some((entries.len(), known.len()));
     DbAction::Ready {
         vocab_count: entries.len(),
