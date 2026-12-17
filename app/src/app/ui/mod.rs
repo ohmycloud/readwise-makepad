@@ -401,9 +401,32 @@ mod tests {
         );
         drop(card_body_view);
 
-        // Verify Theme Studio activation & paint-only ColorTheme switching emit zero VM errors
-        // and never invalidate reader content/pagination.
+        // Verify Theme Studio activation, customizer tab isolation, favorite isolation,
+        // and paint-only ColorTheme switching emit zero VM errors without invalidating pagination.
         app.activate_page(&mut cx, crate::app::AppPage::Themes);
+        assert!(
+            !app.ui.widget(&cx, ids!(themes_customizer_section)).visible(),
+            "customizer must stay hidden outside the Custom filter tab"
+        );
+        assert!(
+            !app.ui
+                .widget(&cx, ids!(theme_card_0))
+                .widget(&cx, ids!(card_custom_bar))
+                .visible(),
+            "favorite/edit bar must stay hidden outside the Custom filter tab"
+        );
+        app.themes.filter = crate::app::controllers::ThemeFilter::Custom;
+        app.refresh_themes_page(&mut cx, true);
+        assert!(
+            app.ui.widget(&cx, ids!(themes_customizer_section)).visible(),
+            "customizer must show on the Custom filter tab"
+        );
+        app.themes.filter = crate::app::controllers::ThemeFilter::All;
+        app.refresh_themes_page(&mut cx, false);
+        assert!(
+            !app.ui.widget(&cx, ids!(themes_customizer_section)).visible(),
+            "customizer must hide again when leaving the Custom filter tab"
+        );
         let content_version_before =
             crate::app::state::READER_CONTENT_VERSION.load(std::sync::atomic::Ordering::Relaxed);
         let second_theme = readwise_core::themes::ColorTheme::builtin_themes()[2].clone();

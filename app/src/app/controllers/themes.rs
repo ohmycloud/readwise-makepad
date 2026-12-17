@@ -63,7 +63,6 @@ pub(in crate::app) struct ThemesState {
     pub(in crate::app) filter: ThemeFilter,
     pub(in crate::app) target: ThemeColorTarget,
     pub(in crate::app) editing_id: Option<String>,
-    pub(in crate::app) base_label: String,
     pub(in crate::app) draft: ColorTheme,
     pub(in crate::app) displayed_ids: Vec<String>,
     pub(in crate::app) status: String,
@@ -75,12 +74,10 @@ impl Default for ThemesState {
             .into_iter()
             .next()
             .expect("builtin themes non-empty");
-        let base_label = first.name.clone();
         Self {
             filter: ThemeFilter::All,
             target: ThemeColorTarget::Surface,
             editing_id: None,
-            base_label,
             draft: first,
             displayed_ids: Vec::new(),
             status: String::new(),
@@ -185,7 +182,6 @@ impl App {
             } else {
                 Some(theme.id.clone())
             };
-            self.themes.base_label = theme.display_name(app_language() == AppLanguage::English).to_string();
             self.apply_color_theme(cx, theme, false);
         }
     }
@@ -294,9 +290,14 @@ impl App {
             .collect();
         self.themes.displayed_ids = filtered.iter().map(|t| t.id.clone()).collect();
         self.ui
-            .widget(cx, ids!(themes_empty_hint))
-            .set_visible(cx, filtered.is_empty());
+            .widget(cx, ids!(themes_gallery_section))
+            .set_visible(cx, !filtered.is_empty());
+        let show_customizer = self.themes.filter == ThemeFilter::Custom;
+        self.ui
+            .widget(cx, ids!(themes_customizer_section))
+            .set_visible(cx, show_customizer);
 
+        let clear = vec4(0.0, 0.0, 0.0, 0.0);
         for (index, card_id) in theme_card_ids().into_iter().enumerate() {
             let card = self.ui.widget(cx, &[card_id]);
             let Some(theme) = filtered.get(index) else {
@@ -312,91 +313,55 @@ impl App {
                 card_palette.border
             };
             let border_size = if is_active { 2.0 } else { 1.0 };
+
+            // Click anywhere on the card surface to immediately apply this theme.
             apply_widget_paint(
                 cx,
-                card.clone(),
+                card.widget(cx, ids!(card_click_btn)),
                 &[
                     (ids!(draw_bg.color), card_palette.surface),
+                    (ids!(draw_bg.color_hover), card_palette.surface),
+                    (ids!(draw_bg.color_down), card_palette.field),
+                    (ids!(draw_bg.color_focus), card_palette.surface),
                     (ids!(draw_bg.border_color), border_color),
+                    (ids!(draw_bg.border_color_hover), card_palette.accent),
+                    (ids!(draw_bg.border_color_down), card_palette.accent),
+                    (ids!(draw_bg.border_color_focus), border_color),
                 ],
                 &[(ids!(draw_bg.border_size), border_size)],
             );
 
             let title = theme.display_name(english);
-            let sub = if theme.builtin {
-                if theme.favorite {
-                    format!("{} · ★", theme.pinyin)
-                } else {
-                    theme.pinyin.clone()
-                }
-            } else if english {
-                if theme.favorite {
-                    "Custom · ★".to_string()
-                } else {
-                    "Custom".to_string()
-                }
-            } else if theme.favorite {
-                "自定义 · ★".to_string()
-            } else {
-                "自定义".to_string()
-            };
             card.label(cx, ids!(card_name)).set_text(cx, title);
-            card.label(cx, ids!(card_sub)).set_text(cx, &sub);
-            apply_reader_label_palette(cx, card.widget(cx, ids!(card_name)), card_palette.text);
-            apply_reader_label_palette(cx, card.widget(cx, ids!(card_sub)), card_palette.muted);
-
-            let fav_btn = card.widget(cx, ids!(card_fav_btn));
-            fav_btn.set_text(cx, if theme.favorite { "★" } else { "☆" });
-            let fav_color = if theme.favorite {
-                card_palette.accent
-            } else {
-                card_palette.muted
-            };
-            let fav_clear = vec4(0.0, 0.0, 0.0, 0.0);
-            apply_widget_paint(
+            apply_reader_label_palette(
                 cx,
-                fav_btn,
-                &[
-                    (ids!(draw_bg.color), fav_clear),
-                    (ids!(draw_bg.color_hover), card_palette.hover),
-                    (ids!(draw_bg.color_down), card_palette.pressed),
-                    (ids!(draw_bg.color_focus), fav_clear),
-                    (ids!(draw_text.color), fav_color),
-                    (ids!(draw_text.color_hover), card_palette.accent),
-                    (ids!(draw_text.color_down), card_palette.accent),
-                    (ids!(draw_text.color_focus), fav_color),
-                ],
-                &[],
+                card.widget(cx, ids!(card_name)),
+                if is_active {
+                    card_palette.accent
+                } else {
+                    card_palette.text
+                },
             );
 
-            // Specimen preview
+            // Specimen preview (1-to-1 aligned ruby above each word)
             let gloss_color = vec4_from_hex(&theme.gloss, 0xff, 0x3b7a_68ff);
             let hl_alpha = if theme.dark { 0x66 } else { 0x6b };
             let hl_wash = vec4_from_hex(&theme.highlight, hl_alpha, 0xf3e4_b26b);
-            card.label(cx, ids!(card_ruby)).set_text(
-                cx,
-                if english {
-                    "quiet · solitude"
-                } else {
-                    "静谧 · 独处"
-                },
-            );
-            apply_reader_label_palette(cx, card.widget(cx, ids!(card_ruby)), gloss_color);
-            apply_reader_label_palette(
-                cx,
-                card.widget(cx, ids!(card_sample_pre)),
-                card_palette.text,
-            );
+            for id in [id!(card_ruby_0), id!(card_ruby_1)] {
+                apply_reader_label_palette(cx, card.widget(cx, &[id]), gloss_color);
+            }
+            for id in [
+                id!(card_sample_article),
+                id!(card_sample_word_0),
+                id!(card_sample_hl_text),
+            ] {
+                apply_reader_label_palette(cx, card.widget(cx, &[id]), card_palette.text);
+            }
             apply_reader_surface_palette(
                 cx,
                 card.widget(cx, ids!(card_sample_hl)),
                 hl_wash,
                 hl_wash,
-            );
-            apply_reader_label_palette(
-                cx,
-                card.widget(cx, ids!(card_sample_hl_text)),
-                card_palette.text,
             );
 
             // 4 palette dots
@@ -418,52 +383,60 @@ impl App {
                 apply_reader_surface_palette(cx, card.widget(cx, &[dot_id]), color, color);
             }
 
-            let edit_btn = card.widget(cx, ids!(card_edit_btn));
-            edit_btn.set_text(
-                cx,
-                if theme.builtin {
-                    if english { "Remix" } else { "调色" }
-                } else if english {
-                    "Edit"
+            // Only custom themes inside the Custom tab can be favorited or edited.
+            let allow_custom_actions =
+                self.themes.filter == ThemeFilter::Custom && !theme.builtin;
+            card.widget(cx, ids!(card_custom_bar))
+                .set_visible(cx, allow_custom_actions);
+            if allow_custom_actions {
+                let fav_btn = card.widget(cx, ids!(card_fav_btn));
+                fav_btn.set_text(cx, if theme.favorite { "★" } else { "☆" });
+                let fav_color = if theme.favorite {
+                    scene.accent
                 } else {
-                    "编辑"
-                },
-            );
-            apply_widget_paint(
-                cx,
-                edit_btn,
-                &[
-                    (ids!(draw_bg.color), fav_clear),
-                    (ids!(draw_bg.color_hover), card_palette.hover),
-                    (ids!(draw_bg.color_down), card_palette.pressed),
-                    (ids!(draw_bg.color_focus), fav_clear),
-                    (ids!(draw_text.color), card_palette.muted),
-                    (ids!(draw_text.color_hover), card_palette.text),
-                    (ids!(draw_text.color_down), card_palette.text),
-                    (ids!(draw_text.color_focus), card_palette.muted),
-                ],
-                &[],
-            );
+                    scene.muted
+                };
+                apply_widget_paint(
+                    cx,
+                    fav_btn,
+                    &[
+                        (ids!(draw_bg.color), clear),
+                        (ids!(draw_bg.color_hover), scene.hover),
+                        (ids!(draw_bg.color_down), scene.pressed),
+                        (ids!(draw_bg.color_focus), clear),
+                        (ids!(draw_text.color), fav_color),
+                        (ids!(draw_text.color_hover), scene.accent),
+                        (ids!(draw_text.color_down), scene.accent),
+                        (ids!(draw_text.color_focus), fav_color),
+                    ],
+                    &[],
+                );
 
-            let apply_btn = card.widget(cx, ids!(card_apply_btn));
-            apply_btn.set_text(
-                cx,
-                if is_active {
-                    if english { "Active" } else { "使用中" }
-                } else if english {
-                    "Use"
-                } else {
-                    "启用"
-                },
-            );
-            if is_active {
-                apply_primary_button_palette(cx, apply_btn, card_palette);
-            } else {
-                apply_reader_button_palette(cx, apply_btn, card_palette);
+                let edit_btn = card.widget(cx, ids!(card_edit_btn));
+                edit_btn.set_text(cx, if english { "Edit" } else { "编辑" });
+                apply_widget_paint(
+                    cx,
+                    edit_btn,
+                    &[
+                        (ids!(draw_bg.color), clear),
+                        (ids!(draw_bg.color_hover), scene.hover),
+                        (ids!(draw_bg.color_down), scene.pressed),
+                        (ids!(draw_bg.color_focus), clear),
+                        (ids!(draw_text.color), scene.muted),
+                        (ids!(draw_text.color_hover), scene.text),
+                        (ids!(draw_text.color_down), scene.text),
+                        (ids!(draw_text.color_focus), scene.muted),
+                    ],
+                    &[],
+                );
             }
         }
 
-        self.refresh_theme_customizer(cx, sync_inputs, scene);
+        if show_customizer {
+            self.refresh_theme_customizer(cx, sync_inputs, scene);
+        } else {
+            self.ui.widget(cx, ids!(page_themes)).redraw(cx);
+        }
     }
 
     fn refresh_theme_customizer(
@@ -480,21 +453,6 @@ impl App {
         let hl_wash = vec4_from_hex(&draft.highlight, hl_alpha, 0xf3e4_b270);
         let sel_wash = vec4_from_hex(&draft.selection, 0x88, 0x7fb2_a688);
 
-        let badge = if self.themes.editing_id.is_some() {
-            if english {
-                format!("Editing: {}", self.themes.base_label)
-            } else {
-                format!("正在编辑：{}", self.themes.base_label)
-            }
-        } else if english {
-            format!("Based on: {}", self.themes.base_label)
-        } else {
-            format!("基于：{}", self.themes.base_label)
-        };
-        self.ui
-            .label(cx, ids!(theme_editing_badge))
-            .set_text(cx, &badge);
-
         // Live preview box painted with draft colors
         apply_reader_surface_palette(
             cx,
@@ -507,26 +465,26 @@ impl App {
             self.ui.widget(cx, ids!(theme_preview_meta)),
             draft_palette.muted,
         );
-        apply_reader_label_palette(
-            cx,
-            self.ui.widget(cx, ids!(theme_preview_gloss)),
-            gloss_color,
-        );
+        for id in [
+            id!(theme_preview_gloss_0),
+            id!(theme_preview_gloss_1),
+            id!(theme_preview_gloss_2),
+        ] {
+            apply_reader_label_palette(cx, self.ui.widget(cx, &[id]), gloss_color);
+        }
         for id in [
             id!(theme_preview_text_a),
-            id!(theme_preview_hl_text),
+            id!(theme_preview_hl_text_0),
+            id!(theme_preview_hl_text_1),
             id!(theme_preview_text_b),
             id!(theme_preview_sel_text),
             id!(theme_preview_text_c),
         ] {
             apply_reader_label_palette(cx, self.ui.widget(cx, &[id]), draft_palette.text);
         }
-        apply_reader_surface_palette(
-            cx,
-            self.ui.widget(cx, ids!(theme_preview_hl_pill)),
-            hl_wash,
-            hl_wash,
-        );
+        for id in [id!(theme_preview_hl_pill_0), id!(theme_preview_hl_pill_1)] {
+            apply_reader_surface_palette(cx, self.ui.widget(cx, &[id]), hl_wash, hl_wash);
+        }
         apply_reader_surface_palette(
             cx,
             self.ui.widget(cx, ids!(theme_preview_sel_pill)),
@@ -658,7 +616,10 @@ impl App {
                 3 => ThemeFilter::Custom,
                 _ => ThemeFilter::All,
             };
-            self.refresh_themes_page(cx, false);
+            self.ui
+                .widget(cx, ids!(page_themes))
+                .set_scroll_pos(cx, DVec2::default());
+            self.refresh_themes_page(cx, self.themes.filter == ThemeFilter::Custom);
             return;
         }
 
@@ -695,25 +656,7 @@ impl App {
                 break;
             };
             let card = controls.widget(cx, &[card_id]);
-            if card.button(cx, ids!(card_fav_btn)).clicked(actions) {
-                let next_fav = {
-                    let mut all = ALL_THEMES.write().unwrap();
-                    if let Some(item) = all.iter_mut().find(|t| t.id == theme_id) {
-                        item.favorite = !item.favorite;
-                        Some(item.favorite)
-                    } else {
-                        None
-                    }
-                };
-                if let Some(fav) = next_fav {
-                    spawn_set_theme_favorite(theme_id, fav);
-                    self.reader_controls()
-                        .sync_reader_mode_controls(cx, *READER_BACKGROUND.read().unwrap());
-                    self.refresh_themes_page(cx, false);
-                }
-                return;
-            }
-            if card.button(cx, ids!(card_apply_btn)).clicked(actions) {
+            if card.button(cx, ids!(card_click_btn)).clicked(actions) {
                 let chosen = ALL_THEMES
                     .read()
                     .unwrap()
@@ -727,7 +670,6 @@ impl App {
                     } else {
                         Some(theme.id.clone())
                     };
-                    self.themes.base_label = theme.display_name(english).to_string();
                     self.themes.status.clear();
                     self.ui.text_input(cx, ids!(theme_name_input)).set_text(
                         cx,
@@ -738,46 +680,54 @@ impl App {
                 }
                 return;
             }
-            if card.button(cx, ids!(card_edit_btn)).clicked(actions) {
-                let chosen = ALL_THEMES
-                    .read()
-                    .unwrap()
-                    .iter()
-                    .find(|t| t.id == theme_id)
-                    .cloned();
-                if let Some(theme) = chosen {
-                    self.themes.draft = theme.clone();
-                    self.themes.editing_id = if theme.builtin {
-                        None
-                    } else {
-                        Some(theme.id.clone())
-                    };
-                    self.themes.base_label = theme.display_name(english).to_string();
-                    self.ui.text_input(cx, ids!(theme_name_input)).set_text(
-                        cx,
-                        if theme.builtin { "" } else { &theme.name },
-                    );
-                    self.themes.status = if theme.builtin {
-                        if english {
-                            format!(
-                                "Loaded \"{}\" into customizer — adjust colors and save as your own theme.",
-                                theme.display_name(true)
-                            )
+            if self.themes.filter == ThemeFilter::Custom {
+                if card.button(cx, ids!(card_fav_btn)).clicked(actions) {
+                    let next_fav = {
+                        let mut all = ALL_THEMES.write().unwrap();
+                        if let Some(item) =
+                            all.iter_mut().find(|t| t.id == theme_id && !t.builtin)
+                        {
+                            item.favorite = !item.favorite;
+                            Some(item.favorite)
                         } else {
-                            format!(
-                                "已将「{}」载入调色板，微调色彩并起名后即可保存收藏。",
-                                theme.display_name(false)
-                            )
+                            None
                         }
-                    } else if english {
-                        format!("Editing custom theme \"{}\".", theme.name)
-                    } else {
-                        format!("正在编辑自定义主题「{}」。", theme.name)
                     };
-                    self.refresh_themes_page(cx, true);
+                    if let Some(fav) = next_fav {
+                        spawn_set_theme_favorite(theme_id, fav);
+                        self.reader_controls()
+                            .sync_reader_mode_controls(cx, *READER_BACKGROUND.read().unwrap());
+                        self.refresh_themes_page(cx, false);
+                    }
+                    return;
                 }
-                return;
+                if card.button(cx, ids!(card_edit_btn)).clicked(actions) {
+                    let chosen = ALL_THEMES
+                        .read()
+                        .unwrap()
+                        .iter()
+                        .find(|t| t.id == theme_id && !t.builtin)
+                        .cloned();
+                    if let Some(theme) = chosen {
+                        self.themes.draft = theme.clone();
+                        self.themes.editing_id = Some(theme.id.clone());
+                        self.ui
+                            .text_input(cx, ids!(theme_name_input))
+                            .set_text(cx, &theme.name);
+                        self.themes.status = if english {
+                            format!("Editing custom theme \"{}\".", theme.name)
+                        } else {
+                            format!("正在编辑自定义主题「{}」。", theme.name)
+                        };
+                        self.refresh_themes_page(cx, true);
+                    }
+                    return;
+                }
             }
+        }
+
+        if self.themes.filter != ThemeFilter::Custom {
+            return;
         }
 
         // 4. 24 Chinese traditional color quick swatches
@@ -909,7 +859,6 @@ impl App {
             saved.dark = ColorTheme::is_dark_hex(&saved.surface);
 
             self.themes.editing_id = Some(id);
-            self.themes.base_label = saved.name.clone();
             self.themes.draft = saved.clone();
             self.themes.status = if english {
                 format!("Saved & favorited \"{}\"", saved.name)
@@ -934,7 +883,6 @@ impl App {
             } else {
                 Some(active.id.clone())
             };
-            self.themes.base_label = active.display_name(english).to_string();
             self.themes.status = if english {
                 "Reset customizer to current active theme.".to_string()
             } else {
@@ -966,7 +914,6 @@ impl App {
                 if was_active {
                     let fallback = ColorTheme::builtin_themes()[0].clone();
                     self.themes.draft = fallback.clone();
-                    self.themes.base_label = fallback.display_name(english).to_string();
                     self.apply_color_theme(cx, fallback, true);
                 } else {
                     self.refresh_themes_page(cx, true);

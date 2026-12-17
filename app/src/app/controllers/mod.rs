@@ -21,6 +21,8 @@ mod vocab;
 
 use crate::app::*;
 pub(in crate::app) use app_state::*;
+#[cfg(test)]
+pub(in crate::app) use themes::ThemeFilter;
 pub(in crate::app) use themes::ThemesState;
 #[cfg(test)]
 pub(in crate::app) use reader_session::{

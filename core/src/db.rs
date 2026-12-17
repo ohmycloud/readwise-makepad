@@ -24,8 +24,8 @@ struct DefaultSkill {
     is_active: bool,
 }
 
-/// 1 = 老 Tauri 版基线；2 = app_settings + book_notes 高亮位置；3 = C3 词库。
-const CURRENT_SCHEMA_VERSION: i64 = 3;
+/// 1 = 老 Tauri 版基线；2 = app_settings + book_notes 高亮位置；3 = C3 词库；4 = 自定义主题与收藏表。
+const CURRENT_SCHEMA_VERSION: i64 = 4;
 
 const REQUIRED_SCHEMA: &[(&str, &[&str])] = &[
     (
@@ -162,6 +162,23 @@ const REQUIRED_SCHEMA: &[(&str, &[&str])] = &[
             "updated_at",
         ],
     ),
+    (
+        "custom_themes",
+        &[
+            "id",
+            "name",
+            "surface",
+            "text_color",
+            "accent",
+            "gloss",
+            "highlight",
+            "selection",
+            "favorite",
+            "created_at",
+            "updated_at",
+        ],
+    ),
+    ("theme_favorites", &["theme_id", "favorite"]),
 ];
 
 /// 同步门面：内部持有 tokio 运行时，UI 侧（Makepad 后台线程）直接调用阻塞方法，
@@ -1245,12 +1262,12 @@ async fn initialize_schema(pool: &SqlitePool) -> Result<(), String> {
     }
     if version == CURRENT_SCHEMA_VERSION {
         let core_tables: i64 = sqlx::query_scalar(
-            "SELECT COUNT(*) FROM sqlite_master WHERE type = 'table' AND name IN ('books', 'book_notes', 'vocab_book', 'app_settings')",
+            "SELECT COUNT(*) FROM sqlite_master WHERE type = 'table' AND name IN ('books', 'book_notes', 'vocab_book', 'app_settings', 'custom_themes', 'theme_favorites')",
         )
         .fetch_one(pool)
         .await
         .map_err(|e| format!("检查数据库核心表失败: {e}"))?;
-        if core_tables == 4 {
+        if core_tables == 6 {
             return Ok(());
         }
     }
@@ -1847,5 +1864,39 @@ mod migration_tests {
 
         let after_delete = db.delete_custom_theme("custom-rainy").unwrap();
         assert_eq!(after_delete.len(), 12);
+    }
+
+    #[test]
+    fn upgrading_v3_database_creates_theme_tables() {
+        let (rt, pool) = runtime_and_pool();
+        rt.block_on(initialize_schema(&pool)).unwrap();
+        rt.block_on(async {
+            sqlx::query("DROP TABLE custom_themes")
+                .execute(&pool)
+                .await
+                .unwrap();
+            sqlx::query("DROP TABLE theme_favorites")
+                .execute(&pool)
+                .await
+                .unwrap();
+            sqlx::query("PRAGMA user_version = 3")
+                .execute(&pool)
+                .await
+                .unwrap();
+        });
+
+        rt.block_on(initialize_schema(&pool)).unwrap();
+        assert_eq!(
+            rt.block_on(schema_version(&pool)).unwrap(),
+            CURRENT_SCHEMA_VERSION
+        );
+        let db = Db {
+            reader_epoch: Default::default(),
+            rt,
+            pool,
+            data_dir: std::path::PathBuf::new(),
+        };
+        let updated = db.set_theme_favorite("taoyao", false).unwrap();
+        assert!(!updated.iter().find(|t| t.id == "taoyao").unwrap().favorite);
     }
 }

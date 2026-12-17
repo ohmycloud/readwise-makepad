@@ -320,13 +320,13 @@ pub fn text(language: AppLanguage, key: &'static str) -> &'static str {
         "themes_gallery_heading" => choose(english, "传统色与我的收藏", "Traditional & Favorites"),
         "themes_gallery_hint" => choose(
             english,
-            "点击启用实时换色 · 收藏的前 6 个主题自动同步至阅读器 aA 快捷栏",
-            "Click to apply live · Top 6 favorites sync automatically to the reader aA bar",
+            "点击卡片立即应用主题",
+            "Click any card to apply live",
         ),
         "themes_empty_hint" => choose(
             english,
-            "当前分组下还没有主题，点亮卡片右上角星标或下方保存一个自定义主题吧。",
-            "No themes in this filter yet. Star a card or save a custom theme below.",
+            "当前分组下还没有主题，在「自定义」区调色并保存收藏即可复用。",
+            "No themes in this tab yet. Create and favorite a custom theme under Custom.",
         ),
         "themes_customizer_heading" => choose(english, "自定义主题调色板", "Custom Theme Studio"),
         "theme_preview_meta" => choose(english, "阅读效果实时预览", "Live Reading Preview"),

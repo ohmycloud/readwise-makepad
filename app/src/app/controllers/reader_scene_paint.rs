@@ -271,11 +271,6 @@ impl ReaderControls<'_> {
             id!(reading_home_hint),
             id!(reading_continue_hint),
             id!(profile_status),
-            id!(themes_gallery_heading),
-            id!(themes_gallery_hint),
-            id!(themes_empty_hint),
-            id!(themes_customizer_heading),
-            id!(theme_editing_badge),
             id!(theme_palette_label),
             id!(theme_editor_status),
         ] {

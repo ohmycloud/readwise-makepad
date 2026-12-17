@@ -311,10 +311,6 @@ impl ReaderControls<'_> {
         set_text!(theme_filter_builtin, "theme_filter_builtin");
         set_text!(theme_filter_fav, "theme_filter_fav");
         set_text!(theme_filter_custom, "theme_filter_custom");
-        set_text!(themes_gallery_heading, "themes_gallery_heading");
-        set_text!(themes_gallery_hint, "themes_gallery_hint");
-        set_text!(themes_empty_hint, "themes_empty_hint");
-        set_text!(themes_customizer_heading, "themes_customizer_heading");
         set_text!(theme_preview_meta, "theme_preview_meta");
         set_text!(theme_target_label, "theme_target_label");
         set_text!(theme_target_surface, "theme_target_surface");

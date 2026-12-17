@@ -29,112 +29,124 @@ script_mod! {
         text: ""
     }
 
-    let ThemePresetCard = RoundedView{
+    let ThemePresetCard = View{
         width: 196 height: Fit
         flow: Down
-        padding: Inset{left: 13 right: 11 top: 11 bottom: 11}
-        spacing: 8
-        draw_bg.border_radius: 10.0
-        draw_bg.border_size: 1.5
-        draw_bg.color: theme.color_bg_container
-        draw_bg.border_color: theme.color_bevel
+        spacing: 4
 
-        card_top := View{
-            width: Fill height: Fit
-            flow: Right spacing: 4
-            align: Align{y: 0.5}
-            card_title_col := View{
-                width: Fill height: Fit
-                flow: Down spacing: 2
+        card_surface := View{
+            width: Fill height: 114
+            flow: Overlay
+
+            card_click_btn := ButtonFlat{
+                width: Fill height: Fill
+                margin: 0 padding: 0
+                text: ""
+                enable_long_press: true
+                draw_bg.border_radius: 10.0
+                draw_bg.border_size: 1.5
+            }
+
+            theme_card_body := View{
+                width: Fill height: Fill
+                flow: Down
+                padding: Inset{left: 14 right: 14 top: 11 bottom: 11}
+                spacing: 8
+
                 card_name := Label{
                     width: Fill height: Fit
                     padding: 0
-                    text: "玉簪"
+                    text: "玉簪 · 宣纸"
                     draw_text.text_style: theme.font_bold{font_size: 13}
                 }
-                card_sub := Label{
+
+                card_specimen := View{
                     width: Fill height: Fit
-                    padding: 0
-                    text: "YÙ ZĀN"
-                    draw_text.color: theme.color_label_inner_inactive
-                    draw_text.text_style.font_size: 9
+                    flow: Right spacing: 4
+                    align: Align{y: 1.0}
+                    card_sample_article := Label{
+                        width: Fit height: Fit
+                        padding: Inset{top: 1 bottom: 1}
+                        text: "A"
+                        draw_text.text_style.font_size: 11
+                    }
+                    card_ruby_pair_0 := View{
+                        width: Fit height: Fit
+                        flow: Down spacing: 2
+                        align: Align{x: 0.5}
+                        card_ruby_0 := Label{
+                            width: Fit height: Fit
+                            padding: 0
+                            text: "静谧"
+                            draw_text.text_style.font_size: 9
+                        }
+                        card_sample_word_0 := Label{
+                            width: Fit height: Fit
+                            padding: Inset{top: 1 bottom: 1}
+                            text: "quiet"
+                            draw_text.text_style.font_size: 11
+                        }
+                    }
+                    card_ruby_pair_1 := View{
+                        width: Fit height: Fit
+                        flow: Down spacing: 2
+                        align: Align{x: 0.5}
+                        card_ruby_1 := Label{
+                            width: Fit height: Fit
+                            padding: 0
+                            text: "独处"
+                            draw_text.text_style.font_size: 9
+                        }
+                        card_sample_hl := RoundedView{
+                            width: Fit height: Fit
+                            padding: Inset{left: 4 right: 4 top: 1 bottom: 1}
+                            draw_bg.border_radius: 3.0
+                            draw_bg.color: #f3e4b2
+                            card_sample_hl_text := Label{
+                                width: Fit height: Fit
+                                padding: 0
+                                text: "solitude"
+                                draw_text.text_style.font_size: 11
+                            }
+                        }
+                    }
+                }
+
+                card_spacer := View{ width: Fill height: Fill }
+
+                card_dots := View{
+                    width: Fit height: Fit
+                    flow: Right spacing: 5
+                    align: Align{y: 0.5}
+                    card_dot_0 := ThemeColorDot{}
+                    card_dot_1 := ThemeColorDot{}
+                    card_dot_2 := ThemeColorDot{}
+                    card_dot_3 := ThemeColorDot{}
                 }
             }
+        }
+
+        card_custom_bar := View{
+            visible: false
+            width: Fill height: Fit
+            flow: Right spacing: 6
+            padding: Inset{left: 4 right: 4}
+            align: Align{x: 1.0 y: 0.5}
             card_fav_btn := ButtonFlatter{
-                width: 28 height: 28
+                width: 24 height: 22
                 padding: 0 margin: 0
                 align: Align{x: 0.5 y: 0.5}
                 enable_long_press: true
-                text: "☆"
-                draw_text.text_style.font_size: 14
+                text: "★"
+                draw_text.text_style.font_size: 13
             }
-        }
-
-        card_specimen := View{
-            width: Fill height: Fit
-            flow: Down spacing: 3
-            card_ruby := Label{
-                width: Fill height: Fit
-                padding: 0
-                text: "独处 · 静谧"
-                draw_text.text_style.font_size: 9.5
-            }
-            card_sample_row := View{
-                width: Fill height: Fit
-                flow: Right spacing: 4
-                align: Align{y: 0.5}
-                card_sample_pre := Label{
-                    width: Fit height: Fit
-                    padding: 0
-                    text: "A quiet"
-                    draw_text.text_style.font_size: 11
-                }
-                card_sample_hl := RoundedView{
-                    width: Fit height: Fit
-                    padding: Inset{left: 4 right: 4 top: 1 bottom: 1}
-                    draw_bg.border_radius: 3.0
-                    draw_bg.color: #f3e4b2
-                    card_sample_hl_text := Label{
-                        width: Fit height: Fit
-                        padding: 0
-                        text: "solitude"
-                        draw_text.text_style.font_size: 11
-                    }
-                }
-            }
-        }
-
-        card_footer := View{
-            width: Fill height: Fit
-            flow: Right spacing: 5
-            align: Align{y: 0.5}
-            card_dots := View{
-                width: Fit height: Fit
-                flow: Right spacing: 4
-                align: Align{y: 0.5}
-                card_dot_0 := ThemeColorDot{}
-                card_dot_1 := ThemeColorDot{}
-                card_dot_2 := ThemeColorDot{}
-                card_dot_3 := ThemeColorDot{}
-            }
-            card_spacer := View{ width: Fill height: 1 }
             card_edit_btn := ButtonFlatter{
-                width: Fit height: 24
+                width: Fit height: 22
                 padding: Inset{left: 6 right: 6 top: 0 bottom: 0}
                 margin: 0
                 align: Align{x: 0.5 y: 0.5}
                 enable_long_press: true
-                text: "调色"
-                draw_text.text_style.font_size: 10
-            }
-            card_apply_btn := ButtonFlat{
-                width: Fit height: 24
-                padding: Inset{left: 9 right: 9 top: 0 bottom: 0}
-                margin: 0
-                align: Align{x: 0.5 y: 0.5}
-                enable_long_press: true
-                draw_bg.border_radius: 4.5
-                text: "启用"
+                text: "编辑"
                 draw_text.text_style.font_size: 10
             }
         }
@@ -171,39 +183,13 @@ script_mod! {
             themes_gallery_section := mod.widgets.QuietSection{
                 width: Fill height: Fit
                 flow: Down spacing: 12
-                padding: Inset{left: 0 right: 0 top: 16 bottom: 8}
-
-                themes_gallery_header := View{
-                    width: Fill height: Fit
-                    flow: Flow.Right{wrap: true row_align: RowAlign.Center}
-                    spacing: 10
-                    themes_gallery_heading := Label{
-                        padding: 0
-                        text: "传统色与我的收藏"
-                        draw_text.text_style: theme.font_bold{font_size: 13}
-                        draw_text.color: theme.color_label_inner_inactive
-                    }
-                    themes_gallery_hint := Label{
-                        padding: 0
-                        text: "点击启用实时换色 · 收藏的前 6 个主题自动同步至阅读器 aA 快捷栏"
-                        draw_text.color: theme.color_label_inner_inactive
-                        draw_text.text_style.font_size: 9.5
-                    }
-                }
-
-                themes_empty_hint := Label{
-                    visible: false
-                    width: Fill height: Fit
-                    padding: Inset{top: 8 bottom: 8}
-                    text: "当前分组下还没有主题，点亮卡片右上角星标或下方保存一个自定义主题吧。"
-                    draw_text.color: theme.color_label_inner_inactive
-                    draw_text.text_style.font_size: 11
-                }
+                padding: Inset{left: 0 right: 0 top: 14 bottom: 4}
 
                 theme_cards_grid := View{
                     width: Fill height: Fit
                     flow: Flow.Right{wrap: true}
-                    spacing: 12
+                    spacing: 14
+                    wrap_spacing: 14
                     theme_card_0 := ThemePresetCard{}
                     theme_card_1 := ThemePresetCard{}
                     theme_card_2 := ThemePresetCard{}
@@ -228,31 +214,14 @@ script_mod! {
             }
 
             themes_customizer_section := mod.widgets.QuietSection{
+                visible: false
                 width: Fill height: Fit
                 flow: Down spacing: 14
-                padding: Inset{left: 0 right: 0 top: 18 bottom: 16}
-
-                themes_customizer_header := View{
-                    width: Fill height: Fit
-                    flow: Flow.Right{wrap: true row_align: RowAlign.Center}
-                    spacing: 10
-                    themes_customizer_heading := Label{
-                        padding: 0
-                        text: "自定义主题调色板"
-                        draw_text.text_style: theme.font_bold{font_size: 13}
-                        draw_text.color: theme.color_label_inner_inactive
-                    }
-                    theme_editing_badge := Label{
-                        padding: 0
-                        text: "基于：玉簪"
-                        draw_text.color: theme.color_label_inner_inactive
-                        draw_text.text_style.font_size: 10
-                    }
-                }
+                padding: Inset{left: 0 right: 0 top: 14 bottom: 16}
 
                 theme_preview_box := RoundedView{
                     width: Fill height: Fit
-                    flow: Down spacing: 8
+                    flow: Down spacing: 10
                     padding: Inset{left: 18 right: 18 top: 14 bottom: 14}
                     draw_bg.border_radius: 10.0
                     draw_bg.border_size: 1.0
@@ -264,50 +233,88 @@ script_mod! {
                         text: "阅读效果实时预览"
                         draw_text.text_style.font_size: 9.5
                     }
-                    theme_preview_gloss := Label{
-                        padding: 0
-                        text: "宁静的 · 独处 · 批注"
-                        draw_text.text_style.font_size: 10.5
-                    }
                     theme_preview_text_row := View{
                         width: Fill height: Fit
-                        flow: Flow.Right{wrap: true row_align: RowAlign.Center}
+                        flow: Flow.Right{wrap: true row_align: RowAlign.Bottom}
                         spacing: 5
-                        align: Align{y: 0.5}
                         theme_preview_text_a := Label{
-                            padding: 0
+                            padding: Inset{top: 2 bottom: 2}
                             text: "In the hush of"
                             draw_text.text_style.font_size: 13
                         }
-                        theme_preview_hl_pill := RoundedView{
+                        theme_preview_ruby_0 := View{
                             width: Fit height: Fit
-                            padding: Inset{left: 5 right: 5 top: 2 bottom: 2}
-                            draw_bg.border_radius: 4.0
-                            draw_bg.color: #f3e4b2
-                            theme_preview_hl_text := Label{
+                            flow: Down spacing: 2
+                            align: Align{x: 0.5}
+                            theme_preview_gloss_0 := Label{
+                                width: Fit height: Fit
                                 padding: 0
-                                text: "serene solitude"
-                                draw_text.text_style.font_size: 13
+                                text: "宁静的"
+                                draw_text.text_style.font_size: 9.5
+                            }
+                            theme_preview_hl_pill_0 := RoundedView{
+                                width: Fit height: Fit
+                                padding: Inset{left: 5 right: 5 top: 2 bottom: 2}
+                                draw_bg.border_radius: 4.0
+                                draw_bg.color: #f3e4b2
+                                theme_preview_hl_text_0 := Label{
+                                    padding: 0
+                                    text: "serene"
+                                    draw_text.text_style.font_size: 13
+                                }
+                            }
+                        }
+                        theme_preview_ruby_1 := View{
+                            width: Fit height: Fit
+                            flow: Down spacing: 2
+                            align: Align{x: 0.5}
+                            theme_preview_gloss_1 := Label{
+                                width: Fit height: Fit
+                                padding: 0
+                                text: "独处"
+                                draw_text.text_style.font_size: 9.5
+                            }
+                            theme_preview_hl_pill_1 := RoundedView{
+                                width: Fit height: Fit
+                                padding: Inset{left: 5 right: 5 top: 2 bottom: 2}
+                                draw_bg.border_radius: 4.0
+                                draw_bg.color: #f3e4b2
+                                theme_preview_hl_text_1 := Label{
+                                    padding: 0
+                                    text: "solitude"
+                                    draw_text.text_style.font_size: 13
+                                }
                             }
                         }
                         theme_preview_text_b := Label{
-                            padding: 0
+                            padding: Inset{top: 2 bottom: 2}
                             text: ", every"
                             draw_text.text_style.font_size: 13
                         }
-                        theme_preview_sel_pill := RoundedView{
+                        theme_preview_ruby_2 := View{
                             width: Fit height: Fit
-                            padding: Inset{left: 5 right: 5 top: 2 bottom: 2}
-                            draw_bg.border_radius: 4.0
-                            draw_bg.color: #d6ddd8
-                            theme_preview_sel_text := Label{
+                            flow: Down spacing: 2
+                            align: Align{x: 0.5}
+                            theme_preview_gloss_2 := Label{
+                                width: Fit height: Fit
                                 padding: 0
-                                text: "annotated word"
-                                draw_text.text_style.font_size: 13
+                                text: "批注的"
+                                draw_text.text_style.font_size: 9.5
+                            }
+                            theme_preview_sel_pill := RoundedView{
+                                width: Fit height: Fit
+                                padding: Inset{left: 5 right: 5 top: 2 bottom: 2}
+                                draw_bg.border_radius: 4.0
+                                draw_bg.color: #d6ddd8
+                                theme_preview_sel_text := Label{
+                                    padding: 0
+                                    text: "annotated word"
+                                    draw_text.text_style.font_size: 13
+                                }
                             }
                         }
                         theme_preview_text_c := Label{
-                            padding: 0
+                            padding: Inset{top: 2 bottom: 2}
                             text: "rests softly on paper."
                             draw_text.text_style.font_size: 13
                         }
@@ -366,6 +373,7 @@ script_mod! {
                     width: Fill height: Fit
                     flow: Flow.Right{wrap: true}
                     spacing: 7
+                    wrap_spacing: 8
                     theme_swatch_0 := ThemePaletteChip{}
                     theme_swatch_1 := ThemePaletteChip{}
                     theme_swatch_2 := ThemePaletteChip{}
