@@ -1,7 +1,7 @@
 //! Chinese Traditional Color Themes Gallery & Custom Theme Studio controller.
 
 use crate::app::*;
-use readwise_core::themes::{quick_favorite_themes, CHINESE_SWATCH_PALETTE};
+use readwise_core::themes::{quick_favorite_themes, swatches_for_slot, ThemeColorSlot};
 
 pub(in crate::app) const THEME_CARD_SLOTS: usize = 20;
 
@@ -28,6 +28,19 @@ pub(in crate::app) enum ThemeColorTarget {
 }
 
 impl ThemeColorTarget {
+    fn slot(self) -> ThemeColorSlot {
+        match self {
+            Self::Surface => ThemeColorSlot::Surface,
+            Self::Text => ThemeColorSlot::Text,
+            Self::Accent => ThemeColorSlot::Accent,
+            Self::Gloss => ThemeColorSlot::Gloss,
+            Self::GlossBg => ThemeColorSlot::GlossBg,
+            Self::WordColor => ThemeColorSlot::WordColor,
+            Self::Highlight => ThemeColorSlot::Highlight,
+            Self::Selection => ThemeColorSlot::Selection,
+        }
+    }
+
     fn is_optional(self) -> bool {
         matches!(self, Self::GlossBg | Self::WordColor)
     }
@@ -120,7 +133,7 @@ pub(in crate::app) fn theme_card_ids() -> [LiveId; THEME_CARD_SLOTS] {
     ]
 }
 
-pub(in crate::app) fn theme_swatch_ids() -> [LiveId; 24] {
+pub(in crate::app) fn theme_swatch_ids() -> [LiveId; 12] {
     [
         id!(theme_swatch_0),
         id!(theme_swatch_1),
@@ -134,18 +147,6 @@ pub(in crate::app) fn theme_swatch_ids() -> [LiveId; 24] {
         id!(theme_swatch_9),
         id!(theme_swatch_10),
         id!(theme_swatch_11),
-        id!(theme_swatch_12),
-        id!(theme_swatch_13),
-        id!(theme_swatch_14),
-        id!(theme_swatch_15),
-        id!(theme_swatch_16),
-        id!(theme_swatch_17),
-        id!(theme_swatch_18),
-        id!(theme_swatch_19),
-        id!(theme_swatch_20),
-        id!(theme_swatch_21),
-        id!(theme_swatch_22),
-        id!(theme_swatch_23),
     ]
 }
 
@@ -751,10 +752,10 @@ impl App {
             .label(cx, ids!(theme_rgb_b_val))
             .set_text(cx, &b.to_string());
 
-        // 24 Chinese traditional color quick chips
+        // 12 curated Chinese traditional color quick chips tailored to the active slot
         for (swatch_id, &(zh_name, en_name, swatch_hex)) in theme_swatch_ids()
             .into_iter()
-            .zip(CHINESE_SWATCH_PALETTE.iter())
+            .zip(swatches_for_slot(self.themes.target.slot()).iter())
         {
             let chip = self.ui.widget(cx, &[swatch_id]);
             chip.set_text(cx, if english { en_name } else { zh_name });
@@ -942,10 +943,10 @@ impl App {
             return;
         }
 
-        // 4. 24 Chinese traditional color quick swatches
+        // 4. 12 role-curated Chinese traditional color quick swatches
         for (swatch_id, &(zh_name, en_name, swatch_hex)) in theme_swatch_ids()
             .into_iter()
-            .zip(CHINESE_SWATCH_PALETTE.iter())
+            .zip(swatches_for_slot(self.themes.target.slot()).iter())
         {
             if controls.button(cx, &[swatch_id]).clicked(actions) {
                 self.themes

@@ -43,6 +43,153 @@ pub struct ColorTheme {
     pub muted: Option<String>,
 }
 
+/// Semantic color slot in the Theme Customizer.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum ThemeColorSlot {
+    Surface,
+    Text,
+    Accent,
+    Gloss,
+    GlossBg,
+    WordColor,
+    Highlight,
+    Selection,
+}
+
+pub const SURFACE_SWATCHES: &[(&str, &str, &str); 12] = &[
+    ("素宣", "Rice Paper", "#F7F4EA"),
+    ("凝脂", "Porcelain", "#FAF8F4"),
+    ("缃叶", "Sepia Leaf", "#F1E6CF"),
+    ("缥碧", "Pale Jade", "#E7EFE3"),
+    ("粉杏", "Blush Apricot", "#F7EFEA"),
+    ("月白", "Moon White", "#EEF3F7"),
+    ("素缟", "Stone Silk", "#EFEFED"),
+    ("藕荷", "Lotus Mist", "#F2EFF5"),
+    ("天水", "Celadon", "#E6F0EC"),
+    ("秋香", "Autumn Tea", "#F3EFE0"),
+    ("黛蓝", "Night Indigo", "#1C252F"),
+    ("端砚", "Inkstone", "#22211E"),
+];
+
+pub const TEXT_SWATCHES: &[(&str, &str, &str); 12] = &[
+    ("焦墨", "Warm Ink", "#2B2925"),
+    ("松烟", "Pine Soot", "#1F2224"),
+    ("栗壳", "Chestnut", "#33271B"),
+    ("苍墨", "Forest Ink", "#27342B"),
+    ("绛褐", "Warm Umber", "#332524"),
+    ("玄青", "Deep Slate", "#1E2B38"),
+    ("乌梅", "Plum Ink", "#2D2534"),
+    ("墨玉", "Jade Ink", "#1F2F2E"),
+    ("铁灰", "Iron Gray", "#3C4043"),
+    ("漆黑", "Lacquer", "#141518"),
+    ("宣白", "Night Cream", "#D8D4CA"),
+    ("霜色", "Night Frost", "#CBD6E2"),
+];
+
+pub const ACCENT_SWATCHES: &[(&str, &str, &str); 12] = &[
+    ("赭石", "Ochre", "#9C5039"),
+    ("胭脂", "Rouge", "#A34B54"),
+    ("苍绿", "Pine Moss", "#386C52"),
+    ("花青", "Indigo", "#2F5E8E"),
+    ("铜绿", "Verdigris", "#2D6F72"),
+    ("雪青", "Wisteria", "#6D4E85"),
+    ("赤金", "Warm Gold", "#8E6828"),
+    ("铁蓝", "Slate Blue", "#455566"),
+    ("朱砂", "Cinnabar", "#B84233"),
+    ("黛紫", "Dusk Plum", "#5C4B73"),
+    ("琥珀", "Amber", "#B06A2B"),
+    ("缃金", "Night Gold", "#D6B17D"),
+];
+
+pub const GLOSS_SWATCHES: &[(&str, &str, &str); 12] = &[
+    ("竹青", "Bamboo", "#4E7E74"),
+    ("翠微", "Jade Mist", "#3B7A62"),
+    ("晴岚", "Azure Mist", "#3F6E94"),
+    ("丁香", "Lilac", "#7A5B8E"),
+    ("檀褐", "Sandalwood", "#8C5D4A"),
+    ("苔绿", "Moss", "#567A52"),
+    ("藕灰", "Lotus Ash", "#7B6B73"),
+    ("青灰", "Celadon Ash", "#576F78"),
+    ("梅染", "Plum Dye", "#9B5962"),
+    ("姜黄", "Ginger", "#8E7234"),
+    ("碧玉", "Night Jade", "#6BB3A8"),
+    ("浅蓝", "Night Sky", "#7BAAD4"),
+];
+
+pub const GLOSS_BG_SWATCHES: &[(&str, &str, &str); 12] = &[
+    ("淡鹅", "Cream", "#F4E6B8"),
+    ("浅青", "Mint", "#D8ECE4"),
+    ("雾蓝", "Mist Blue", "#D8E8F4"),
+    ("杏云", "Apricot", "#F4DFDC"),
+    ("藕丝", "Soft Lilac", "#E8E0F0"),
+    ("嫩芽", "Spring Bud", "#DFECCF"),
+    ("宣灰", "Paper Gray", "#E5E4DF"),
+    ("浅琥", "Soft Amber", "#F2DFC6"),
+    ("冰青", "Ice Teal", "#D5ECEB"),
+    ("梅粉", "Blossom", "#F3DCE4"),
+    ("夜蓝", "Night Blue", "#324A60"),
+    ("夜绿", "Night Pine", "#2E4D45"),
+];
+
+pub const WORD_COLOR_SWATCHES: &[(&str, &str, &str); 12] = &[
+    ("墨青", "Deep Teal", "#2E665E"),
+    ("靛青", "Deep Indigo", "#2B5682"),
+    ("绛红", "Deep Rouge", "#8F3D46"),
+    ("赭棕", "Ochre Ink", "#8C4B32"),
+    ("紫檀", "Rosewood", "#5F4378"),
+    ("松绿", "Deep Pine", "#2F6147"),
+    ("铁青", "Slate Teal", "#3D5266"),
+    ("焦茶", "Dark Tea", "#6E4F33"),
+    ("黛墨", "Ink Black", "#2B2925"),
+    ("铜青", "Bronze Teal", "#286168"),
+    ("玉青", "Night Jade", "#85C4B6"),
+    ("浅金", "Night Gold", "#DFBE82"),
+];
+
+pub const HIGHLIGHT_SWATCHES: &[(&str, &str, &str); 12] = &[
+    ("藤黄", "Gamboge", "#E8C96A"),
+    ("鹅黄", "Gosling", "#F2D874"),
+    ("嫩柳", "Willow", "#94CC8E"),
+    ("晴山", "Clear Sky", "#8BBBE8"),
+    ("海棠", "Begonia", "#EBA3B8"),
+    ("杏橙", "Apricot", "#EDB07A"),
+    ("淡紫", "Wisteria", "#C4A8E0"),
+    ("碧青", "Aqua", "#7EC8BE"),
+    ("珊瑚", "Coral", "#F09E8C"),
+    ("苔青", "Olive", "#B8CC82"),
+    ("暗金", "Night Gold", "#9E824D"),
+    ("幽蓝", "Night Blue", "#4B749F"),
+];
+
+pub const SELECTION_SWATCHES: &[(&str, &str, &str); 12] = &[
+    ("苔绿", "Moss", "#457252"),
+    ("花青", "Indigo", "#3E72A8"),
+    ("赭红", "Ochre", "#B05A42"),
+    ("胭脂", "Rouge", "#B85C68"),
+    ("铜绿", "Verdigris", "#367C7A"),
+    ("雪青", "Wisteria", "#7D619B"),
+    ("琥珀", "Amber", "#C48A3E"),
+    ("墨灰", "Graphite", "#5E646B"),
+    ("晴蓝", "Sky Blue", "#5591C4"),
+    ("豆绿", "Pea Green", "#6D945E"),
+    ("雾蓝", "Night Mist", "#6A9BC3"),
+    ("暖金", "Night Gold", "#D6B17D"),
+];
+
+/// Returns 12 curated Chinese traditional swatches tailored to a specific color slot.
+pub fn swatches_for_slot(slot: ThemeColorSlot) -> &'static [(&'static str, &'static str, &'static str); 12] {
+    match slot {
+        ThemeColorSlot::Surface => SURFACE_SWATCHES,
+        ThemeColorSlot::Text => TEXT_SWATCHES,
+        ThemeColorSlot::Accent => ACCENT_SWATCHES,
+        ThemeColorSlot::Gloss => GLOSS_SWATCHES,
+        ThemeColorSlot::GlossBg => GLOSS_BG_SWATCHES,
+        ThemeColorSlot::WordColor => WORD_COLOR_SWATCHES,
+        ThemeColorSlot::Highlight => HIGHLIGHT_SWATCHES,
+        ThemeColorSlot::Selection => SELECTION_SWATCHES,
+    }
+}
+
 /// Curated Chinese traditional color swatches for the built-in customizer picker.
 /// Each tuple is `(chinese_name, english_name, hex)`.
 pub const CHINESE_SWATCH_PALETTE: &[(&str, &str, &str)] = &[
@@ -588,5 +735,36 @@ mod tests {
         let quick = quick_favorite_themes(&all);
         assert_eq!(quick.len(), 6);
         assert_eq!(quick[0].id, "custom-1");
+    }
+
+    #[test]
+    fn slot_swatches_are_curated_valid_and_role_appropriate() {
+        let all_slots = [
+            ThemeColorSlot::Surface,
+            ThemeColorSlot::Text,
+            ThemeColorSlot::Accent,
+            ThemeColorSlot::Gloss,
+            ThemeColorSlot::GlossBg,
+            ThemeColorSlot::WordColor,
+            ThemeColorSlot::Highlight,
+            ThemeColorSlot::Selection,
+        ];
+        for slot in all_slots {
+            let swatches = swatches_for_slot(slot);
+            assert_eq!(swatches.len(), 12);
+            let mut seen = std::collections::HashSet::new();
+            for &(zh, en, hex) in swatches {
+                assert!(!zh.is_empty() && !en.is_empty());
+                assert_eq!(ColorTheme::normalize_hex(hex).as_deref(), Some(hex));
+                assert!(seen.insert(hex), "duplicate {hex} in {slot:?}");
+            }
+        }
+        // First 10 paper surfaces must be light; first 10 body inks must be dark.
+        for &(_, _, hex) in &SURFACE_SWATCHES[..10] {
+            assert!(!ColorTheme::is_dark_hex(hex), "surface {hex} should be light");
+        }
+        for &(_, _, hex) in &TEXT_SWATCHES[..10] {
+            assert!(ColorTheme::is_dark_hex(hex), "body ink {hex} should be dark");
+        }
     }
 }

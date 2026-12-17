@@ -412,13 +412,6 @@ script_mod! {
                     }
                 }
 
-                theme_palette_label := Label{
-                    padding: 0
-                    text: "中国传统色快选（点选即填入当前部位）"
-                    draw_text.color: theme.color_label_inner_inactive
-                    draw_text.text_style.font_size: 10
-                }
-
                 theme_palette_grid := View{
                     width: Fill height: Fit
                     flow: Flow.Right{wrap: true}
@@ -436,18 +429,6 @@ script_mod! {
                     theme_swatch_9 := ThemePaletteChip{}
                     theme_swatch_10 := ThemePaletteChip{}
                     theme_swatch_11 := ThemePaletteChip{}
-                    theme_swatch_12 := ThemePaletteChip{}
-                    theme_swatch_13 := ThemePaletteChip{}
-                    theme_swatch_14 := ThemePaletteChip{}
-                    theme_swatch_15 := ThemePaletteChip{}
-                    theme_swatch_16 := ThemePaletteChip{}
-                    theme_swatch_17 := ThemePaletteChip{}
-                    theme_swatch_18 := ThemePaletteChip{}
-                    theme_swatch_19 := ThemePaletteChip{}
-                    theme_swatch_20 := ThemePaletteChip{}
-                    theme_swatch_21 := ThemePaletteChip{}
-                    theme_swatch_22 := ThemePaletteChip{}
-                    theme_swatch_23 := ThemePaletteChip{}
                 }
 
                 theme_hex_row := View{

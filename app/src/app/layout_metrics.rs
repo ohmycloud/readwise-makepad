@@ -1011,13 +1011,11 @@ pub(in crate::app) fn themes_page_layout(usable_width: f64, compact: bool) -> Th
             .floor()
             .max(140.0);
 
-    // 24 Chinese traditional swatches divide evenly into 12x2, 8x3, or 6x4 rows.
+    // 12 slot-curated Chinese traditional swatches divide evenly into 12x1 or 6x2 rows.
     let (swatch_cols, swatch_gap) = if content_width >= 720.0 {
         (12, 7.0)
-    } else if content_width >= 480.0 {
-        (8, 7.0)
     } else {
-        (6, 6.0)
+        (6, if content_width >= 480.0 { 7.0 } else { 6.0 })
     };
     let swatch_width = ((content_width - swatch_gap * (swatch_cols - 1) as f64)
         / swatch_cols as f64)
@@ -1875,7 +1873,7 @@ mod selection_popup_tests {
                 layout.swatch_cols, expected_swatches,
                 "width={usable_width} compact={compact}"
             );
-            assert_eq!(24 % layout.swatch_cols, 0);
+            assert_eq!(12 % layout.swatch_cols, 0);
             let sidebar = if compact { 0.0 } else { 173.0 };
             let content = ((usable_width - sidebar) - layout.page_pad_x * 2.0).clamp(220.0, 860.0);
             let total_cards = layout.card_width * layout.card_cols as f64

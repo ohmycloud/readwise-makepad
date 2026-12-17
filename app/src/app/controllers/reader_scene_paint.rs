@@ -271,7 +271,6 @@ impl ReaderControls<'_> {
             id!(reading_home_hint),
             id!(reading_continue_hint),
             id!(profile_status),
-            id!(theme_palette_label),
             id!(theme_editor_status),
         ] {
             apply_reader_label_palette(cx, self.ui.widget(cx, &[id]), palette.muted);
