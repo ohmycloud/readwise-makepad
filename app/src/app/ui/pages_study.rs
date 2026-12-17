@@ -395,11 +395,12 @@ script_mod! {
                         flow: Right
                         spacing: 9
                         padding: Inset{top: 4}
-                        align: Align{y: 0.5}
+                        align: Align{x: 0.5 y: 0.5}
                         vocab_review_reveal := Button{
                             width: Fit height: 38
-                            padding: Inset{left: 20 right: 20 top: 0 bottom: 0}
-                            margin: 0
+                            padding: Inset{left: 24 right: 24 top: 0 bottom: 0}
+                            margin: 0 spacing: 0
+                            icon_walk: Walk{width: 0 height: 0}
                             align: Align{x: 0.5 y: 0.5}
                             draw_bg.border_radius: 7.0
                             text: "显示释义"
