@@ -64,11 +64,15 @@ script_mod! {
                     width: Fill height: Fit
                     flow: Right spacing: 4
                     align: Align{y: 1.0}
-                    card_sample_article := Label{
+                    card_sample_article_wrap := View{
                         width: Fit height: Fit
                         padding: Inset{top: 1 bottom: 1}
-                        text: "A"
-                        draw_text.text_style.font_size: 11
+                        card_sample_article := Label{
+                            width: Fit height: Fit
+                            padding: 0
+                            text: "A"
+                            draw_text.text_style.font_size: 11
+                        }
                     }
                     card_ruby_pair_0 := View{
                         width: Fit height: Fit
@@ -86,11 +90,15 @@ script_mod! {
                                 draw_text.text_style.font_size: 9
                             }
                         }
-                        card_sample_word_0 := Label{
+                        card_sample_word_0_wrap := View{
                             width: Fit height: Fit
                             padding: Inset{top: 1 bottom: 1}
-                            text: "quiet"
-                            draw_text.text_style.font_size: 11
+                            card_sample_word_0 := Label{
+                                width: Fit height: Fit
+                                padding: 0
+                                text: "quiet"
+                                draw_text.text_style.font_size: 11
+                            }
                         }
                     }
                     card_ruby_pair_1 := View{
@@ -262,10 +270,14 @@ script_mod! {
                                 draw_text.text_style.font_size: 13
                             }
                         }
-                        theme_preview_text_a := Label{
+                        theme_preview_text_a_wrap := View{
+                            width: Fit height: Fit
                             padding: Inset{top: 2 bottom: 2}
-                            text: "of"
-                            draw_text.text_style.font_size: 13
+                            theme_preview_text_a := Label{
+                                padding: 0
+                                text: "of"
+                                draw_text.text_style.font_size: 13
+                            }
                         }
                         theme_preview_ruby_0 := View{
                             width: Fit height: Fit
@@ -283,10 +295,15 @@ script_mod! {
                                     draw_text.text_style.font_size: 9.5
                                 }
                             }
-                            theme_preview_word_0 := Label{
+                            theme_preview_word_0_wrap := View{
+                                width: Fit height: Fit
                                 padding: Inset{top: 2 bottom: 2}
-                                text: "serene"
-                                draw_text.text_style.font_size: 13
+                                theme_preview_word_0 := Label{
+                                    width: Fit height: Fit
+                                    padding: 0
+                                    text: "serene"
+                                    draw_text.text_style.font_size: 13
+                                }
                             }
                         }
                         theme_preview_ruby_1 := View{
@@ -305,16 +322,25 @@ script_mod! {
                                     draw_text.text_style.font_size: 9.5
                                 }
                             }
-                            theme_preview_word_1 := Label{
+                            theme_preview_word_1_wrap := View{
+                                width: Fit height: Fit
                                 padding: Inset{top: 2 bottom: 2}
-                                text: "solitude"
-                                draw_text.text_style.font_size: 13
+                                theme_preview_word_1 := Label{
+                                    width: Fit height: Fit
+                                    padding: 0
+                                    text: "solitude"
+                                    draw_text.text_style.font_size: 13
+                                }
                             }
                         }
-                        theme_preview_text_b := Label{
+                        theme_preview_text_b_wrap := View{
+                            width: Fit height: Fit
                             padding: Inset{top: 2 bottom: 2}
-                            text: ", every"
-                            draw_text.text_style.font_size: 13
+                            theme_preview_text_b := Label{
+                                padding: 0
+                                text: ", every"
+                                draw_text.text_style.font_size: 13
+                            }
                         }
                         theme_preview_ruby_2 := View{
                             width: Fit height: Fit
@@ -332,16 +358,25 @@ script_mod! {
                                     draw_text.text_style.font_size: 9.5
                                 }
                             }
-                            theme_preview_word_2 := Label{
+                            theme_preview_word_2_wrap := View{
+                                width: Fit height: Fit
                                 padding: Inset{top: 2 bottom: 2}
-                                text: "annotated"
-                                draw_text.text_style.font_size: 13
+                                theme_preview_word_2 := Label{
+                                    width: Fit height: Fit
+                                    padding: 0
+                                    text: "annotated"
+                                    draw_text.text_style.font_size: 13
+                                }
                             }
                         }
-                        theme_preview_text_mid := Label{
+                        theme_preview_text_mid_wrap := View{
+                            width: Fit height: Fit
                             padding: Inset{top: 2 bottom: 2}
-                            text: "word"
-                            draw_text.text_style.font_size: 13
+                            theme_preview_text_mid := Label{
+                                padding: 0
+                                text: "word"
+                                draw_text.text_style.font_size: 13
+                            }
                         }
                         theme_preview_sel_pill := RoundedView{
                             width: Fit height: Fit
@@ -354,10 +389,14 @@ script_mod! {
                                 draw_text.text_style.font_size: 13
                             }
                         }
-                        theme_preview_text_c := Label{
+                        theme_preview_text_c_wrap := View{
+                            width: Fit height: Fit
                             padding: Inset{top: 2 bottom: 2}
-                            text: "on paper."
-                            draw_text.text_style.font_size: 13
+                            theme_preview_text_c := Label{
+                                padding: 0
+                                text: "on paper."
+                                draw_text.text_style.font_size: 13
+                            }
                         }
                     }
                     theme_preview_footer := View{

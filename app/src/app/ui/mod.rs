@@ -421,6 +421,84 @@ mod tests {
             app.ui.widget(&cx, ids!(themes_customizer_section)).visible(),
             "customizer must show on the Custom filter tab"
         );
+        // Every word in the Theme Studio live preview and preset card specimen must use an
+        // identical vertical wrapper padding and zero Label padding so Makepad's Label::draw_walk
+        // (which applies Label.padding as margin twice) never lifts glossed words off the baseline.
+        let read_label_padding = |cx: &mut Cx, lbl: &LabelRef| -> Inset {
+            let lbl_borrow = lbl.borrow().expect("widget should borrow as Label");
+            cx.with_vm(|vm| {
+                let obj = lbl_borrow.script_to_value(vm);
+                let pad_val = vm.bx.heap.value(obj.into(), id!(padding).into(), vm.thread().trap.pass());
+                Inset::script_from_value(vm, pad_val)
+            })
+        };
+        for (wrap_id, label_id) in [
+            (id!(theme_preview_hl_pill), id!(theme_preview_hl_text)),
+            (id!(theme_preview_text_a_wrap), id!(theme_preview_text_a)),
+            (id!(theme_preview_word_0_wrap), id!(theme_preview_word_0)),
+            (id!(theme_preview_word_1_wrap), id!(theme_preview_word_1)),
+            (id!(theme_preview_text_b_wrap), id!(theme_preview_text_b)),
+            (id!(theme_preview_word_2_wrap), id!(theme_preview_word_2)),
+            (id!(theme_preview_text_mid_wrap), id!(theme_preview_text_mid)),
+            (id!(theme_preview_sel_pill), id!(theme_preview_sel_text)),
+            (id!(theme_preview_text_c_wrap), id!(theme_preview_text_c)),
+        ] {
+            let wrap = app.ui.view(&cx, &[wrap_id]);
+            let wrap_borrow = wrap
+                .borrow()
+                .unwrap_or_else(|| panic!("preview wrapper `{wrap_id}` should borrow as View"));
+            assert!(
+                (wrap_borrow.layout.padding.top - 2.0).abs() < f64::EPSILON
+                    && (wrap_borrow.layout.padding.bottom - 2.0).abs() < f64::EPSILON,
+                "preview wrapper `{wrap_id}` must keep top/bottom padding = 2.0 for uniform baseline, got {:?}",
+                wrap_borrow.layout.padding
+            );
+            drop(wrap_borrow);
+            let lbl = app.ui.label(&cx, &[label_id]);
+            let pad = read_label_padding(&mut cx, &lbl);
+            assert!(
+                pad.left == 0.0 && pad.right == 0.0 && pad.top == 0.0 && pad.bottom == 0.0,
+                "preview label `{label_id}` must have zero padding so Label::draw_walk does not double-shift it, got {pad:?}"
+            );
+            let lbl_borrow = lbl
+                .borrow()
+                .unwrap_or_else(|| panic!("preview label `{label_id}` should borrow as Label"));
+            assert!(
+                (lbl_borrow.draw_text.text_style.font_size - 13.0).abs() < f32::EPSILON,
+                "preview label `{label_id}` must share font_size 13.0"
+            );
+        }
+        let card0 = app.ui.widget(&cx, ids!(theme_card_0));
+        for (wrap_id, label_id) in [
+            (id!(card_sample_article_wrap), id!(card_sample_article)),
+            (id!(card_sample_word_0_wrap), id!(card_sample_word_0)),
+            (id!(card_sample_hl), id!(card_sample_hl_text)),
+        ] {
+            let wrap = card0.view(&cx, &[wrap_id]);
+            let wrap_borrow = wrap
+                .borrow()
+                .unwrap_or_else(|| panic!("card wrapper `{wrap_id}` should borrow as View"));
+            assert!(
+                (wrap_borrow.layout.padding.top - 1.0).abs() < f64::EPSILON
+                    && (wrap_borrow.layout.padding.bottom - 1.0).abs() < f64::EPSILON,
+                "card wrapper `{wrap_id}` must keep top/bottom padding = 1.0 for uniform baseline, got {:?}",
+                wrap_borrow.layout.padding
+            );
+            drop(wrap_borrow);
+            let lbl = card0.label(&cx, &[label_id]);
+            let pad = read_label_padding(&mut cx, &lbl);
+            assert!(
+                pad.left == 0.0 && pad.right == 0.0 && pad.top == 0.0 && pad.bottom == 0.0,
+                "card label `{label_id}` must have zero padding so Label::draw_walk does not double-shift it, got {pad:?}"
+            );
+            let lbl_borrow = lbl
+                .borrow()
+                .unwrap_or_else(|| panic!("card label `{label_id}` should borrow as Label"));
+            assert!(
+                (lbl_borrow.draw_text.text_style.font_size - 11.0).abs() < f32::EPSILON,
+                "card label `{label_id}` must share font_size 11.0"
+            );
+        }
         app.themes.filter = crate::app::controllers::ThemeFilter::All;
         app.refresh_themes_page(&mut cx, false);
         assert!(
